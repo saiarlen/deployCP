@@ -47,7 +47,13 @@ Dashboard update refreshes the DeployCP binary, UI assets, and restricted SSH br
 sudo /home/deploycp/core/scripts/linux/uninstall.sh
 ```
 
-After install, open `http://your-server-ip:2024` to create your admin account and start using the panel.
+New installs bind the panel to `127.0.0.1:2024` and do not open its port in the host firewall. From your workstation, forward the panel over SSH (replace the SSH user and server address; add `-p` if SSH uses a non-default port):
+
+```bash
+ssh -N -L 2024:127.0.0.1:2024 ubuntu@your-server-address
+```
+
+Open `http://127.0.0.1:2024` locally and create your admin account. Keep EC2 security group access to SSH restricted to trusted sources. For remote browser access, configure a trusted HTTPS panel domain or private VPN; do not expose port 2024 directly. Existing installations retain their configured bind address and firewall rules during updates. Review old public rules and move to loopback only after verifying SSH or proxy access.
 
 ## What It Does
 

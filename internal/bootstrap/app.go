@@ -614,7 +614,7 @@ func (a *Application) registerRoutes() {
 	})
 
 	app.Get("/setup", a.AuthHandler.SetupPage)
-	app.Post("/setup", a.AuthHandler.SetupCreate)
+	app.Post("/setup", middleware.LoginRateLimit(a.Config.Security.LoginRateLimitPerMin), a.AuthHandler.SetupCreate)
 	app.Get("/login", a.AuthHandler.LoginPage)
 	app.Get("/login/captcha", a.AuthHandler.LoginCaptcha)
 	app.Post("/login", middleware.LoginRateLimit(a.Config.Security.LoginRateLimitPerMin), a.AuthHandler.Login)

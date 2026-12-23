@@ -56,6 +56,9 @@
           <div class="callout ok">
             <strong>This is the primary install flow.</strong>
             <p>No manual binary download or extract step is required for the normal operator path.</p>
+            <p>New installations bind the panel to loopback and do not automatically open port 2024. From your workstation, establish an SSH tunnel (replace the SSH user and server address):</p>
+            <div class="code-block"><pre><code>ssh -N -L 2024:127.0.0.1:2024 ubuntu@your-server-address</code></pre></div>
+            <p>Open <code>http://127.0.0.1:2024</code> locally to create the admin account. Restrict SSH to trusted sources. For remote browser access use a trusted HTTPS reverse proxy or private network; do not expose port 2024 directly. Existing installations keep their configured binding and firewall rules during updates.</p>
           </div>
         </section>
 

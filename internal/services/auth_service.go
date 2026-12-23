@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/mail"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +22,7 @@ type AuthService struct {
 	users    *repositories.UserRepository
 	sessions *repositories.SessionRepository
 	audit    *AuditService
+	setupMu  sync.Mutex
 }
 
 func NewAuthService(cfg *config.Config, users *repositories.UserRepository, sessions *repositories.SessionRepository, audit *AuditService) *AuthService {
@@ -28,6 +30,8 @@ func NewAuthService(cfg *config.Config, users *repositories.UserRepository, sess
 }
 
 func (s *AuthService) EnsureBootstrapAdmin() error {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
 	_, err := s.users.FirstAdmin()
 	if err == nil {
 		return nil
@@ -64,6 +68,9 @@ func (s *AuthService) NeedsSetup() bool {
 }
 
 func (s *AuthService) CreateInitialAdmin(name, email, username, password string) error {
+	// Serialize initial setup requests within the single panel process.
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
 	if !s.NeedsSetup() {
 		return fmt.Errorf("admin already exists")
 	}

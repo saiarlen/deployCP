@@ -113,7 +113,7 @@ func Load() (*Config, error) {
 		App: AppConfig{
 			Name:        getEnv("APP_NAME", "DeployCP"),
 			Env:         getEnv("APP_ENV", "development"),
-			Host:        getEnv("APP_HOST", "0.0.0.0"),
+			Host:        getEnv("APP_HOST", "127.0.0.1"),
 			Port:        getEnvInt("APP_PORT", 2024),
 			BaseURL:     getEnv("APP_BASE_URL", "http://localhost:2024"),
 			Version:     getEnv("APP_VERSION", ""),

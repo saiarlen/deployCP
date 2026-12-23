@@ -781,19 +781,15 @@ read_env_value() {
 }
 
 ensure_firewall_access() {
-  local env_file="${CORE_DIR}/.env"
-  local app_port ssh_port ufw_status
-  app_port="$(read_env_value "$env_file" "APP_PORT")"
-  if [[ -z "$app_port" ]]; then
-    app_port="${APP_PORT:-2024}"
-  fi
+  local ssh_port ufw_status
+  # Do not automatically expose the privileged administration listener.
+  # Public HTTPS sites and SSH remain accessible.
   ssh_port="$(detect_ssh_port)"
 
   if command -v "$UFW_BINARY" >/dev/null 2>&1; then
     "$UFW_BINARY" allow "${ssh_port}/tcp" >/dev/null 2>&1 || true
     "$UFW_BINARY" allow "80/tcp" >/dev/null 2>&1 || true
     "$UFW_BINARY" allow "443/tcp" >/dev/null 2>&1 || true
-    "$UFW_BINARY" allow "${app_port}/tcp" >/dev/null 2>&1 || true
     ufw_status="$("$UFW_BINARY" status 2>/dev/null || true)"
     if printf '%s' "$ufw_status" | grep -qi "Status: inactive"; then
       "$UFW_BINARY" --force enable >/dev/null 2>&1 || true
@@ -807,7 +803,6 @@ ensure_firewall_access() {
     "$FIREWALLCMD_BINARY" --permanent --add-port="${ssh_port}/tcp" >/dev/null 2>&1 || true
     "$FIREWALLCMD_BINARY" --permanent --add-port="80/tcp" >/dev/null 2>&1 || true
     "$FIREWALLCMD_BINARY" --permanent --add-port="443/tcp" >/dev/null 2>&1 || true
-    "$FIREWALLCMD_BINARY" --permanent --add-port="${app_port}/tcp" >/dev/null 2>&1 || true
     "$FIREWALLCMD_BINARY" --reload >/dev/null 2>&1 || true
     return
   fi
@@ -816,7 +811,6 @@ ensure_firewall_access() {
     "$IPTABLES_BINARY" -C INPUT -p tcp --dport "$ssh_port" -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport "$ssh_port" -j ACCEPT >/dev/null 2>&1 || true
     "$IPTABLES_BINARY" -C INPUT -p tcp --dport 80 -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport 80 -j ACCEPT >/dev/null 2>&1 || true
     "$IPTABLES_BINARY" -C INPUT -p tcp --dport 443 -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport 443 -j ACCEPT >/dev/null 2>&1 || true
-    "$IPTABLES_BINARY" -C INPUT -p tcp --dport "$app_port" -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport "$app_port" -j ACCEPT >/dev/null 2>&1 || true
   fi
 }
 
@@ -961,7 +955,7 @@ else
   cat >"${CORE_DIR}/.env" <<EOF
 APP_NAME=DeployCP
 APP_ENV=production
-APP_HOST=0.0.0.0
+APP_HOST=127.0.0.1
 APP_PORT=2024
 APP_BASE_URL=http://localhost:2024
 APP_VERSION=$(resolved_release_version)
@@ -1107,7 +1101,12 @@ if [[ -x "${CORE_DIR}/bin/${BIN_NAME}" ]]; then
   # Resolve display values for the post-install message.
   DISPLAY_PORT="$(read_env_value "${CORE_DIR}/.env" "APP_PORT")"
   DISPLAY_PORT="${DISPLAY_PORT:-2024}"
-  SERVER_IP="$(detect_display_host)"
+  BIND_HOST="$(read_env_value "${CORE_DIR}/.env" "APP_HOST")"
+  if [[ "$BIND_HOST" == "127.0.0.1" || "$BIND_HOST" == "localhost" ]]; then
+    SERVER_IP="127.0.0.1"
+  else
+    SERVER_IP="$(detect_display_host)"
+  fi
   DISPLAY_VERSION="$(read_env_value "${CORE_DIR}/.env" "APP_VERSION")"
   DISPLAY_VERSION="${DISPLAY_VERSION:-$(resolved_release_version)}"
   DISPLAY_VERSION="${DISPLAY_VERSION:-dev}"
@@ -1123,9 +1122,14 @@ if [[ -x "${CORE_DIR}/bin/${BIN_NAME}" ]]; then
   print_summary_row "Config" "${CORE_DIR}/.env"
   print_summary_row "Service" "systemctl status ${SERVICE_NAME}"
   print_summary_row "Logs" "journalctl -u ${SERVICE_NAME} -f"
-  echo "╠══════════════════════════════════════════════════════════════╣"
-  echo "║  Open the panel URL above to create your admin account.      ║"
   echo "╚══════════════════════════════════════════════════════════════╝"
+  if [[ "$BIND_HOST" == "127.0.0.1" || "$BIND_HOST" == "localhost" ]]; then
+    echo "From your workstation, establish an SSH tunnel before opening the panel:"
+    echo "  ssh -N -p $(detect_ssh_port) -L ${DISPLAY_PORT}:127.0.0.1:${DISPLAY_PORT} <ssh-user>@<server-address>"
+    echo "Then open ${PANEL_URL} locally to create your admin account."
+  else
+    echo "Existing non-loopback binding preserved; restrict access and use HTTPS before signing in."
+  fi
   echo ""
 else
   echo ""
