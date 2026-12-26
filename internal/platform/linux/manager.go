@@ -356,8 +356,29 @@ exec /usr/bin/sudo -n /usr/local/libexec/deploycp-transfer restricted-shell
 
 const restrictedShellRC = `umask 0002
 runtime_env="$HOME/.deploycp/runtime.env"
-if [ -f "$runtime_env" ]; then
+if [ -z "${DEPLOYCP_MANAGED_SITE:-}" ] && [ -f "$runtime_env" ]; then
   . "$runtime_env"
+elif [[ $DEPLOYCP_MANAGED_SITE == 1 && -n $DEPLOYCP_RUNTIME ]]; then
+  # A package update can change an interpreter in place (notably /usr/bin/php
+  # on RPM hosts). Run the check as the login inside the sandbox, outside the
+  # project directory, without consulting a project's Go toolchain or Python path.
+  check_runtime() (
+    cd / || exit 1
+    local bin=$DEPLOYCP_RUNTIME_BINARY pin=$DEPLOYCP_RUNTIME_VERSION actual
+    case "$DEPLOYCP_RUNTIME" in
+      php) actual=$(timeout 5 "$bin" -n -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;') || exit 1 ;;
+      go) actual=$(GOTOOLCHAIN=local timeout 5 "$bin" env GOVERSION) || exit 1 ;;
+      node) actual=$(timeout 5 "$bin" --version) || exit 1; actual=node${actual#v} ;;
+      python) actual=$(timeout 5 "$bin" -I -S -V) || exit 1; actual=python${actual#Python } ;;
+      *) exit 1 ;;
+    esac
+    [[ $actual == "$pin" || ( $pin != *.*.* && $actual == "$pin".* ) ]]
+  )
+  if ! check_runtime; then
+    printf 'Cannot start the selected %s version (%s). Check the runtime installation.\n' "$DEPLOYCP_RUNTIME" "$DEPLOYCP_RUNTIME_VERSION" >&2
+    exit 1
+  fi
+  unset -f check_runtime
 fi
 state_root="$HOME/.deploycp-user-state/$USER"
 mkdir -p "$state_root/cache" "$state_root/data" "$state_root/config" >/dev/null 2>&1 || true
@@ -400,9 +421,14 @@ func (u *userManager) EnsureRestrictedShell(ctx context.Context, shellPath strin
 }
 
 func (u *userManager) ensureRestrictedTransferHelper(ctx context.Context) error {
-	for _, binary := range []string{"bwrap", "setpriv", "sudo", "visudo"} {
+	for _, binary := range []string{"bwrap", "setpriv", "sudo", "visudo", "timeout"} {
 		if _, err := exec.LookPath(binary); err != nil {
 			return fmt.Errorf("%s is required for restricted SSH access", binary)
+		}
+	}
+	if u.cfg.App.Separated {
+		if err := hostops.PreparePythonWheels(); err != nil {
+			return fmt.Errorf("prepare Python wheel mount point: %w", err)
 		}
 	}
 	if _, err := u.runner.Run(ctx, system.CommandRequest{
@@ -441,9 +467,9 @@ func (u *userManager) ensureRestrictedTransferHelper(ctx context.Context) error 
 	if err != nil {
 		return fmt.Errorf("resolve restricted shell runtime root: %w", err)
 	}
-	sandboxConfig, err := json.Marshal(struct {
-		RuntimeRoot string `json:"runtime_root"`
-	}{RuntimeRoot: runtimeRoot})
+	sandboxConfig, err := json.Marshal(restrictedtransfer.SandboxConfig{
+		RuntimeRoot: runtimeRoot, Managed: u.cfg.App.Separated,
+	})
 	if err != nil {
 		return err
 	}

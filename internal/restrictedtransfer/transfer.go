@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	"deploycp/internal/hostops"
+
 	"github.com/pkg/sftp"
 )
 
@@ -227,7 +229,8 @@ func enterUserChroot(account *user.User, uid, gid int) error {
 	return nil
 }
 
-type sandboxConfig struct {
+type SandboxConfig struct {
+	Managed     bool   `json:"managed"`
 	RuntimeRoot string `json:"runtime_root"`
 }
 
@@ -246,12 +249,12 @@ func serveRestrictedShell(account *user.User, uid, gid int, stdin io.Reader, std
 	if err != nil {
 		return fmt.Errorf("read restricted shell configuration: %w", err)
 	}
-	var cfg sandboxConfig
+	var cfg SandboxConfig
 	if err := json.Unmarshal(rawConfig, &cfg); err != nil {
 		return fmt.Errorf("parse restricted shell configuration: %w", err)
 	}
 	runtimeRoot := filepath.Clean(strings.TrimSpace(cfg.RuntimeRoot))
-	if runtimeRoot == "." || !filepath.IsAbs(runtimeRoot) {
+	if runtimeRoot == "/" || !filepath.IsAbs(runtimeRoot) {
 		return errors.New("restricted shell runtime root is invalid")
 	}
 	bwrap, err := exec.LookPath("bwrap")
@@ -262,6 +265,13 @@ func serveRestrictedShell(account *user.User, uid, gid int, stdin io.Reader, std
 	if err != nil {
 		return err
 	}
+	var pin hostops.ShellRuntime
+	if cfg.Managed {
+		pin, err = hostops.RestrictedRuntime(home, hostops.Login{User: account.Username, UID: uid, GID: gid})
+		if err != nil {
+			return err
+		}
+	}
 	controlDir, err := os.MkdirTemp("/run", "deploycp-runtime-")
 	if err != nil {
 		return fmt.Errorf("create runtime control directory: %w", err)
@@ -269,6 +279,22 @@ func serveRestrictedShell(account *user.User, uid, gid int, stdin io.Reader, std
 	defer os.RemoveAll(controlDir)
 	if err := os.Chmod(controlDir, 0o711); err != nil {
 		return err
+	}
+	if pin.Kind == "python" {
+		// venv records the directory of argv[0] as its home. Use the real
+		// interpreter, never a temporary alias or the relocated Debian bin link.
+		real, err := filepath.EvalSymlinks(pin.Binary)
+		if err != nil {
+			return err
+		}
+		launcher := filepath.Join(controlDir, "python")
+		script := "#!/bin/sh\nexec '" + strings.ReplaceAll(real, "'", "'\\''") + "' \"$@\"\n"
+		if err := os.WriteFile(launcher, []byte(script), 0700); err != nil {
+			return err
+		}
+		if err := os.Chmod(launcher, 0755); err != nil {
+			return err
+		}
 	}
 	controlPath := filepath.Join(controlDir, "control.sock")
 	listener, err := net.Listen("unix", controlPath)
@@ -285,7 +311,7 @@ func serveRestrictedShell(account *user.User, uid, gid int, stdin io.Reader, std
 	done := make(chan struct{})
 	defer close(done)
 	go serveRuntimeControl(listener, account.Username, done)
-	args := buildBubblewrapArgs(account, home, runtimeRoot, controlDir, controlPath)
+	args := buildBubblewrapArgs(account, home, cfg, pin, controlDir, controlPath)
 	command := exec.Command(bwrap, args...)
 	// Enter the user namespace as the login itself. Inside a single-ID
 	// namespace a subsequent setresuid to the host UID can fail with EPERM.
@@ -338,7 +364,46 @@ func shellCredentials(account *user.User, uid, gid int) (*syscall.Credential, er
 	return cred, nil
 }
 
-func buildBubblewrapArgs(account *user.User, home, runtimeRoot, controlDir, controlPath string) []string {
+func shellEnvironment(managed bool, pin hostops.ShellRuntime, controlDir string) []string {
+	const systemPath = "/usr/local/bin:/usr/bin:/bin"
+	var args []string
+	path := systemPath
+	if managed {
+		args = append(args, "--setenv", "DEPLOYCP_MANAGED_SITE", "1")
+	}
+	if pin.Binary != "" {
+		dir := filepath.Dir(pin.Binary)
+		const aliases = "/run/deploycp-bin"
+		// Distribution Python slots can contain only python3. A versioned
+		// PHP CLI can exist without an unversioned executable in the slot.
+		if pin.Kind == "php" && filepath.Base(pin.Binary) != "php" {
+			args = append(args, "--dir", aliases, "--symlink", pin.Binary, aliases+"/php")
+			dir = aliases
+		} else if pin.Kind == "python" {
+			wheels := filepath.Join(filepath.Dir(dir), "usr/share/python-wheels")
+			if st, err := os.Lstat(wheels); err == nil && st.IsDir() {
+				args = append(args, "--ro-bind", wheels, hostops.PythonWheels)
+			}
+			args = append(args, "--dir", aliases, "--symlink", controlDir+"/python", aliases+"/python", "--symlink", controlDir+"/python", aliases+"/python3")
+			dir = aliases + ":" + dir
+		}
+		if pin.Kind == "php" {
+			// Load CLI extensions without exposing FPM pool configurations.
+			base := "/etc/php/" + pin.Version
+			for _, file := range []string{base + "/cli", base + "/mods-available", "/etc/php.ini", "/etc/php.d"} {
+				if st, err := os.Lstat(file); err == nil && (st.IsDir() || st.Mode().IsRegular()) {
+					args = append(args, "--ro-bind", file, file)
+				}
+			}
+		}
+		path = dir + ":" + systemPath
+		args = append(args, "--setenv", "DEPLOYCP_RUNTIME", pin.Kind, "--setenv", "DEPLOYCP_RUNTIME_VERSION", pin.Version, "--setenv", "DEPLOYCP_RUNTIME_BINARY", pin.Binary)
+	}
+	return append(args, "--setenv", "PATH", path)
+}
+
+func buildBubblewrapArgs(account *user.User, home string, cfg SandboxConfig, pin hostops.ShellRuntime, controlDir, controlPath string) []string {
+	runtimeRoot := filepath.Clean(cfg.RuntimeRoot)
 	term := strings.TrimSpace(os.Getenv("TERM"))
 	if term == "" || strings.ContainsAny(term, " \t\r\n/") {
 		term = "xterm-256color"
@@ -369,7 +434,6 @@ func buildBubblewrapArgs(account *user.User, home, runtimeRoot, controlDir, cont
 		"--setenv", "USER", account.Username,
 		"--setenv", "LOGNAME", account.Username,
 		"--setenv", "SHELL", "/bin/bash",
-		"--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
 		"--setenv", "TERM", term,
 		"--setenv", "LANG", "C.UTF-8",
 	}
@@ -392,6 +456,7 @@ func buildBubblewrapArgs(account *user.User, home, runtimeRoot, controlDir, cont
 	if info, err := os.Stat(runtimeRoot); err == nil && info.IsDir() {
 		args = append(args, "--ro-bind", runtimeRoot, runtimeRoot)
 	}
+	args = append(args, shellEnvironment(cfg.Managed, pin, controlDir)...)
 	// Bubblewrap creates missing intermediate target directories itself. Those
 	// implicit ancestors can be non-traversable after credentials change even
 	// when the mounted home itself is correctly owned. Declare every ancestor

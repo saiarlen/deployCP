@@ -242,7 +242,15 @@ func main() {
 	if cmd == "bootstrap-host" && len(os.Args) != 2 && (!fresh || !panelcli.Installed()) {
 		log.Fatal("usage: deploycp bootstrap-host [--fresh] (fresh installations only)")
 	}
-	hostOnly := (cmd == "bootstrap-host" || cmd == "prepare-update" || cmd == "verify-host") && panelcli.Installed()
+	maintenance := cmd == "bootstrap-host" || cmd == "prepare-update" || cmd == "verify-host"
+	hostOnly := maintenance && panelcli.Installed()
+	if maintenance && !hostOnly {
+		// An unpacked CLI uses the development layout. It must never replace
+		// a managed SSH bridge or verify a different set of accounts.
+		if _, err := os.Lstat("/opt/deploycp/.deploycp-v2"); !os.IsNotExist(err) {
+			log.Fatalf("use the installed /opt/deploycp/bin/deploycp for %s", cmd)
+		}
+	}
 	load := config.Load
 	if separated || platformCLI || hostOnly {
 		load = config.Read

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"deploycp/internal/hostops"
+
 	"github.com/pkg/sftp"
 )
 
@@ -23,7 +25,7 @@ func TestBubblewrapShellOnlyMountsPlatformHomeWritable(t *testing.T) {
 	if err := os.MkdirAll(runtimeRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	args := buildBubblewrapArgs(&user.User{Username: "siteuser"}, home, runtimeRoot, "/run/test-control", "/run/test-control/control.sock")
+	args := buildBubblewrapArgs(&user.User{Username: "siteuser"}, home, SandboxConfig{RuntimeRoot: runtimeRoot}, hostops.ShellRuntime{}, "/run/test-control", "/run/test-control/control.sock")
 	joined := strings.Join(args, " ")
 	for _, want := range append([]string{
 		"--dir /etc",
@@ -226,5 +228,29 @@ func TestRestrictedGroups(t *testing.T) {
 		if _, err := parseRestrictedGroups([]string{"1001", id}); err == nil {
 			t.Fatal("accepted invalid group", id)
 		}
+	}
+}
+
+func TestManagedShellEnvironment(t *testing.T) {
+	const base = "/usr/local/bin:/usr/bin:/bin"
+	for _, tc := range []struct{ kind, version, bin, path string }{
+		{"php", "8.5", "/usr/bin/php8.5", "/run/deploycp-bin"},
+		{"php", "8.0", "/slots/php/8.0/bin/php", "/slots/php/8.0/bin"},
+		{"go", "go1.27.5", "/slots/go/go1.27.5/bin/go", "/slots/go/go1.27.5/bin"},
+		{"node", "node24", "/slots/node/node24/bin/node", "/slots/node/node24/bin"},
+		{"python", "python3.12", "/slots/python/python3.12/bin/python3", "/run/deploycp-bin:/slots/python/python3.12/bin"},
+	} {
+		args := strings.Join(shellEnvironment(true, hostops.ShellRuntime{Package: hostops.Package{Kind: tc.kind, Version: tc.version}, Binary: tc.bin}, "/run/control"), " ")
+		for _, want := range []string{"--setenv DEPLOYCP_RUNTIME_VERSION " + tc.version, "--setenv DEPLOYCP_RUNTIME_BINARY " + tc.bin, "--setenv PATH " + tc.path + ":" + base, "--setenv DEPLOYCP_MANAGED_SITE 1"} {
+			if !strings.Contains(args, want) {
+				t.Errorf("missing %s in %s", want, args)
+			}
+		}
+		if strings.Contains(args, "/fpm") || strings.Contains(args, "/registry") {
+			t.Errorf("sensitive paths in %s", args)
+		}
+	}
+	if got := strings.Join(shellEnvironment(false, hostops.ShellRuntime{}, "/run/control"), " "); got != "--setenv PATH "+base {
+		t.Fatal(got)
 	}
 }

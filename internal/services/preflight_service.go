@@ -353,6 +353,29 @@ func activeSSHUsers(users []models.SiteUser) []models.SiteUser {
 	return active
 }
 
+// Exercise command resolution inside the same unprivileged namespace used by
+// SSH. An empty shell can start successfully even when the pin is ignored.
+const managedShellProbe = `[[ $DEPLOYCP_MANAGED_SITE == 1 ]] || exit 1
+case "$DEPLOYCP_RUNTIME" in
+  "") exit 0 ;;
+  python)
+    for tool in python python3; do
+      actual=$(command "$tool" -I -S -c 'import sys; print(sys.executable)') || exit 1
+      [[ $actual -ef "$DEPLOYCP_RUNTIME_BINARY" ]] || exit 1
+    done
+    exit 0 ;;
+  node)
+    tool=node
+    npm_path=${DEPLOYCP_RUNTIME_BINARY%/*}/npm
+    if [[ -e $npm_path ]]; then [[ $(type -P npm) == "$npm_path" ]] || exit 1; fi
+    ;;
+  go|php) tool=$DEPLOYCP_RUNTIME ;;
+  *) exit 1 ;;
+esac
+[[ -x "$DEPLOYCP_RUNTIME_BINARY" && $(type -P "$tool") -ef "$DEPLOYCP_RUNTIME_BINARY" ]] || exit 1
+exit 0
+`
+
 func restrictedShellSmokeTestUser(ctx context.Context, sudo, shellPath string, item models.SiteUser, managed bool) error {
 	username := strings.TrimSpace(item.Username)
 	if !filepath.IsAbs(strings.TrimSpace(item.HomeDirectory)) {
@@ -361,6 +384,9 @@ func restrictedShellSmokeTestUser(ctx context.Context, sudo, shellPath string, i
 	testCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	cmd := restrictedShellTestCommand(testCtx, sudo, username, shellPath, "")
 	cmd.Stdin = strings.NewReader("exit\n")
+	if managed {
+		cmd.Stdin = strings.NewReader(managedShellProbe)
+	}
 	output, err := cmd.CombinedOutput()
 	cancel()
 	if testCtx.Err() == context.DeadlineExceeded {

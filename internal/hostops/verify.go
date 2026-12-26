@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 func restrictedAccount(name, home string, uid, gid int) bool {
@@ -77,25 +76,7 @@ func RestrictedAccounts() ([]SSHAccount, error) {
 	}
 	for i, a := range accounts {
 		s, ok := sites[a.Domain]
-		if !ok {
-			return nil, denied
-		}
-		st, err := os.Lstat(s.Home())
-		if err != nil || !st.IsDir() || trustedParent(s.Home()) != nil || s.UID < 1000 || st.Sys().(*syscall.Stat_t).Uid != uint32(s.UID) {
-			return nil, denied
-		}
-		if s.User == a.User && s.UID == a.UID && s.GID == a.GID {
-			accounts[i].SiteRef = s.SiteRef
-			continue
-		}
-		found := false
-		for _, l := range s.Logins {
-			if l == a.Login && s.loginMatches(l) {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !ok || !s.ownsLogin(a.Login) {
 			return nil, denied
 		}
 		accounts[i].SiteRef = s.SiteRef

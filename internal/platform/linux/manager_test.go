@@ -20,6 +20,34 @@ func TestRestrictedShellScriptSyntax(t *testing.T) {
 	}
 }
 
+func TestManagedShellRejectsWrongRuntimeVersion(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "runtime")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\n' \"$REPORTED\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ kind, pin, good, wrong string }{
+		{"php", "8.5", "8.5", "8.4"},
+		{"go", "go1.27.5", "go1.27.5", "go1.27.50"},
+		{"node", "node24", "v24.1.2", "v240.1.2"},
+		{"node", "node24.24.0", "v24.24.0", "v24.24.1"},
+		{"python", "python3.14", "Python 3.14.2", "Python 3.140.2"},
+		{"python", "python3.13.18", "Python 3.13.18", "Python 3.13.19"},
+	} {
+		for _, output := range []string{tc.good, tc.wrong, ""} {
+			// macOS development hosts have Bash but may not have GNU timeout.
+			cmd := exec.Command("/bin/bash", "-c", "timeout() { shift; \"$@\"; }\n"+restrictedShellRC)
+			cmd.Env = []string{"HOME=" + dir, "USER=demo", "PATH=/usr/bin:/bin", "DEPLOYCP_MANAGED_SITE=1",
+				"DEPLOYCP_RUNTIME=" + tc.kind, "DEPLOYCP_RUNTIME_VERSION=" + tc.pin,
+				"DEPLOYCP_RUNTIME_BINARY=" + bin, "REPORTED=" + output}
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != (output == tc.good) || err != nil && !strings.Contains(string(out), "Cannot start the selected") {
+				t.Errorf("pin %s, output %q: %v %s", tc.pin, output, err, out)
+			}
+		}
+	}
+}
+
 func TestRestrictedShellRoutesTransfersThroughPrivilegedHelper(t *testing.T) {
 	for _, want := range []string{
 		"sftp-server|internal-sftp",

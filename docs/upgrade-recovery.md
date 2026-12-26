@@ -2,6 +2,10 @@
 
 DeployCP v1.2 uses a new installation and schema. Only update a v1.2 installation with the v1.2 updater. Keep an independent backup and test recovery before updates.
 
+## Restricted SSH after upgrading to v1.2.7
+
+Existing v1.2.6 sites keep their saved runtime selections. The updater refreshes the SSH helper and its configuration. Open a new SSH session to pick up the selected version. No site recreation or global default change is required. With an SSH-enabled site, run `sudo deploycp verify-host` from the administrator account and check the [site commands](separated-panel.md#platform-access-and-recovery-in-v127) from the restricted account.
+
 ## Resume an interrupted installation
 
 For fresh installations started with v1.2.2 or newer, correct the error shown by the installer. Keep the original installer and SSH session. If APT reports an interrupted transaction, follow its repair instructions first. From the private directory containing the trusted installer, run these commands one at a time.

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Run from the checkout with a locally built native Linux archive.
 set -euo pipefail
-archive=${1:?pass the trusted v1.2.6 Linux archive for the Docker host architecture}
+archive=${1:?pass the trusted v1.2.7 Linux archive for the Docker host architecture}
 [[ -f $archive ]]
 case "$(docker info --format '{{.Architecture}}')" in
   arm64|aarch64) arch=arm64 ;;
   amd64|x86_64) arch=amd64 ;;
   *) exit 2 ;;
 esac
-[[ $(basename "$archive") == "deploycp-v1.2.6-linux-$arch.tar.gz" ]]
+[[ $(basename "$archive") == "deploycp-v1.2.7-linux-$arch.tar.gz" ]]
 image="deploycp-alma-php:lab-$$-$RANDOM"
 trial=
 cleanup() {
@@ -37,7 +37,7 @@ grep -q '^AlmaLinux release 9' /etc/redhat-release
 [[ ! -e /usr/bin/php && ! -e /usr/bin/node ]]
 ssh-keygen -A
 mkdir -p /run/sshd
-export DEPLOYCP_REAL_DNF=1 DEPLOYCP_VERSION=v1.2.6
+export DEPLOYCP_REAL_DNF=1 DEPLOYCP_VERSION=v1.2.7
 source tests/install-linux.sh custom
 php-fpm -t
 test -S /run/php-fpm/www.sock
@@ -80,7 +80,7 @@ grep -F 'PHP 8.0.' /tmp/php-probe
 if nginx -t 2>&1 | grep -q 'conflicting server name'; then exit 1; fi
 echo "PASS new PHP platform via Nginx on AlmaLinux"
 if [[ ${DEPLOYCP_TEST_NAMESPACES:-} == 1 ]]; then
-  check_restricted_login labwp /home/deploycp-sites/wp.test
+  check_restricted_login labwp /home/deploycp-sites/wp.test php 8.0
 fi
 check_platform_runtime 2 go go1.27.5
 check_platform_runtime 3 node node26.15.1

@@ -21,7 +21,7 @@ if [[ -x "$release/candidate" ]]; then
   mv "$release/candidate" "$release/deploycp"
   echo "Testing upgrade between different controller builds"
 fi
-export DEPLOYCP_VERSION=v1.2.6
+export DEPLOYCP_VERSION=v1.2.7
 sqlite3() { command sqlite3 -cmd '.timeout 10000' "$@"; }
 scratch=$(mktemp -d)
 old_tree=$(stat -c '%d:%i' "$CORE_DIR")
@@ -134,7 +134,13 @@ else
   page /profile
 fi
 cmp "$CORE_DIR/bin/deploycp" /usr/local/libexec/deploycp-transfer
-grep -qx APP_VERSION=v1.2.6 "$ENV_FILE"
+grep -qx APP_VERSION=v1.2.7 "$ENV_FILE"
+for action in prepare-update bootstrap-host verify-host; do
+  if "$release/deploycp" "$action" >/tmp/unpacked-maintenance 2>&1; then exit 1; fi
+  grep -Fq 'use the installed /opt/deploycp/bin/deploycp' /tmp/unpacked-maintenance
+done
+grep -Fq '"managed":true' /etc/deploycp/restricted-shell.json
+echo 'PASS unpacked CLI cannot downgrade the managed SSH bridge'
 grep -q refresh-runtime-catalogs /etc/cron.d/deploycp-catalog
 cmp /tmp/original-log-policy /etc/logrotate.d/deploycp
 cmp /tmp/fresh-site-log-policy /etc/logrotate.d/deploycp-site-logs
@@ -180,7 +186,7 @@ grep -q '^failed ' "$LOG_DIR/system/backup.status"
 echo 'PASS missing database refusal'
 # Prepare a failed snapshot without modifying the panel database.
 ln -s /bin/false "/tmp/install-tools/sqlite3"
-if DEPLOYCP_VERSION=v1.2.7 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
+if DEPLOYCP_VERSION=v1.2.8 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
 grep -i snapshot "$scratch/snapshot.log"
 mv "/tmp/install-tools/sqlite3" "$scratch/failed-snapshot"
 check_data

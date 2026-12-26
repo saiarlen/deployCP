@@ -223,6 +223,11 @@ func createVenv(interpreter, tools string) error {
 	if err != nil || len(pip) > 1 {
 		return denied
 	}
+	// Preserve the real Python prefix in pyvenv.cfg for relocated packages.
+	interpreter, err = filepath.EvalSymlinks(interpreter)
+	if err != nil {
+		return err
+	}
 	args := []string{"-I", "-m", "venv", "--copies", tools}
 	if len(pip) == 0 {
 		return exec.Command(interpreter, args...).Run()

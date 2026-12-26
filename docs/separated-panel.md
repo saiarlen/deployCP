@@ -22,9 +22,22 @@ The scheduled application SQL and Redis export uses a separate controller subpro
 
 The controller can write SQLite. A sticky directory protects the root-owned database and operation lock names. The host socket trusts the controller identity. Do not treat this as a sandbox for hostile panel administrators.
 
-## Platform access and recovery in v1.2.6
+## Platform access and recovery in v1.2.7
 
 The primary SSH command uses the detected listener port. The panel prefers port 22 when available and otherwise shows the first detected port. Detection is read-only. If it fails, check the listener before connecting. The restricted helper switches to the site identity before starting Bubblewrap. Updates refresh that helper for existing accounts.
+
+On every new restricted SSH login, DeployCP reads the site’s saved runtime from its root-owned registry. The primary user and additional SSH users get the same site version before and after service attachment. Managed logins ignore legacy `.deploycp/runtime.env` files. System defaults are unchanged.
+
+| Site | Check inside a new SSH session |
+| --- | --- |
+| PHP | `php -v` and `php -m` |
+| Go | `go version` and `go env GOROOT` |
+| Node.js | `node --version` and `npm --version` |
+| Python | `python3 -V`, `python -V` and `python -m venv .venv` in a new project |
+
+Each new managed shell checks the selected interpreter's reported version inside the sandbox. A missing or mismatched executable can prevent a restricted shell from opening. Use the administrator session to check `sudo deploycp verify-host`, repair the managed installation or select another installed version in the platform settings. Then reconnect. SSH transfers and the administrator’s shell have separate entry points.
+
+On Debian and Ubuntu, the installer and updater prepare an empty `/usr/share/python-wheels` mount point if it is missing. For distribution Python versions that include pip wheels, SSH mounts the selected version's wheels read-only inside the sandbox. Existing system wheels remain unchanged. Virtual environments reference the installed interpreter and survive logout. Recreate the environment when switching Python versions.
 
 Platform backups exclude `.deploycp-user-state` at the site root. Each SSH user keeps private history and caches there. Site files in `htdocs` remain in scope.
 
