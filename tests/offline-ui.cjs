@@ -9,6 +9,8 @@ const assets = path.resolve(process.env.DEPLOYCP_TEST_ASSETS || path.join(__dirn
 const cases = [
   ["services", "services", "Managed System Services"],
   ["security", "security", "Database tools"],
+  ["firewall", "firewall", "Sync SSH ports"],
+  ["enroll", "", "Two-factor authentication required"],
   ["profile", "", "Active sessions"],
   ["site", "ssl", "Domain aliases"],
   ["operations", "operations", "Backups"],
@@ -52,7 +54,13 @@ async function check(browser, width) {
     const heading = page.getByText(label, {exact: true}).first();
     await heading.waitFor({state: "visible", timeout: 5000});
     await heading.evaluate(el => el.scrollIntoView({block:"center"}));
-    assert(await page.evaluate(() => !!window.jQuery && !!document.querySelector("svg")));
+    if (view === "enroll") {
+      assert.equal(await page.locator("script, a").count(), 0);
+      assert.equal(await page.getByText("Sign out", {exact:true}).evaluate(el => el.form.getAttribute("action")), "/logout");
+      assert.equal(await page.getByText("Set up authenticator", {exact:true}).evaluate(el => el.form.getAttribute("action")), "/profile/factor/start");
+    } else {
+      assert(await page.evaluate(() => !!window.jQuery && !!document.querySelector("svg")));
+    }
     assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
     await page.screenshot({path: path.join(fixtures, view + width + ".png"), animations: "disabled"});
     if (view === "operations") {

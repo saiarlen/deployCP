@@ -54,3 +54,22 @@ REBOOT_FROM=first bash tests/vm/run.sh tls readiness-acme 3
 ```
 
 Allow about six minutes for the controller's real five-minute startup timer. The test covers the primary hostname, an alias, the panel and a self-signed control. It also requests an additional unresolvable alias to verify failed validation preserves the original certificate. The client verifies the certificate chain, hostnames, HTTPS content and changed serials from live Nginx handshakes. Never install the lab CA on a real server or workstation. This test cannot validate public DNS, public CA acceptance or inbound routing.
+
+## Ubuntu 26.04 SSH protection, FTPS and interrupted installation
+
+The lab sets the systemd SSH socket to TCP 7722 while leaving the SSH configuration at its default. It holds an authenticated loopback session across installation or upgrade, checks the Fail2ban action and `verify-host`, and opens a second session. The upgrade also checks that UFW rules stay unchanged and that the Firewall settings action repairs a stale jail using the live port.
+
+The reboot case checks the running jail again and serves the panel at `panel.test` with a temporary certificate trusted only by the guest test client. It requires two-factor authentication for the lab administrator, follows the enrollment flow through Nginx and the ingress socket, checks recovery code delivery, and opens Settings and Platforms. This tests local HTTPS. Public certificate issuance and renewal require separate validation.
+
+Use a separate empty LAB directory, Apple Silicon, Docker, Swift, Python 3, zstd and a trusted ARM64 release. The guest uses the Ubuntu kernel, systemd, an offline package mirror and the distribution's enforcing ProFTPD profile. The Ubuntu image builder applies the base libc updates before boot.
+
+```sh
+export LAB=$(mktemp -d /private/tmp/deploycp-ubuntu.XXXXXXXX)
+bash tests/vm/prepare.sh ubuntu
+bash tests/vm/bundle.sh dist/deploycp-v1.2.2-linux-arm64.tar.gz
+bash tests/vm/run.sh fresh ubuntu-full 4
+bash tests/vm/run.sh interrupted ubuntu-resume 4
+REBOOT_FROM=interrupted bash tests/vm/run.sh restarted ubuntu-reboot 4
+```
+
+The recovery case deliberately fails a policy reload, verifies that the old override remains intact, checks that systemd refuses to start ProFTPD without its TLS configuration, reproduces the kernel denial, then runs the installed installer with `--resume`. It compares the credentials, setup token and environment before testing a real FTPS handshake and plaintext rejection. For the upgrade case, extract a separately verified v1.2.1 ARM64 archive under `$LAB/bundle/previous` with its top-level directory stripped, then run `bash tests/vm/run.sh upgraded ubuntu-upgrade 4`. The guest installs that version with the two manual FTPS rules, creates a lab admin and checks the session after updating.

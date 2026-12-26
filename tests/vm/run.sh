@@ -30,6 +30,10 @@ else
 fi
 export COPYFILE_DISABLE=1
 payload=(now db-fixture http-fixture channel)
+if [[ $mode == ubuntu-upgrade ]]; then
+  [[ -x $LAB/bundle/previous/deploycp ]]
+  payload+=(previous)
+fi
 if [[ $mode == readiness-acme ]]; then
   [[ -x $LAB/bundle/pebble ]]
   payload+=(pebble)

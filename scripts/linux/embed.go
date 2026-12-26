@@ -5,3 +5,6 @@ import _ "embed"
 
 //go:embed profiles.sh
 var Profiles string
+
+//go:embed ssh-protection.sh
+var SSHProtection string

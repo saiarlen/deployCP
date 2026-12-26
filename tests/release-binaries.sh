@@ -27,6 +27,7 @@ trap 'rm -rf -- "$dir"' EXIT
 tar -xzf "$archive" -C "$dir"
 cd "$dir/$(basename "$archive" .tar.gz)"
 for file in .env.example scripts/linux/install.sh scripts/linux/install-remote.sh scripts/linux/update.sh scripts/linux/layout.sh \
+            scripts/linux/{install-state,profiles,separated-panel,ssh-protection,sqlite-snapshot}.sh \
             scripts/linux/{recovery-public.pem,deploycp-channel.json} \
             scripts/linux/check-backup.sh frontend/assets/vendor/packages.json frontend/templates/platform_deploy.jet.html \
             frontend/assets/vendor/{utilities.css,jquery.min.js,chart.umd.min.js,lucide.min.js,notyf.min.js,notyf.min.css} \

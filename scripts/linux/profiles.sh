@@ -209,7 +209,10 @@ profile_expand() {
   done
   case "$manager" in
     apt)
-      if [[ " $expected " == *" ftp "* ]]; then packages+=(proftpd-mod-crypto); fi
+      if [[ " $expected " == *" ftp "* ]]; then
+        packages+=(proftpd-mod-crypto)
+        guard_new_proftpd
+      fi
       apt-get update
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-upgrade "${packages[@]}" ;;
     dnf|yum) "$manager" install -y "${packages[@]}" ;;
@@ -376,17 +379,106 @@ EOF
 }
 
 # A missing TLS module must never silently enable plaintext transfers.
-configure_managed_ftps() {
-  local dir=/etc/deploycp/ftps target=/etc/proftpd/conf.d/deploycp-tls.conf
-  [[ -d /etc/proftpd/conf.d && ! -L /etc/proftpd/conf.d && ! -L $dir ]] || return 1
-  install -d -m 0700 -o root -g root "$dir"
-  if [[ ! -e $dir/server.key && ! -e $dir/server.crt ]]; then
-    openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj '/CN=DeployCP FTPS' \
-      -keyout "$dir/server.key" -out "$dir/server.crt" 2>/dev/null
+# Ubuntu confines proftpd even during its root-run configuration test. Only
+# grant reads of the exact DeployCP files used by mod_tls and AuthUserFile.
+configure_proftpd_apparmor() (
+  set -e
+  local base=/etc/apparmor.d profile=/etc/apparmor.d/proftpd
+  local override=$base/local/proftpd file rule tmp
+  [[ -e $profile || -L $profile ]] || return 0
+  [[ ! -L $base && -f $profile && ! -L $profile && ! -L $base/local && ! -L $override ]] || exit 1
+  grep -Eq '^[[:space:]]*#?include[[:space:]]+(if[[:space:]]+exists[[:space:]]+)?<local/proftpd>' "$profile" || {
+    echo "Review ProFTPD AppArmor profile: missing local/proftpd include" >&2
+    exit 1
+  }
+  mkdir -p "$base/local"
+  for file in "$base" "$base/local" "$profile" "$override"; do
+    [[ -e $file ]] || continue
+    [[ $(stat -c %u "$file") == 0 && -z $(find "$file" -maxdepth 0 -perm /022 -print -quit) ]] || exit 1
+  done
+  [[ ! -e $override || -f $override ]] || exit 1
+  tmp=$(mktemp -d "$base/local/.deploycp.XXXXXXXX")
+  trap 'rm -rf -- "$tmp"' EXIT
+  if [[ -f $override ]]; then
+    cp -p "$override" "$tmp/new"
+  else
+    install -m 0644 /dev/null "$tmp/new"
   fi
-  [[ -s $dir/server.key && -s $dir/server.crt ]] || return 1
+  for file in /etc/deploycp/ftps/server.{crt,key} /var/lib/deploycp/registry/ftp.passwd; do
+    rule="$file r,"
+    grep -Fxq "$rule" "$tmp/new" || printf '\n%s\n' "$rule" >>"$tmp/new"
+  done
+  if ! cmp -s "$tmp/new" "$override"; then
+    if [[ -f $override ]]; then cp -p "$override" "$tmp/old"; fi
+    mv -T "$tmp/new" "$override"
+  fi
+  # A previous attempt may have stopped between publishing and loading.
+  if [[ -r /sys/module/apparmor/parameters/enabled ]] && grep -q '^Y' /sys/module/apparmor/parameters/enabled; then
+    if ! apparmor_parser -T -r "$profile"; then
+      if [[ -e $tmp/old ]]; then mv -T "$tmp/old" "$override"
+      elif [[ ! -e $tmp/new ]]; then unlink "$override"; fi
+      echo "Failed to load ProFTPD AppArmor policy" >&2
+      exit 1
+    fi
+  fi
+)
+
+# APT may start ProFTPD before the installer reaches TLS configuration.
+# Keep a new unit closed across package failures, SIGKILL and reboots.
+guard_new_proftpd() (
+  local dir=/etc/systemd/system/proftpd.service.d tmp
+  if command -v proftpd >/dev/null || systemctl cat proftpd.service &>/dev/null; then return 0; fi
+  [[ ! -L $dir ]] || exit 1
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/.deploycp.XXXXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  printf '%s\n' '[Unit]' 'ConditionPathExists=/etc/proftpd/conf.d/deploycp-tls.conf' >"$tmp"
+  chmod 0644 "$tmp"
+  local target=$dir/deploycp-ftps.conf
+  if [[ -e $target || -L $target ]]; then
+    [[ -f $target && ! -L $target ]] && cmp -s "$tmp" "$target" || exit 1
+  else
+    mv -T "$tmp" "$target"
+  fi
+  systemctl daemon-reload
+)
+
+valid_ftps_pair() {
+  local key=$1/server.key cert=$1/server.crt key_pub cert_pub
+  [[ -f $key && ! -L $key && $(stat -c %u:%a:%h "$key") =~ ^0:[46]00:1$ &&
+     -f $cert && ! -L $cert && $(stat -c %u "$cert") == 0 && -z $(find "$cert" -perm /022 -print -quit) ]] || return 1
+  openssl x509 -in "$cert" -checkend 0 -noout >/dev/null || return 1
+  key_pub=$(openssl pkey -in "$key" -passin pass: -pubout) || return 1
+  cert_pub=$(openssl x509 -in "$cert" -pubkey -noout) || return 1
+  [[ -n $key_pub && $key_pub == "$cert_pub" ]]
+}
+
+configure_managed_ftps() (
+  # A package can auto-start a plaintext daemon. Fail closed on every error.
+  trap 'systemctl stop proftpd || true' EXIT
+  local dir=/etc/deploycp/ftps target=/etc/proftpd/conf.d/deploycp-tls.conf tmp
+  [[ -d /etc/proftpd/conf.d && ! -L /etc/proftpd/conf.d && ! -L $dir ]] || return 1
+  if [[ ! -e $dir ]]; then
+    # Publish the pair together, even if key generation is interrupted.
+    (
+      tmp=$(mktemp -d /etc/deploycp/.ftps.XXXXXXXX)
+      trap 'rm -rf -- "$tmp"' EXIT
+      openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj '/CN=DeployCP FTPS' \
+        -keyout "$tmp/server.key" -out "$tmp/server.crt" 2>/dev/null
+      mv -Tn "$tmp" "$dir"
+      [[ ! -e $tmp ]]
+    )
+  fi
+  [[ -d $dir && $(stat -c %u:%a "$dir") == 0:700 &&
+     ! -L $target && ( ! -e $target || -f $target ) ]] && valid_ftps_pair "$dir" || {
+    echo "Review existing DeployCP FTPS credentials or configuration" >&2
+    return 1
+  }
   if [[ ! -e $target && ! -L $target ]]; then
-    (umask 022; set -C; cat >"$target" <<'FTPS'
+    (
+      tmp=$(mktemp /etc/proftpd/.deploycp-tls.XXXXXXXX)
+      trap 'rm -f -- "$tmp"' EXIT
+      cat >"$tmp" <<'FTPS'
 <IfModule !mod_tls.c>
   LoadModule mod_tls.c
 </IfModule>
@@ -396,10 +488,14 @@ TLSProtocol TLSv1.2 TLSv1.3
 TLSRSACertificateFile /etc/deploycp/ftps/server.crt
 TLSRSACertificateKeyFile /etc/deploycp/ftps/server.key
 FTPS
+      chmod 0644 "$tmp"
+      mv -Tn "$tmp" "$target"
     )
   fi
-  if ! grep -Fxq 'TLSRequired on' "$target" || ! /usr/sbin/proftpd -t || ! systemctl reload-or-restart proftpd; then
-    systemctl stop proftpd
-    return 1
-  fi
-}
+  configure_proftpd_apparmor
+  grep -Fxq 'TLSEngine on' "$target"
+  grep -Fxq 'TLSRequired on' "$target"
+  /usr/sbin/proftpd -t
+  systemctl reload-or-restart proftpd
+  trap - EXIT
+)

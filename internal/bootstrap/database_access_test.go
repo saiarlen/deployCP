@@ -46,6 +46,11 @@ func TestDatabasePolicyPersistsAcrossRestart(t *testing.T) {
 
 func testPanel(t *testing.T, initial bool) *Application {
 	t.Helper()
+	return testPanelSecurity(t, initial, initial)
+}
+
+func testPanelSecurity(t *testing.T, initial, csrfEnabled bool) *Application {
+	t.Helper()
 	root := t.TempDir()
 	templates, err := filepath.Abs("../../frontend")
 	if err != nil {
@@ -73,7 +78,7 @@ func testPanel(t *testing.T, initial bool) *Application {
 		cfg.Security.BootstrapAdminPass = ""
 		cfg.Security.SetupTokenRequired = true
 	}
-	cfg.Security.CSRFEnabled = initial
+	cfg.Security.CSRFEnabled = csrfEnabled
 	app, err := BuildConfigured(cfg, false)
 	if err != nil {
 		t.Fatal(err)
@@ -489,7 +494,7 @@ func TestOfflineHostingViews(t *testing.T) {
 	if err := app.DB.Create(&site).Error; err != nil {
 		t.Fatal(err)
 	}
-	for name, path := range map[string]string{"services": "/settings?tab=services", "profile": "/profile", "security": "/settings?tab=security", "site": utils.PlatformShowURL("website", site.ID) + "?tab=ssl", "operations": utils.PlatformShowURL("website", site.ID) + "?tab=operations"} {
+	for name, path := range map[string]string{"services": "/settings?tab=services", "profile": "/profile", "security": "/settings?tab=security", "firewall": "/settings?tab=firewall", "site": utils.PlatformShowURL("website", site.ID) + "?tab=ssl", "operations": utils.PlatformShowURL("website", site.ID) + "?tab=operations"} {
 		page := request(cookie, "GET", path, "", 200)
 		if strings.Contains(page, "<script src=\"https:") || strings.Contains(page, "fonts.googleapis.com") {
 			t.Fatal("remote frontend asset", name)
@@ -504,6 +509,15 @@ func TestOfflineHostingViews(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, name+".html"), []byte(page), 0600); err != nil {
 				t.Fatal(err)
 			}
+		}
+	}
+	if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
+		if err := app.Repos.Settings.Set(services.FactorPolicyKey, "admins", false); err != nil {
+			t.Fatal(err)
+		}
+		page := request(cookie, "GET", "/profile", "", 200)
+		if err := os.WriteFile(filepath.Join(dir, "enroll.html"), []byte(page), 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

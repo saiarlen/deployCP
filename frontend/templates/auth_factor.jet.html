@@ -41,6 +41,23 @@
           <a href="/platforms" class="btn">Cancel</a>
         </div>
       </form>
+      {{ else if EnrollmentRequired }}
+      <h1 id="two-factor">Two-factor authentication required</h1>
+      <p>Set up an authenticator to continue using DeployCP. Enter your panel password to get a QR code, then verify the six-digit code from your app.</p>
+      {{ if Message != "" }}<p role="alert">{{ Message }}</p>{{ end }}
+      <form action="/logout" id="sign-out" method="post">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      </form>
+      <form action="/profile/factor/start" method="post">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <label>Panel password
+          <input class="field" name="password" type="password" required autocomplete="current-password">
+        </label>
+        <div class="actions">
+          <button class="btn btn-primary" type="submit">Set up authenticator</button>
+          <button class="btn" type="submit" form="sign-out">Sign out</button>
+        </div>
+      </form>
       {{ else if len(Codes) > 0 }}
       <h1>Save your recovery codes</h1>
       <p>Two-factor authentication is on. Store these codes somewhere safe. Each works once and this list is shown only now.</p>

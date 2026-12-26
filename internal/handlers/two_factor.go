@@ -16,7 +16,7 @@ func (h *AuthHandler) Factor(c *fiber.Ctx) error {
 	}
 	current, _ := c.Locals("verified_login").(string)
 	protectFactorPage(c)
-	data := fiber.Map{"Approval": false, "CSRFToken": csrfTokenFromContext(c), "Theme": c.Locals("ui_theme"), "Codes": []string{}}
+	data := fiber.Map{"Approval": false, "EnrollmentRequired": false, "CSRFToken": csrfTokenFromContext(c), "Theme": normalizeTheme(c.Locals("ui_theme")), "Codes": []string{}}
 	fail := func(message string) error { h.base.Sessions.SetFlash(c, message); return c.Redirect("/profile") }
 	switch c.Params("action") {
 	case "start":
@@ -55,6 +55,8 @@ func (h *AuthHandler) Factor(c *fiber.Ctx) error {
 
 func protectFactorPage(c *fiber.Ctx) {
 	c.Set("Cache-Control", "no-store")
-	c.Set("Referrer-Policy", "no-referrer")
+	// Fiber verifies the Referer on HTTPS form submissions. Keep it on
+	// this origin only, including for database reauthentication.
+	c.Set("Referrer-Policy", "same-origin")
 	c.Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }

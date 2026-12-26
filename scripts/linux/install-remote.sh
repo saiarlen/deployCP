@@ -25,12 +25,13 @@ PUBLIC_KEY
 
 case "${1:-}" in
   --print-public-key) embedded_public_key; exit 0 ;;
+  --resume) [[ $# == 1 ]] || exit 2; ACTION=resume ;;
   --update) ACTION=update ;;
   --profile)
     [[ $# == 2 ]] || { echo "Specify a profile" >&2; exit 2; }
     export DEPLOYCP_PROFILE="$2" ;;
   "") ;;
-  *) echo "Use --update, --profile NAME or --print-public-key" >&2; exit 2 ;;
+  *) echo "Use --resume, --update, --profile NAME or --print-public-key" >&2; exit 2 ;;
 esac
 
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -58,9 +59,20 @@ if [[ -L /etc/deploycp || -e /etc/deploycp && ( ! -d /etc/deploycp || $(stat -c 
   echo "Unsafe DeployCP configuration directory" >&2
   exit 1
 fi
+if [[ $ACTION == resume ]]; then
+  pending=/etc/deploycp/install.pending
+  [[ -f $pending && ! -L $pending && $(stat -c %u:%a:%h "$pending") == 0:600:1 ]] ||
+    { echo "No safe pending installation to resume" >&2; exit 1; }
+  read -r original _ <"$pending"
+  [[ $original =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ && ${VERSION:-$original} == "$original" && $public_key == "$pin" ]] ||
+    { echo "Resume requires the original release and signing key" >&2; exit 1; }
+  VERSION=$original
+fi
 # A managed update must use the existing recovery root. Check the latest
 # signed channel before choosing a download location or trusting a signer.
 if [[ $ACTION == update ]]; then
+  [[ ! -e /etc/deploycp/install.pending && ! -L /etc/deploycp/install.pending ]] ||
+    { echo "Finish installation with --resume before updating" >&2; exit 1; }
   controller=/opt/deploycp/bin/deploycp
   [[ -f /etc/deploycp/config.env && -x $controller ]] || { echo "Installed v1.2 controller required" >&2; exit 1; }
   [[ $public_key == "$pin" ]] || { echo "Updates require the managed release key" >&2; exit 1; }
@@ -195,10 +207,12 @@ fi
 
 cd "$PKG_DIR"
 case "$ACTION" in
-  install)
+  install|resume)
     actual_root=$(openssl dgst -sha256 -r ./scripts/linux/recovery-public.pem | awk '{print $1}')
     [[ $actual_root == "$RECOVERY_SHA256" ]] || { echo "Recovery root mismatch" >&2; exit 1; }
-    DEPLOYCP_RELEASE_PUBLIC_KEY="$public_key" bash ./scripts/linux/install.sh
+    args=()
+    if [[ $ACTION == resume ]]; then args+=(--resume); fi
+    DEPLOYCP_RELEASE_PUBLIC_KEY="$public_key" bash ./scripts/linux/install.sh "${args[@]}"
     ;;
   update)
     cmp -s ./scripts/linux/recovery-public.pem /var/lib/deploycp/recovery-public.pem &&

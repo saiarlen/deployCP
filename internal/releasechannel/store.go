@@ -199,6 +199,37 @@ func initChannel(dir string, legacy bool) error {
 	})
 }
 
+// An interrupted fresh install can already have the recovery root. Match
+// the verified package byte for byte and finish only the missing policy.
+func resumeInit(dir string) error {
+	return locked(func() error {
+		if err := trusted(configDir+"/install.pending", false); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(configDir + "/config.env"); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("cannot resume enrollment on a configured host")
+		}
+		p, root, data, err := packaged(dir)
+		if err != nil {
+			return err
+		}
+		if err := checkPin(p); err != nil {
+			return err
+		}
+		if have, err := protected(rootFile); err != nil || !bytes.Equal(have, root) {
+			return errors.New("recovery root differs from interrupted installation")
+		}
+		have, err := protected(policyFile)
+		if errors.Is(err, os.ErrNotExist) {
+			return atomic(policyFile, data)
+		}
+		if err != nil || !bytes.Equal(have, data) {
+			return errors.New("channel policy differs from interrupted installation")
+		}
+		return nil
+	})
+}
+
 // Advance the high-water mark first. A crash before the PEM mirror is written
 // blocks installs until the operator explicitly imports the same signed file.
 // Package rollback must never resurrect the previous signer.
@@ -249,6 +280,12 @@ func Command(args []string) error {
 	switch {
 	case len(args) == 2 && (args[0] == "init" || args[0] == "enroll"):
 		if err := initChannel(args[1], args[0] == "enroll"); err != nil {
+			return err
+		}
+	case len(args) == 1 && args[0] == "repo":
+		// Print the verified installed repository below.
+	case len(args) == 2 && args[0] == "resume-init":
+		if err := resumeInit(args[1]); err != nil {
 			return err
 		}
 	case len(args) == 3 && args[0] == "preflight":

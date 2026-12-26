@@ -14,7 +14,11 @@ func TestManagementCatalog(t *testing.T) {
 	account := SitePassword{User: "site", Home: "/home/deploycp-sites/sample", UID: 1022, GID: 1022, Password: "new pass"}
 	archive := SiteArchive{User: account.User, Home: account.Home}
 	redis := Redis{ID: 1, DB: 3, Port: 16379, Password: "abc\"\\"}
+	if (Request{Operation: "ssh-protect", Firewall: &fw}).validate() == nil {
+		t.Fatal("SSH protection accepted a user-supplied port")
+	}
 	for _, r := range []Request{
+		{Operation: "ssh-protect", Firewall: &FirewallRule{}},
 		{Operation: "ufw-repair", Firewall: &fw}, {Operation: "redis-repair", Redis: &redis},
 		{Operation: "ftp-repair", FTP: &FTP{SiteRef: SiteRef{ID: 12, Domain: "lab.test"}, User: "ftpuser", Password: "fixture-pass"}},
 		{Operation: "cron-repair", Cron: &CronJob{Site: 12, ID: 2, User: "demo", Home: "/home/deploycp-sites/lab.test", Schedule: "@daily", Command: "true"}},

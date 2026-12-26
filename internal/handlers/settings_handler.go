@@ -346,6 +346,7 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		"EventsStart":               eventsStart,
 		"EventsEnd":                 eventsEnd,
 		"PanelLogs":                 h.panelLogsForView(),
+		"SSHProtectionAvailable":    h.base.Config.App.Separated,
 		"FirewallRules":             firewallRules,
 		"FirewallBackend":           firewallBackend,
 		"FirewallHostActive":        firewallHostActive,
@@ -932,6 +933,16 @@ func buildRuntimeSummary(runtime string, entries []services.RuntimeVersionState,
 		DefaultBinary: strings.TrimSpace(def.Binary),
 		DefaultScope:  scope,
 	}
+}
+
+func (h *SettingsHandler) SyncSSHProtection(c *fiber.Ctx) error {
+	ports, err := h.firewallService.SyncSSHProtection(c.Context(), currentUserID(c), c.IP())
+	message := "Fail2ban protects SSH on TCP " + ports
+	if err != nil {
+		message = err.Error()
+	}
+	h.base.Sessions.SetFlash(c, message)
+	return c.Redirect("/settings?tab=firewall")
 }
 
 func (h *SettingsHandler) FirewallCreate(c *fiber.Ctx) error {

@@ -1,0 +1,16 @@
+# ARM64 guest with the distribution's enforcing ProFTPD AppArmor profile.
+FROM ubuntu:26.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update --error-on=any && apt-get install -y --no-install-recommends \
+ systemd-sysv udev dbus kmod linux-image-virtual initramfs-tools zstd \
+ e2fsprogs dpkg-dev iproute2 openssh-server python3 python3-systemd \
+ ca-certificates procps less psmisc apparmor apparmor-utils && update-initramfs -u
+RUN mkdir -p /mirror/partial && apt-get -o Dir::Cache::archives=/mirror --download-only -y install \
+ nginx certbot curl tar sqlite3 openssl cron sudo bubblewrap util-linux git ufw fail2ban logrotate acl \
+ mariadb-server mariadb-client postgresql postgresql-client redis-server proftpd-basic proftpd-mod-crypto \
+ varnish php-cli php-fpm php-mysql php-pgsql php-sqlite3 php-curl php-xml php-mbstring php-zip php-gd php-intl php-bcmath \
+ && cd /mirror && dpkg-scanpackages . /dev/null > Packages
+RUN apt-get install -y --no-install-recommends cpio
+# Apply the base OS libc updates before boot. This keeps dpkg's unrelated
+# libc-upgrade PID 1 re-exec out of the middle of the service install.
+RUN apt-get -o Dir::Cache::archives=/mirror install -y --only-upgrade libc6 libc-bin

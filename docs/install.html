@@ -61,10 +61,11 @@
             <div class="section-label">Pinned Version</div>
             <h2>Install a specific tagged release.</h2>
           </div>
-          <div class="code-block"><pre><code>tag=v1.2.0
+          <div class="code-block"><pre><code>tag=v1.2.2
 curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/saiarlen/deployCP/releases/download/$tag/deploycp-install.sh" -o deploycp-install.sh &amp;&amp;
 sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal</code></pre></div>
           <p>Use a new private directory and a published v1.2 tag that includes <code>deploycp-install.sh</code>. Omit <code>--profile minimal</code> for Standard. The installer saves the verified public key at <code>/etc/deploycp/release-public.pem</code> and preserves an existing trusted key.</p>
+          <p>If v1.2.2 reports a paused installation, fix the reported cause and run <code>sudo bash deploycp-install.sh --resume</code> from the same private directory. Keep the original installer, setup token and configuration.</p>
         </section>
 
         <section class="section anchor-section" id="update-flow">
@@ -72,8 +73,9 @@ sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal</code></
             <div class="section-label">Update</div>
             <h2>Update a v1.2 installation.</h2>
           </div>
-          <div class="code-block"><pre><code>sudo DEPLOYCP_VERSION=v1.2.1 bash /opt/deploycp/scripts/linux/install-remote.sh --update</code></pre></div>
+          <div class="code-block"><pre><code>sudo DEPLOYCP_VERSION=v1.2.2 bash /opt/deploycp/scripts/linux/install-remote.sh --update</code></pre></div>
           <p>Choose a newer signed v1.2 tag and test a separate backup first. Updates require the saved key. If it is missing, restore it from a trusted backup. The updater verifies the signature, stages both binaries and assets together, snapshots SQLite, switches releases and checks readiness. It leaves tenant configuration in place.</p>
+          <p>Keep your SSH connection open. Run <code>sudo deploycp verify-host</code> and check that <code>fail2ban_ssh</code> lists the actual SSH ports. If you change ports later, use Settings → Firewall → Sync SSH ports. This action leaves the SSH daemon and firewall rules unchanged.</p>
         </section>
 
         <section class="section anchor-section" id="what-happens">
@@ -152,7 +154,7 @@ sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal</code></
             <h2>Manual tarball install when remote bootstrap is not allowed.</h2>
           </div>
           <p>Start with an independently trusted copy of the installer and download the matching archive, checksum and signature. Replace the example tag and architecture. Run the following in a new directory. Stop if either verification fails.</p>
-          <div class="code-block"><pre><code>archive=deploycp-v1.2.0-linux-amd64.tar.gz
+          <div class="code-block"><pre><code>archive=deploycp-v1.2.2-linux-amd64.tar.gz
 bash deploycp-install.sh --print-public-key &gt; release-public.pem &amp;&amp;
 openssl dgst -sha256 -verify release-public.pem \
   -signature "$archive.sha256.sig" "$archive.sha256" &amp;&amp;

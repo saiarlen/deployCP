@@ -1020,6 +1020,18 @@
   </div>
 
   <div id="panel-firewall" class="settings-panel {{ if ActiveTab == "firewall" }}settings-panel-active{{ end }}">
+    {{ if SSHProtectionAvailable }}
+    <section class="surface p-5 sm:p-6 mb-5 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h2 class="text-lg font-semibold">SSH protection</h2>
+        <p class="text-sm opacity-70 mt-1">Sync Fail2ban after changing SSH ports on the server. SSH and firewall rules stay unchanged.</p>
+      </div>
+      <form method="post" action="/settings/firewall/ssh-protection">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <button type="submit" class="btn"><i data-lucide="refresh-cw"></i> Sync SSH ports</button>
+      </form>
+    </section>
+    {{ end }}
     <section class="surface p-5 sm:p-6 mb-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>

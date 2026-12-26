@@ -28,24 +28,6 @@ set_env_value() {
   fi
 }
 
-systemd_unit_exists() {
-  local name="$1"
-  systemctl list-unit-files "${name}.service" --no-legend 2>/dev/null | grep -q "${name}.service"
-}
-
-first_service_name() {
-  local fallback="$1"
-  shift
-  local candidate
-  for candidate in "$@"; do
-    if systemd_unit_exists "$candidate"; then
-      echo "$candidate"
-      return
-    fi
-  done
-  echo "$fallback"
-}
-
 ensure_default_envs() {
   if [[ ! -f "$ENV_FILE" ]]; then
     return
@@ -67,27 +49,6 @@ ensure_default_envs() {
   fi
   if [[ -z "$(read_env_value "$ENV_FILE" "BACKUP_POST_HOOK")" ]]; then
     set_env_value "$ENV_FILE" "BACKUP_POST_HOOK" ""
-  fi
-}
-
-ensure_fail2ban() {
-  local fail2ban_service
-  fail2ban_service="$(first_service_name fail2ban fail2ban fail2ban-server)"
-  mkdir -p /etc/fail2ban/jail.d
-  cat >/etc/fail2ban/jail.d/deploycp.local <<EOF
-[DEFAULT]
-ignoreip = 127.0.0.1/8 ::1
-bantime = 1h
-findtime = 10m
-maxretry = 6
-
-[sshd]
-enabled = true
-backend = systemd
-EOF
-  if systemd_unit_exists "$fail2ban_service"; then
-    systemctl enable "$fail2ban_service" >/dev/null 2>&1 || true
-    systemctl restart "$fail2ban_service" >/dev/null 2>&1 || true
   fi
 }
 
@@ -165,7 +126,9 @@ fi
 
 ensure_default_envs
 mkdir -p "${LOG_DIR}/system" "${LOG_DIR}/panel" "${DATA_DIR}/backups"
-ensure_fail2ban
+if [[ ! -d /run/sshd ]]; then install -d -o root -g root -m 0755 /run/sshd; fi
+ports=$(bash "$CORE_DIR/scripts/linux/ssh-protection.sh" install)
+echo "Fail2ban protects SSH on TCP $ports"
 ensure_logrotate
 ensure_backup_job
 echo "host hardening applied"

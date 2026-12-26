@@ -172,6 +172,20 @@ func (h *AuthHandler) ProfilePage(c *fiber.Ctx) error {
 	if uid == nil {
 		return c.Redirect("/login")
 	}
+	enabled, err := h.auth.FactorEnabled(*uid)
+	if err != nil {
+		return fiber.NewError(503, "Cannot load two-factor settings. Try again.")
+	}
+	required := c.Locals("factor_required") == true
+	if required && !enabled {
+		// The policy blocks all other panel actions until enrollment.
+		protectFactorPage(c)
+		return c.Render("auth_factor", fiber.Map{
+			"Approval": false, "EnrollmentRequired": true,
+			"CSRFToken": csrfTokenFromContext(c), "Theme": normalizeTheme(c.Locals("ui_theme")),
+			"Message": h.base.Sessions.PullFlash(c),
+		})
+	}
 	items, err := h.auth.ActiveSessions(*uid)
 	if err != nil {
 		return fiber.NewError(503, "Cannot load active sessions. Try again.")
@@ -187,11 +201,7 @@ func (h *AuthHandler) ProfilePage(c *fiber.Ctx) error {
 		device := sessionDevice(item.UserAgent)
 		rows = append(rows, login{item.ID, item.IP, device, item.ExpiresAt.In(utils.PanelLocation()).Format("02 Jan 2006 15:04 MST"), current == item.SessionID})
 	}
-	enabled, err := h.auth.FactorEnabled(*uid)
-	if err != nil {
-		return fiber.NewError(503, "Cannot load two-factor settings. Try again.")
-	}
-	return h.base.Render(c, "profile_index", fiber.Map{"Title": "Profile", "Logins": rows, "FactorRequired": c.Locals("factor_required") == true, "FactorEnabled": enabled})
+	return h.base.Render(c, "profile_index", fiber.Map{"Title": "Profile", "Logins": rows, "FactorRequired": required, "FactorEnabled": enabled})
 }
 
 func (h *AuthHandler) RevokeSession(c *fiber.Ctx) error {

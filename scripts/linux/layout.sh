@@ -33,3 +33,30 @@ require_space() {
     return 1
   fi
 }
+
+# Replace a legacy link to the controller itself without writing through it.
+ensure_cli_wrapper() (
+  local wrapper="/usr/local/bin/$BIN_NAME" target="$CORE_DIR/bin/$BIN_NAME" tmp
+  [[ -x $target ]] || return 1
+  if [[ -L $wrapper ]]; then
+    [[ $(readlink "$wrapper") == "$target" ]] || {
+      echo "Skipping unmanaged link $wrapper" >&2
+      return 0
+    }
+  elif [[ -e $wrapper ]]; then
+    [[ -f $wrapper ]] && grep -Fxq '# Managed by DeployCP CLI wrapper. Do not edit.' "$wrapper" || {
+      echo "Skipping unmanaged command $wrapper" >&2
+      return 0
+    }
+  fi
+  tmp=$(mktemp "$wrapper.XXXXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  cat >"$tmp" <<EOF
+#!/usr/bin/env bash
+# Managed by DeployCP CLI wrapper. Do not edit.
+export DEPLOYCP_ENV_FILE="${ENV_FILE}"
+exec "${target}" "\$@"
+EOF
+  chmod 0755 "$tmp"
+  mv -T "$tmp" "$wrapper"
+)

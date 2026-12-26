@@ -70,3 +70,33 @@ grep -Fq "$VARNISH_INCLUDE_VCL" "$VARNISH_MAIN_VCL"
 grep -Fq 'call deploycp_recv;' "$VARNISH_MAIN_VCL"
 grep -Fq 'call deploycp_backend_response;' "$VARNISH_MAIN_VCL"
 echo 'PASS Varnish include, backup and repeat integration'
+
+# Use the read-only entry point, with no dependency on the developer's host.
+(
+  systemctl() {
+    case "$2:$4" in
+      ssh.socket:ActiveState) printf '%s\n' "$active" ;;
+      ssh.socket:Listen) printf '%s\n' "$listen" ;;
+      ssh.service:MainPID) printf '%s\n' "$master" ;;
+    esac
+  }
+  sshd() { printf '%s\n' "$fixture_config"; }
+  ss() { printf '%s\n' 'LISTEN 0 100 [::]:2222 *:* users:(("sshd",pid=912,fd=3))' \
+                      'LISTEN 0 100 127.0.0.1:8888 *:* users:(("sshd",pid=1912,fd=4))'; }
+  observed() ( source scripts/linux/ssh-protection.sh ports )
+  fixture_config='port 22'
+  active=active master=912 listen='[::]:7722 (Stream) 0.0.0.0:7722 (Stream) [::]:2200 (Stream)'
+  [[ $(observed) == 2200,7722 ]] || exit 1
+  for listen in '' '0 (Stream)' '65536 (Stream)' '*:22,80 (Stream)' '22 (Datagram)'; do
+    if observed >/dev/null 2>&1; then exit 1; fi
+  done
+  active=inactive
+  [[ $(observed) == 2222 ]] || exit 1
+  master=0
+  [[ $(observed) == 22 ]] || exit 1
+  fixture_config=$'port 7722\nport 9922'
+  [[ $(observed) == 7722,9922 ]] || exit 1
+  fixture_config=''
+  if observed >/dev/null 2>&1; then exit 1; fi
+)
+echo 'PASS SSH socket, master PID, multiple ports, effective config and unsafe listener refusal'

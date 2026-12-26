@@ -19,16 +19,32 @@ Adding PHP to a Minimal installation through **Settings → Services** uses the 
 
 On Ubuntu 26.04, verify that `php8.5-fpm` and `mariadb-server` have APT candidates. The PHP packages require the Ubuntu Universe repository. Check a fresh Standard install with `sudo systemctl is-active php8.5-fpm mariadb nginx deploycp deploycp-ingress` and `sudo deploycp verify-host`. In **Create Platform**, confirm PHP 8.5 is selectable. A PHP or WordPress platform still needs its own site content and database setup.
 
-To repeat the Ubuntu Docker check, build a trusted v1.2.1 archive for the Docker host architecture. For ARM64, run the following from the source root.
+To repeat the Ubuntu Docker check, build a trusted v1.2.2 archive for the Docker host architecture. For ARM64, run the following from the source root.
 
 ```bash
-VERSION=v1.2.1 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
-bash tests/ubuntu-php-docker.sh dist/deploycp-v1.2.1-linux-arm64.tar.gz
+VERSION=v1.2.2 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+bash tests/ubuntu-php-docker.sh dist/deploycp-v1.2.2-linux-arm64.tar.gz
 ```
 
 The image preparation downloads Ubuntu packages and WordPress. The fresh container has no network or host mounts and starts without PHP or MariaDB. APT uses the cached Ubuntu indexes and archives, so offline index refresh warnings are expected. Service management, socket activation and firewall commands are simulated. Nginx, PHP-FPM, MariaDB, WordPress and both panel processes run as real processes. This check does not validate boot under systemd or public HTTPS.
 
-The v1.2.1 ARM64 Docker run on Ubuntu 26.04.1 selected PHP 8.5.4 and MariaDB 11.8.6. The panel provisioned a WordPress platform, and the test loaded Ubuntu's WordPress package into its document root. Nginx and the per-site FPM pool handled installation and a second request. Both requests returned the value stored in MariaDB, and a request for `wp-config.php` returned 403. A separate Minimal install added PHP 8.5 through the dashboard.
+The v1.2.1 and v1.2.2 ARM64 Docker runs on Ubuntu 26.04 selected PHP 8.5.4 and MariaDB 11.8.6. The panel provisioned a WordPress platform, and the test loaded Ubuntu's WordPress package into its document root. Nginx and the per-site FPM pool handled installation and a second request. Both requests returned the value stored in MariaDB, and a request for `wp-config.php` returned 403. A separate Minimal install added PHP 8.5 through the dashboard.
+
+### v1.2.2 installation and FTPS recovery
+
+The local ARM64 package passed a fresh Full installation on an updated Ubuntu 26.04 guest with systemd 259 and the distribution ProFTPD AppArmor profile enforcing. The guest accepted an explicit FTPS connection, rejected plaintext authentication and served the panel setup page. These checks passed again after reboot.
+
+The offline Docker suite interrupted service setup and killed the installer before the first controller start. It checked that the installer refused a changed ingress binary, a duplicate configuration key, an unsafe FTPS key, a missing setup token and an inactive selected service. Recovery retained the original database, setup token and FTPS credentials.
+
+An earlier guest hit a systemd connection error during a libc update while APT was configuring services. After reboot, `--resume` completed package installation. The test then forced a policy reload failure and reproduced the kernel denial for `server.crt`. A second resume preserved the environment file, setup token, certificate and private key. The upgrade test used local builds of v1.2.1 and v1.2.2 and retained the manual certificate rules and authenticated session. See the [Ubuntu VM tests](../tests/vm/README.md#ubuntu-2604-ssh-protection-ftps-and-interrupted-installation) and [recovery procedure](upgrade-recovery.md#resume-an-interrupted-installation).
+
+### v1.2.2 SSH and sign-in checks
+
+The Ubuntu 26.04 ARM64 lab used an active systemd SSH socket on TCP 7722 with the OpenSSH configuration left at its default. The Full installation and the upgrade from v1.2.1 retained a connected SSH client, accepted a second login and reported 7722 through both the running Fail2ban action and `sudo deploycp verify-host`. The upgrade preserved the existing UFW rules. Settings → Firewall → Sync SSH ports repaired a stale managed jail using the listener on the guest.
+
+After rebooting separate copies of the new and upgraded guests, the lab required authenticator enrollment for the administrator. Nginx served the panel over HTTPS using a temporary local certificate. Enrollment returned recovery codes and restored access to Settings and Platforms. This check does not exercise a public certificate authority.
+
+The isolated Docker suite covered all four profiles, update rollback, signing and recovery with disposable keys, encrypted backup recovery and SQL restoration. The offline browser checks covered seven panel views at 390 and 1280 pixels. Linux package smoke tests ran natively on ARM64 and under emulation on AMD64 and ARMv7. Production signing, public distribution and a native AMD64 server upgrade are separate checks.
 
 ### Profile selection
 

@@ -20,7 +20,11 @@ SH
 cat >/tmp/install-tools/systemctl <<'SH'
 #!/usr/bin/env bash
 set -eu
+# Daemons started by real systemd never inherit the installer lock.
+exec 6>&-
 echo "$*" >> /tmp/services
+if [[ "$*" == 'is-active --quiet redis-server' && -f /tmp/stop-redis ]]; then exit 1; fi
+if [[ "$*" == 'reload-or-restart proftpd' && -f /tmp/stop-ftps ]]; then exit 1; fi
 if [[ -e /tmp/install-tools/ubuntu ]]; then
   case "$*" in
     'enable --now php8.5-fpm.service')
@@ -70,7 +74,7 @@ case "$1" in
       done
     fi ;;
   start)
-    if [[ $2 == nginx ]]; then nginx; fi
+    if [[ $2 == nginx && ! -s /run/nginx.pid ]]; then nginx; fi
     [[ $2 == deploycp ]] || exit 0
     if [[ -f /tmp/fail ]]; then unlink /tmp/fail; exit 1; fi
     if [[ -f /tmp/interrupt ]]; then unlink /tmp/interrupt; kill -KILL "$PPID"; exit 1; fi
@@ -111,6 +115,14 @@ case "$1" in
     exit 1 ;;
 esac
 SH
+# Simulate the daemon only. The Ubuntu VM tests use the distribution client.
+cat >/tmp/install-tools/fail2ban-client <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  'get sshd actions') printf 'Actions:\nnftables\n' ;;
+  'get sshd action nftables port') sed -n 's/^port = //p' /etc/fail2ban/jail.d/deploycp.local ;;
+esac
+SH
 chmod 755 /tmp/install-tools/*
 if [[ ${DEPLOYCP_REAL_APT:-} == 1 ]]; then
   touch /tmp/install-tools/ubuntu
@@ -122,6 +134,7 @@ fi
 cat >/tmp/install-tools/ufw <<'SH'
 #!/usr/bin/env bash
 echo "$*" >>/tmp/firewall-requests
+if [[ $1 == status ]]; then echo 'Status: inactive'; fi
 SH
 chmod 755 /tmp/install-tools/ufw
 # ProFTPD requires a resolvable local hostname even with Docker networking disabled.
@@ -140,12 +153,98 @@ if [[ $1 == standard && ${DEPLOYCP_REAL_APT:-} != 1 ]]; then
   grep -q 'Simulated DB client install failure' /tmp/failed-install.log
   [[ ! -e /var/lib/deploycp && ! -e /etc/deploycp/config.env && ! -e /opt/deploycp ]]
   unlink /tmp/fail-db-client
+  ln -s /opt/deploycp/bin/deploycp /usr/local/bin/deploycp
+  installer=(bash scripts/linux/install.sh --resume)
   echo 'PASS failed database dependency leaves installer ready to retry'
+fi
+pending=/etc/deploycp/install.pending
+if [[ $1 == full ]]; then
+  # Reproduce the service-stage failure on an already configured host.
+  touch /tmp/stop-ftps
+  if "${installer[@]}" >/tmp/interrupted 2>&1; then exit 1; fi
+  grep -q ' services full ' "$pending"
+  grep -qx 'stop proftpd' /tmp/services
+  [[ $(stat -c '%u:%a' "$pending") == 0:600 ]]
+  unlink /tmp/stop-ftps
+  sha256sum /etc/deploycp/{config.env,ftps/server.crt,ftps/server.key} >/tmp/existing
+  cp /var/lib/deploycp/setup-token /tmp/original
+  installer=(bash /opt/deploycp/scripts/linux/install.sh --resume)
+  if DEPLOYCP_PROFILE=minimal "${installer[@]}" >/tmp/bad 2>&1; then exit 1; fi
+  chmod 0666 "$pending"
+  if "${installer[@]}" >/tmp/bad 2>&1; then exit 1; fi
+  chmod 0600 "$pending"
+  expect_refusal() {
+    if "${installer[@]}" >/tmp/bad 2>&1; then exit 1; fi
+    grep -Fq "$1" /tmp/bad || { echo "Expected refusal: $1"; exit 1; }
+    [[ -f $pending ]]
+  }
+  echo invalid >>"$pending"
+  expect_refusal 'Invalid installation checkpoint'
+  sed -i '$d' "$pending"
+  if bash scripts/linux/install-remote.sh --update >/tmp/bad 2>&1; then exit 1; fi
+  grep -q 'Finish installation' /tmp/bad
+  ingress=/opt/deploycp/bin/deploycp-ingress
+  cp -p "$ingress" /tmp/ingress.original
+  echo changed >>"$ingress"
+  expect_refusal 'Installed binary changed'
+  mv /tmp/ingress.original "$ingress"
+  echo 'APP_PORT=9999' >>/etc/deploycp/config.env
+  expect_refusal 'Configuration differs'
+  sed -i '$d' /etc/deploycp/config.env
+  chmod 0644 /etc/deploycp/ftps/server.key
+  expect_refusal 'Review existing DeployCP FTPS'
+  chmod 0600 /etc/deploycp/ftps/server.key
+  flock /run/deploycp-install.lock sleep 4 &
+  locker=$!
+  sleep .2
+  if "${installer[@]}" >/tmp/bad 2>&1; then exit 1; fi
+  grep -q 'Another installer' /tmp/bad
+  wait "$locker"
+  touch /tmp/interrupt
+  if "${installer[@]}" >/tmp/restart 2>&1; then exit 1; fi
+  grep -q ' start full ' "$pending"
+  initial=$(stat -c %i /var/lib/deploycp/db/deploycp.sqlite)
+  mv /var/lib/deploycp/db/setup-token /tmp/saved-token
+  expect_refusal 'Missing setup token'
+  mv /tmp/saved-token /var/lib/deploycp/db/setup-token
+  touch /tmp/stop-redis
+  expect_refusal 'Service redis-server is inactive'
+  [[ -s /var/lib/deploycp/db/deploycp.sqlite ]]
+  unlink /tmp/stop-redis
+  echo 'PASS rejected changed ingress, invalid configuration, unsafe FTPS key, missing token and inactive service'
+elif [[ $1 == custom ]]; then
+  # Staging can be repeated without re-enrolling or replacing trust files.
+  mv assets/adminer/adminer.php /tmp/adminer
+  if "${installer[@]}" >/tmp/interrupted 2>&1; then exit 1; fi
+  grep -q ' stage custom ' "$pending"
+  mv /tmp/adminer assets/adminer/adminer.php
+  installer=(bash scripts/linux/install.sh --resume)
+  sha256sum /var/lib/deploycp/{recovery-public.pem,deploycp-channel.json} >/tmp/trust
+elif [[ ${DEPLOYCP_TEST_REMOTE_INSTALL:-} == 1 ]]; then
+  touch /tmp/fail
+  if "${installer[@]}" >/tmp/interrupted 2>&1; then exit 1; fi
+  grep -q ' start minimal ' "$pending"
+  installer=(bash scripts/linux/install-remote.sh --resume)
+  if DEPLOYCP_VERSION=v1.2.9 "${installer[@]}" >/tmp/bad 2>&1; then exit 1; fi
 fi
 if ! "${installer[@]}" >/tmp/install.log 2>&1; then
  ls -ln /var/lib/deploycp/db 2>/dev/null || :
  tail -15 /tmp/install.log; tail -5 /tmp/panel.log 2>/dev/null || true
  exit 1
+fi
+[[ ! -e $pending ]]
+[[ -f /usr/local/bin/deploycp && ! -L /usr/local/bin/deploycp ]]
+cmp "$release/deploycp" /opt/deploycp/bin/deploycp
+if bash scripts/linux/install.sh --resume >/tmp/completed 2>&1; then exit 1; fi
+grep -q 'No safe pending' /tmp/completed
+if [[ $1 == full ]]; then
+  sha256sum -c /tmp/existing
+  cmp /tmp/original /var/lib/deploycp/db/setup-token
+  [[ $initial == "$(stat -c %i /var/lib/deploycp/db/deploycp.sqlite)" ]]
+  echo 'PASS service interruption, concurrency, unsafe checkpoint, SIGKILL and preserved database'
+elif [[ $1 == custom ]]; then
+  sha256sum -c /tmp/trust
+  echo 'PASS custom profile staging recovery'
 fi
 cd /opt/deploycp
 source scripts/linux/layout.sh

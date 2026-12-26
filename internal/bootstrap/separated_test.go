@@ -88,6 +88,7 @@ func TestSeparatedOperationGuard(t *testing.T) {
 		{"POST", "/settings/runtime-versions/php/repository", 204},
 		{"POST", "/settings/runtime-versions/custom/add", 501},
 		{"POST", "/settings/firewall", 204},
+		{"POST", "/settings/firewall/ssh-protection", 204},
 		{"POST", "/settings/firewall/3/delete", 204},
 		{"POST", "/settings/firewall/3/exec", 501},
 		{"POST", "/apps/1/manage/database", 204},

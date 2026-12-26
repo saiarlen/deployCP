@@ -14,9 +14,19 @@ Explicit bootstrap credentials still support unattended provisioning. The develo
 
 This rotates the login key only. The data key protects stored credentials, TOTP seeds, application variables and archive authentication. Replacing that key without a migration makes existing data unusable. On upgrades from a build with unkeyed session fingerprints, sign in again.
 
+## SSH protection
+
+DeployCP v1.2.2 detects SSH listeners from active systemd sockets or the SSH master process. It falls back to the effective OpenSSH configuration when neither is active. A new UFW firewall must allow all detected SSH ports before activation. Existing UFW rules restricting SSH by source are preserved.
+
+An update checks the stock DeployCP Fail2ban jail after the panel is healthy. The administrator action **Settings → Firewall → Sync SSH ports** repeats the check after a port change. It accepts no port input. Both paths leave the SSH listener, authentication methods and firewall access rules alone. The check skips customized jails and refuses a change if an established connection overlaps an SSH ban. A failed validation or reload restores the previous jail file. Use `sudo deploycp verify-host` to check the running jail.
+
+Keep your existing connection open and verify a second key-based login before restricting password access. Keep an independent recovery console available. If a jail was customized, review its configured ports and ban action manually.
+
 ## Sign-in and sessions
 
 Settings → Security → Two-factor authentication lets administrators require enrollment for administrators or everyone. Optional is the initial policy. People covered by the policy must enroll before continuing, including those already signed in. They cannot disable their factor while the policy applies. Keep recovery codes available before enforcement.
+
+If a v1.2.1 HTTPS enrollment failed with a security token error and the panel keeps returning to Profile, the two-factor policy is still active. Once v1.2.2 is published, upgrade over SSH with `sudo bash /opt/deploycp/scripts/linux/install-remote.sh --update` if the dashboard is unavailable. Open the upgraded panel in a fresh tab and scan the new QR code. Keep the same panel address throughout. Required enrollment shows only setup and sign-out until verification succeeds. The confirmation form uses a same-origin referrer and the original CSRF checks.
 
 Profile → Two-factor authentication lets each user enable an authenticator with the current password, a locally generated QR code and a six-digit code. Enrollment expires in ten minutes. Save all eight single-use recovery codes offline when shown. Sign in with your password and expand the verification field for the current authenticator code or one recovery code. A code used to enroll cannot also be used to sign in. Keep the server clock synchronized. When the policy permits it, disable and enroll again to replace depleted recovery codes. Enabling or disabling verification signs out other devices.
 

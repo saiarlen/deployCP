@@ -22,11 +22,6 @@ check_separated_install() {
   done
 }
 
-install_separated_units() {
-  useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin deploycp-panel
-  write_separated_units /etc/systemd/system
-}
-
 write_separated_units() {
   local units="$1"
   [[ "$release_owner" == root:root && -n "$panel_listener" ]]
@@ -143,10 +138,12 @@ prepare_panel_state() {
   # Sticky parent protects the root-owned database and advisory lock names.
   # SQLite needs to create its own journals in the same directory.
   chown root:deploycp-panel "${DATA_DIR}/db" "$db" "$db.operations.lock"
-  chmod 1770 "${DATA_DIR}/db"
   chmod 0660 "$db" "$db.operations.lock"
   if [[ -f ${DATA_DIR}/setup-token ]]; then
     mv "${DATA_DIR}/setup-token" "${DATA_DIR}/db/setup-token"
+  fi
+  if [[ -f ${DATA_DIR}/db/setup-token && ! -L ${DATA_DIR}/db/setup-token ]]; then
     chown deploycp-panel:deploycp-panel "${DATA_DIR}/db/setup-token"
   fi
+  chmod 1770 "${DATA_DIR}/db"
 }

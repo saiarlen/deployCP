@@ -29,7 +29,7 @@ COPYFILE_DISABLE=1 tar --exclude=.DS_Store --exclude=__pycache__ -cf - \
 # Optional prior trusted source root for cross-build upgrade rehearsal.
 if [[ -n ${DEPLOYCP_PRIOR_SOURCE:-} ]]; then
   mkdir "$scratch/prior"
-  COPYFILE_DISABLE=1 tar -C "$DEPLOYCP_PRIOR_SOURCE" -cf - go.mod go.sum main.go cmd/ingress internal scripts/linux/embed.go scripts/linux/profiles.sh | tar -C "$scratch/prior" -xf -
+  COPYFILE_DISABLE=1 tar -C "$DEPLOYCP_PRIOR_SOURCE" -cf - go.mod go.sum main.go cmd/ingress internal scripts/linux | tar -C "$scratch/prior" -xf -
   (cd "$scratch/prior" && GOWORK=off GOPROXY=off GOCACHE="$scratch/cache" go mod vendor)
 fi
 for stage in compiler host php databases recovery; do
@@ -66,7 +66,7 @@ docker exec -w /lab "$trial" bash -ec '
   go build -o /tmp/channel ./cmd/release-channel
   go build -ldflags="-s -w" -o /tmp/deploycp .
   CGO_ENABLED=0 go build -ldflags="-s -w" -o /tmp/deploycp-ingress ./cmd/ingress
-  [[ $(/tmp/deploycp --version) == "v1.2.1" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
+  [[ $(/tmp/deploycp --version) == "v1.2.2" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
   /tmp/deploycp --self-test
   /tmp/deploycp-ingress --self-test
 '
@@ -85,6 +85,7 @@ finish_trial
 for item in scripts tests .env.example readme.md assets docs frontend; do
   cp -R "$scratch/src/$item" "$scratch/pkg/"
 done
+host_check ssh-protection-linux
 for profile in minimal standard full custom; do host_check install-linux "$profile"; done
 host_check maintenance-linux
 host_check profile-dashboard-linux

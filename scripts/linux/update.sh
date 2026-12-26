@@ -136,28 +136,6 @@ finish_update() {
   exit "$status"
 }
 
-ensure_cli_wrapper() {
-  local wrapper="/usr/local/bin/${BIN_NAME}"
-  local target="${CORE_DIR}/bin/${BIN_NAME}"
-  if [[ ! -x "$target" ]]; then
-    return 0
-  fi
-  if [[ -e "$wrapper" ]] && ! grep -Fq "Managed by DeployCP CLI wrapper" "$wrapper" 2>/dev/null; then
-    if [[ "$(readlink "$wrapper" 2>/dev/null || true)" != "$target" ]]; then
-      echo "Skipping ${wrapper}; an unmanaged command already exists there" >&2
-      return 0
-    fi
-  fi
-  if [[ -L "$wrapper" ]]; then unlink "$wrapper"; fi
-  cat >"$wrapper" <<EOF
-#!/usr/bin/env bash
-# Managed by DeployCP CLI wrapper. Do not edit.
-export DEPLOYCP_ENV_FILE="${ENV_FILE}"
-exec "${target}" "\$@"
-EOF
-  chmod 0755 "$wrapper"
-}
-
 readonly SWAP=/opt/.deploycp-update
 readonly NEXT=$SWAP/release
 
@@ -244,6 +222,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 require_managed_install
+[[ ! -e $CONFIG_DIR/install.pending && ! -L $CONFIG_DIR/install.pending ]] || { echo "Finish installation with --resume before updating" >&2; exit 1; }
 install -d -m 0700 /var/lib/deploycp/updates
 key="$(printf '%s' "$CORE_DIR" | sha256sum | cut -d' ' -f1)"
 ROLLBACK_DIR="/var/lib/deploycp/updates/$key"
@@ -282,6 +261,10 @@ cmp -s "$DATA_DIR/recovery-public.pem" "$SCRIPT_DIR/recovery-public.pem" || { ec
 cmp -s "$DATA_DIR/deploycp-channel.json" "$SCRIPT_DIR/deploycp-channel.json" || { echo "Package channel mismatch" >&2; exit 1; }
 approved_repo=$("$PACKAGE_ROOT/deploycp" release-channel target "$(read_env_value "$ENV_FILE" APP_VERSION)" "$(resolved_release_version)")
 check_ingress_binary "$PACKAGE_ROOT"
+# Existing managed FTPS installations need the same local policy on upgrade.
+if grep -Fxq 'TLSRSACertificateFile /etc/deploycp/ftps/server.crt' /etc/proftpd/conf.d/deploycp-tls.conf 2>/dev/null; then
+  (source "$SCRIPT_DIR/profiles.sh"; configure_proftpd_apparmor)
+fi
 umask 022
 # Reserve space for staging, a snapshot, its restore copy and the WAL.
 size=$(du -sk "$CORE_DIR" "$PACKAGE_ROOT" | awk '{s+=$1} END{print s}')
@@ -344,3 +327,13 @@ systemctl is-active --quiet "${SERVICE_NAME}"
 verify_panel_http
 systemctl status "${SERVICE_NAME}" --no-pager
 record_stage committed
+
+# A host protection repair is independent of the panel release transaction.
+# Never alter sshd, socket units, the firewall or administrator-managed jails.
+if [[ -f /etc/fail2ban/jail.d/deploycp.local ]]; then
+  if ports=$(bash "$CORE_DIR/scripts/linux/ssh-protection.sh" upgrade); then
+    echo "Fail2ban protects SSH on TCP $ports"
+  else
+    echo "WARNING: Check SSH protection in Settings > Firewall." >&2
+  fi
+fi

@@ -48,21 +48,6 @@ resolved_release_version() {
   "$PACKAGE_ROOT/deploycp" --version
 }
 
-set_env_value() {
-  local file="$1"
-  local key="$2"
-  local value="$3"
-  if [[ ! -f "$file" ]]; then
-    return
-  fi
-  if grep -q "^${key}=" "$file"; then
-    sed -i.bak "s|^${key}=.*|${key}=${value}|" "$file"
-    rm -f "${file}.bak"
-  else
-    printf '%s=%s\n' "$key" "$value" >>"$file"
-  fi
-}
-
 stage_release_binary() {
   local candidate=""
   local target="${CORE_DIR}/bin/${BIN_NAME}"
@@ -83,27 +68,6 @@ stage_release_binary() {
     fi
   done
   return 1
-}
-
-ensure_cli_wrapper() {
-  local wrapper="/usr/local/bin/${BIN_NAME}"
-  local target="${CORE_DIR}/bin/${BIN_NAME}"
-  if [[ ! -x "$target" ]]; then
-    return 0
-  fi
-  if [[ -e "$wrapper" ]] && ! grep -Fq "Managed by DeployCP CLI wrapper" "$wrapper" 2>/dev/null; then
-    if [[ "$(readlink "$wrapper" 2>/dev/null || true)" != "$target" ]]; then
-      echo "Skipping ${wrapper}; an unmanaged command already exists there" >&2
-      return 0
-    fi
-  fi
-  cat >"$wrapper" <<EOF
-#!/usr/bin/env bash
-# Managed by DeployCP CLI wrapper. Do not edit.
-export DEPLOYCP_ENV_FILE="${ENV_FILE}"
-exec "${target}" "\$@"
-EOF
-  chmod 0755 "$wrapper"
 }
 
 stage_release_assets() {
@@ -212,7 +176,10 @@ install_packages() {
     apt)
       extra+=(openssh-client)
       if profile_has php; then extra+=(php-fpm "${apt_php_packages[@]}"); fi
-      if profile_has ftp; then extra+=(proftpd-mod-crypto); fi
+      if profile_has ftp; then
+        extra+=(proftpd-mod-crypto)
+        guard_new_proftpd
+      fi
       apt_get_install update -y
       apt_get_install install -y nginx certbot curl tar sqlite3 ca-certificates openssl procps cron sudo bubblewrap util-linux "${extra[@]}" ufw fail2ban logrotate acl
       ;;
@@ -617,36 +584,9 @@ ensure_nginx_integration() {
 
 ensure_service_enabled() {
   local service="$1"
-  if [[ -n "$service" ]] && systemd_unit_exists "$service"; then
-    systemctl enable "$service" >/dev/null 2>&1 || true
-    systemctl start "$service" >/dev/null 2>&1 || true
-  fi
-}
-
-ensure_sshd_runtime_dir() {
-  mkdir -p /run/sshd
-  chown root:root /run/sshd
-  chmod 0755 /run/sshd
-}
-
-detect_ssh_port() {
-  local port=""
-  if command -v sshd >/dev/null 2>&1; then
-    ensure_sshd_runtime_dir
-    port="$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2; exit }')"
-  fi
-  if [[ -z "$port" ]]; then
-    port="$(
-      awk '
-        /^[[:space:]]*#/ { next }
-        tolower($1) == "port" && $2 ~ /^[0-9]+$/ { print $2; exit }
-      ' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null
-    )"
-  fi
-  if [[ -z "$port" ]]; then
-    port="22"
-  fi
-  echo "$port"
+  systemctl enable "$service"
+  systemctl start "$service"
+  systemctl is-active --quiet "$service" || install_error "Service $service did not start."
 }
 
 read_env_value() {
@@ -660,34 +600,39 @@ read_env_value() {
 
 ensure_firewall_access() {
   # The panel listens only on loopback. Public HTTPS goes through Nginx.
-  local ssh_port ufw_status
-  ssh_port="$(detect_ssh_port)"
-
+  local ssh_port ports port ufw_status
+  local -a ssh_ports
+  ports=$(bash "$CORE_DIR/scripts/linux/ssh-protection.sh" ports)
+  IFS=, read -ra ssh_ports <<<"$ports"
   if command -v "$UFW_BINARY" >/dev/null 2>&1; then
-    "$UFW_BINARY" allow "${ssh_port}/tcp" >/dev/null 2>&1 || true
-    "$UFW_BINARY" allow "80/tcp" >/dev/null 2>&1 || true
-    "$UFW_BINARY" allow "443/tcp" >/dev/null 2>&1 || true
-    ufw_status="$("$UFW_BINARY" status 2>/dev/null || true)"
-    if printf '%s' "$ufw_status" | grep -qi "Status: inactive"; then
-      "$UFW_BINARY" --force enable >/dev/null 2>&1 || true
+    ufw_status=$(LC_ALL=C "$UFW_BINARY" status)
+    # An active firewall may already restrict SSH by source. Leave those
+    # rules alone. Never enable a new firewall if an allow command failed.
+    if [[ $ufw_status == "Status: inactive"* ]]; then
+      for ssh_port in "${ssh_ports[@]}"; do "$UFW_BINARY" allow "$ssh_port/tcp"; done
+    fi
+    "$UFW_BINARY" allow 80/tcp
+    "$UFW_BINARY" allow 443/tcp
+    if [[ $ufw_status == "Status: inactive"* ]]; then "$UFW_BINARY" --force enable; fi
+    return
+  fi
+  if command -v "$FIREWALLCMD_BINARY" >/dev/null 2>&1; then
+    if ! systemctl is-active --quiet firewalld; then
+      for ssh_port in "${ssh_ports[@]}" 80 443; do firewall-offline-cmd --add-port="$ssh_port/tcp"; done
+      systemctl enable --now firewalld
+    else
+      for port in 80 443; do
+        "$FIREWALLCMD_BINARY" --permanent --add-port="$port/tcp"
+        "$FIREWALLCMD_BINARY" --add-port="$port/tcp"
+      done
     fi
     return
   fi
-
-  if command -v "$FIREWALLCMD_BINARY" >/dev/null 2>&1; then
-    systemctl enable firewalld >/dev/null 2>&1 || true
-    systemctl start firewalld >/dev/null 2>&1 || true
-    "$FIREWALLCMD_BINARY" --permanent --add-port="${ssh_port}/tcp" >/dev/null 2>&1 || true
-    "$FIREWALLCMD_BINARY" --permanent --add-port="80/tcp" >/dev/null 2>&1 || true
-    "$FIREWALLCMD_BINARY" --permanent --add-port="443/tcp" >/dev/null 2>&1 || true
-    "$FIREWALLCMD_BINARY" --reload >/dev/null 2>&1 || true
-    return
-  fi
-
   if command -v "$IPTABLES_BINARY" >/dev/null 2>&1; then
-    "$IPTABLES_BINARY" -C INPUT -p tcp --dport "$ssh_port" -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport "$ssh_port" -j ACCEPT >/dev/null 2>&1 || true
-    "$IPTABLES_BINARY" -C INPUT -p tcp --dport 80 -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport 80 -j ACCEPT >/dev/null 2>&1 || true
-    "$IPTABLES_BINARY" -C INPUT -p tcp --dport 443 -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport 443 -j ACCEPT >/dev/null 2>&1 || true
+    for port in 80 443; do
+      "$IPTABLES_BINARY" -C INPUT -p tcp --dport "$port" -j ACCEPT 2>/dev/null ||
+        "$IPTABLES_BINARY" -I INPUT -p tcp --dport "$port" -j ACCEPT
+    done
   fi
 }
 
@@ -750,84 +695,17 @@ install_release_key() (
   ln -T "$tmp" "$release_pin"
 )
 
+
 source "$SCRIPT_DIR/profiles.sh"
-profile="${DEPLOYCP_PROFILE:-standard}"
-case "$profile" in minimal|standard|full|custom) ;; *) echo "Unknown installation profile" >&2; exit 2 ;; esac
-profile_select "$profile" "${DEPLOYCP_COMPONENTS:-}"
-[[ $EUID == 0 && -d /run/systemd/system ]] || { echo "DeployCP requires root installation on a systemd host" >&2; exit 1; }
-[[ -x "$PACKAGE_ROOT/$BIN_NAME" ]] || { echo "Use a complete DeployCP release archive" >&2; exit 1; }
-if [[ -e "${ENV_FILE}" ]]; then
-  echo "Existing installation detected. Use --update or Settings > Services to add components." >&2
-  exit 1
-fi
-check_ingress_binary "$PACKAGE_ROOT"
 source "$SCRIPT_DIR/separated-panel.sh"
-check_separated_install
-prepare_release_key
-expected_pem=$("$PACKAGE_ROOT/deploycp" release-channel preflight "$SCRIPT_DIR" "$(resolved_release_version)")
-[[ "$expected_pem" == "$release_pem" ]] || { echo "Signer differs from recovery-authorized key" >&2; exit 1; }
-# Allow for the unpacked release, database, logs and package manager.
-require_space / "$(( $(du -sk "$PACKAGE_ROOT" | cut -f1) + 262144 ))"
-if [[ -d /opt ]]; then require_space /opt "$(( $(du -sk "$PACKAGE_ROOT" | cut -f1) + 65536 ))"; fi
-require_space /var 262144
-umask 022
-pkg_manager="$(detect_pkg_manager)"
-new_varnish=no
-if profile_has varnish && [[ $pkg_manager == apt && ! -e /etc/varnish && ! -L /etc/varnish ]] &&
-   ! command -v varnishd >/dev/null && [[ $(systemctl show varnish.service -p LoadState --value) == not-found ]]; then
-  new_varnish=yes
-fi
-install_packages "$pkg_manager"
-if profile_has mariadb || profile_has postgres; then install_backup_tool_packages "$pkg_manager"; fi
-configure_platform_defaults
-initialize_databases
-if profile_has php; then
-  install_db_ui_helper_packages "$pkg_manager"
-  # Fail before reserving panel users or writing configuration if PHP is unusable.
-  install_default_php_runtime "$pkg_manager"
-fi
+source "$SCRIPT_DIR/install-state.sh"
 
-release_owner=root:root
-useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$APP_USER"
-mkdir -p \
-  "$CORE_DIR"/{assets,bin,scripts,docs} "$CONFIG_DIR" "$SITES_DIR" "$LOG_DIR"/{system,panel} \
-  "$DATA_DIR"/{db,generated/htpasswd,ssl,runtimes,backups,tmp} \
-  "$NGINX_AVAILABLE_DIR" \
-  "$NGINX_ENABLED_DIR" \
-  "$PROFTPD_CONF_DIR"
-
-install_release_key
-DEPLOYCP_REPO=$("$PACKAGE_ROOT/deploycp" release-channel init "$SCRIPT_DIR")
-install -o root -g root -m 0600 /dev/null "$CORE_DIR/.deploycp-v2"
-chmod 755 "$CORE_DIR" "$DATA_DIR" "${SITES_DIR}" "${LOG_DIR}" "${DATA_DIR}/tmp"
-chmod 0700 "${DATA_DIR}/backups"
-ensure_nginx_integration
-if profile_has varnish; then
-  (umask 022; ensure_varnish_integration)
-  if [[ $new_varnish == yes ]]; then configure_new_varnish_shutdown "$pkg_manager"; fi
-fi
-stage_release_binary
-install -m 0755 -o root -g root "$PACKAGE_ROOT/deploycp-ingress" "$CORE_DIR/bin/deploycp-ingress"
-ensure_cli_wrapper
-stage_release_assets
-ensure_bundled_adminer
-reset_adminer_helper
-
-# Never repurpose tenant accounts.
-new_service_identity() {
-  local name=$1
-  if id -u "$name" &>/dev/null || getent group "$name" >/dev/null; then
-    name="$name-$(openssl rand -hex 4)"
-  fi
-  useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$name" || return 1
-  printf '%s' "$name"
-}
-panel_listener=$(new_service_identity deploycp-web)
-helper_user=$(new_service_identity deploycp-dbui)
-chmod 0700 "${DATA_DIR}/db" "${DATA_DIR}/ssl"
-(umask 077; openssl rand -hex 24 > "${DATA_DIR}/setup-token")
-install -m 0600 /dev/null "${ENV_FILE}"
-cat >"${ENV_FILE}" <<EOF
+write_install_config() {
+  local tmp session_secret data_secret
+  session_secret=$(openssl rand -hex 32)
+  data_secret=$(openssl rand -hex 32)
+  tmp=$(mktemp "$CONFIG_DIR/.env.XXXXXXXX")
+  cat >"$tmp" <<EOF
 APP_NAME=DeployCP
 PANEL_RUN_AS=$panel_listener
 SITE_RUN_AS_OWNER=true
@@ -836,11 +714,11 @@ APP_ENV=production
 APP_HOST=127.0.0.1
 APP_PORT=2024
 APP_BASE_URL=http://localhost:2024
-APP_VERSION=$(resolved_release_version)
+APP_VERSION=$version
 DEPLOYCP_REPO=${DEPLOYCP_REPO:-saiarlen/deployCP}
 SQLITE_PATH=${DATA_DIR}/db/deploycp.sqlite
-SESSION_SECRET=$(openssl rand -hex 32)
-DATA_SECRET=$(openssl rand -hex 32)
+SESSION_SECRET=$session_secret
+DATA_SECRET=$data_secret
 SESSION_COOKIE_NAME=deploycp_session
 SESSION_SECURE_COOKIES=auto
 SESSION_HOURS=24
@@ -903,58 +781,187 @@ BACKUP_INCLUDE_PLATFORM_LOGS=false
 BACKUP_PRE_HOOK=
 BACKUP_POST_HOOK=
 EOF
-install_separated_units
-bash "${CORE_DIR}/scripts/linux/harden-host.sh"
+  mv -T "$tmp" "$ENV_FILE"
+}
 
-# Detect MariaDB socket auth — on fresh installs root can connect without a password.
-if command -v mariadb >/dev/null 2>&1; then
-  if mariadb -u root -e "SELECT 1" >/dev/null 2>&1; then
-    set_env_value "${ENV_FILE}" "MARIADB_ADMIN_USER" "root"
-    set_env_value "${ENV_FILE}" "MARIADB_ADMIN_PASSWORD" ""
+[[ $EUID == 0 && -d /run/systemd/system ]] || install_error "Requires root on a systemd host."
+[[ $# == 0 || ( $# == 1 && $1 == --resume ) ]] || install_error "Usage: install.sh [--resume]"
+umask 022
+# A dedicated file under root-owned /run avoids locking other system tools.
+exec 6>>/run/deploycp-install.lock
+flock -n 6 || install_error "Another installer is running."
+release_owner=root:root
+pkg_manager=$(detect_pkg_manager)
+package_bin=$PACKAGE_ROOT/deploycp
+if [[ ${1:-} == --resume ]]; then
+  resume_checkpoint
+  if [[ $PACKAGE_ROOT == "$CORE_DIR" ]]; then
+    [[ $phase != packages && $phase != stage ]] || install_error "Resume staging from the original release archive."
+    package_bin=$CORE_DIR/bin/deploycp
   fi
-elif command -v mysql >/dev/null 2>&1; then
-  if mysql -u root -e "SELECT 1" >/dev/null 2>&1; then
-    set_env_value "${ENV_FILE}" "MARIADB_ADMIN_USER" "root"
-    set_env_value "${ENV_FILE}" "MARIADB_ADMIN_PASSWORD" ""
+else
+  if [[ -e $pending || -L $pending ]]; then
+    install_error "Installation interrupted. Use the same installer with --resume."
   fi
+  if [[ -e $ENV_FILE ]]; then
+    install_error "Existing installation detected. Use --update or Settings > Services to add components."
+  fi
+  profile="${DEPLOYCP_PROFILE:-standard}"
+  case "$profile" in minimal|standard|full|custom) ;; *) install_error "Unknown installation profile" ;; esac
+  profile_select "$profile" "${DEPLOYCP_COMPONENTS:-}"
+  version=$(resolved_release_version)
+  selection=$(selected_components)
+  digest=$(install_digest "$PACKAGE_ROOT") || install_error "Incomplete release."
+  phase=preflight
 fi
 
-# Detect PostgreSQL peer auth — on fresh installs postgres user can connect via peer.
-if command -v psql >/dev/null 2>&1; then
-  if su - postgres -c "psql -c 'SELECT 1'" >/dev/null 2>&1; then
-    set_env_value "${ENV_FILE}" "POSTGRES_ADMIN_USER" "postgres"
-    set_env_value "${ENV_FILE}" "POSTGRES_ADMIN_PASSWORD" ""
+[[ $phase == preflight || $(install_digest "$(dirname "$package_bin")") == "$digest" ]] ||
+  install_error "Use the original complete DeployCP release."
+check_ingress_binary "$(dirname "$package_bin")"
+prepare_release_key
+expected_pem=$("$package_bin" release-channel preflight "$SCRIPT_DIR" "$version")
+[[ "$expected_pem" == "$release_pem" ]] || install_error "Signer differs from recovery-authorized key."
+if [[ $phase == preflight ]]; then
+  check_separated_install
+  # Allow for the unpacked release, database, logs and package manager.
+  require_space / "$(( $(du -sk "$PACKAGE_ROOT" | cut -f1) + 262144 ))"
+  if [[ -d /opt ]]; then require_space /opt "$(( $(du -sk "$PACKAGE_ROOT" | cut -f1) + 65536 ))"; fi
+  require_space /var 262144
+  new_varnish=no
+  if profile_has varnish && [[ $pkg_manager == apt && ! -e /etc/varnish && ! -L /etc/varnish ]] &&
+     ! command -v varnishd >/dev/null && [[ $(systemctl show varnish.service -p LoadState --value) == not-found ]]; then
+    new_varnish=yes
   fi
+  mkdir -p "$CONFIG_DIR"
+  install_release_key
+  panel_listener=$(unused_identity deploycp-web)
+  helper_user=$(unused_identity deploycp-dbui)
+  checkpoint packages
+fi
+trap 'rc=$?; if [[ $rc != 0 && -f $pending ]]; then echo "Installation paused at $phase. Fix the error and run the same installer with --resume." >&2; fi' EXIT
+if [[ $phase == packages ]]; then
+  check_separated_install
+  install_packages "$pkg_manager"
+  if profile_has mariadb || profile_has postgres; then install_backup_tool_packages "$pkg_manager"; fi
+  checkpoint stage
+fi
+configure_platform_defaults
+verified_repo=
+if [[ $phase == stage ]]; then
+  [[ ! -e $ENV_FILE && ! -L $ENV_FILE ]] || install_error "Unexpected configuration during staging."
+  initialize_databases
+  if profile_has php; then
+    install_db_ui_helper_packages "$pkg_manager"
+    # Fail before reserving panel users or writing configuration if PHP is unusable.
+    install_default_php_runtime "$pkg_manager"
+  fi
+  mkdir -p \
+    "$CORE_DIR"/{assets,bin,scripts,docs} "$CONFIG_DIR" "$SITES_DIR" "$LOG_DIR"/{system,panel} \
+    "$DATA_DIR"/{db,generated/htpasswd,ssl,runtimes,backups,tmp} \
+    "$NGINX_AVAILABLE_DIR" \
+    "$NGINX_ENABLED_DIR" \
+    "$PROFTPD_CONF_DIR"
+
+  channel_op=init
+  if [[ -e $DATA_DIR/recovery-public.pem ]]; then channel_op=resume-init; fi
+  verified_repo=$("$package_bin" release-channel "$channel_op" "$SCRIPT_DIR")
+  install -o root -g root -m 0600 /dev/null "$CORE_DIR/.deploycp-v2"
+  chmod 755 "$CORE_DIR" "$DATA_DIR" "${SITES_DIR}" "${LOG_DIR}" "${DATA_DIR}/tmp"
+  chmod 0700 "${DATA_DIR}/backups"
+  ensure_nginx_integration
+  if profile_has varnish; then
+    (umask 022; ensure_varnish_integration)
+    if [[ $new_varnish == yes ]]; then configure_new_varnish_shutdown "$pkg_manager"; fi
+  fi
+  stage_release_binary
+  install -m 0755 -o root -g root "$PACKAGE_ROOT/deploycp-ingress" "$CORE_DIR/bin/deploycp-ingress"
+  ensure_cli_wrapper
+  stage_release_assets
+  ensure_bundled_adminer
+  reset_adminer_helper
+
+  checkpoint configure
 fi
 
-ensure_firewall_access
+require_managed_install
+if [[ $phase == configure ]]; then
+  # An interrupted run can resume directly at configure, after enrollment.
+  if [[ -z $verified_repo ]]; then verified_repo=$("$package_bin" release-channel repo); fi
+  DEPLOYCP_REPO=$verified_repo
+  ensure_install_user "$APP_USER"
+  ensure_install_user "$panel_listener"
+  ensure_install_user "$helper_user"
+  ensure_install_user deploycp-panel
+  chmod 0700 "$DATA_DIR/db" "$DATA_DIR/ssl"
+  if [[ ! -e $DATA_DIR/setup-token && ! -L $DATA_DIR/setup-token ]]; then
+    [[ ! -e $ENV_FILE ]] || install_error "Missing setup token."
+    token=$(mktemp "$DATA_DIR/.token.XXXXXXXX")
+    openssl rand -hex 24 >"$token"
+    mv -T "$token" "$DATA_DIR/setup-token"
+  fi
+  if [[ ! -e $ENV_FILE && ! -L $ENV_FILE ]]; then
+    write_install_config
+  fi
+  check_install_config
+  write_separated_units /etc/systemd/system
+  bash "${CORE_DIR}/scripts/linux/harden-host.sh"
 
-systemctl daemon-reload
-systemctl enable "${SERVICE_NAME}"
-ensure_service_enabled nginx
-if profile_has redis; then ensure_service_enabled "$REDIS_SERVICE_NAME"; fi
-if profile_has ftp; then
-  configure_managed_ftps
-  ensure_service_enabled "$PROFTPD_SERVICE_NAME"
+  ensure_firewall_access
+
+  systemctl daemon-reload
+  checkpoint services
 fi
-if profile_has mariadb; then ensure_service_enabled "$DB_SERVICE_NAME"; fi
-if profile_has postgres; then ensure_service_enabled "$POSTGRES_SERVICE_NAME"; fi
-if profile_has varnish; then ensure_service_enabled "$VARNISH_SERVICE_NAME"; fi
-ensure_service_enabled "$CRON_SERVICE_NAME"
-
-run_deploycp_cli_quiet bootstrap-host --fresh
-# Reserve the database name while its parent is still private to root.
-# Only the controller initializes SQLite and runs the schema migrations.
-(set -C; umask 077; : > "${DATA_DIR}/db/deploycp.sqlite")
-prepare_panel_state
-setup_path="${DATA_DIR}/db/setup-token"
+check_install_config
+if [[ $phase == services || $phase == bootstrap ]]; then
+  private_file "$DATA_DIR/setup-token" && valid_token "$DATA_DIR/setup-token" || install_error "Missing setup token."
+fi
+services=(nginx "$CRON_SERVICE_NAME")
+if profile_has redis; then services+=("$REDIS_SERVICE_NAME"); fi
+if profile_has ftp; then services+=("$PROFTPD_SERVICE_NAME"); fi
+if profile_has mariadb; then services+=("$DB_SERVICE_NAME"); fi
+if profile_has postgres; then services+=("$POSTGRES_SERVICE_NAME"); fi
+if profile_has varnish; then services+=("$VARNISH_SERVICE_NAME"); fi
+if [[ $phase == services ]]; then
+  if profile_has ftp; then configure_managed_ftps; fi
+  for service in "${services[@]}"; do ensure_service_enabled "$service"; done
+  checkpoint bootstrap
+fi
+if [[ $phase == bootstrap ]]; then
+  run_deploycp_cli_quiet bootstrap-host --fresh
+  checkpoint database
+fi
+if [[ $phase == database ]]; then
+  # Only the controller initializes SQLite. A retry may find the reserved
+  # empty inode, never truncate it or adopt an existing database.
+  if [[ ! -e $db && ! -L $db ]]; then
+    (set -C; umask 077; : > "$db")
+  fi
+  check_reserved_state
+  prepare_panel_state
+  checkpoint start
+fi
+source "$SCRIPT_DIR/sqlite-snapshot.sh"
+panel_state_file "$db" && panel_state_file "$db.operations.lock" ||
+  install_error "Review unexpected database or lock metadata."
+[[ ! -L $DATA_DIR/db && $(stat -c %u:%G:%a "$DATA_DIR/db") == 0:deploycp-panel:1770 ]] ||
+  install_error "Unsafe database directory."
+setup_path="$DATA_DIR/db/setup-token"
+if [[ -e $setup_path || -L $setup_path ]]; then
+  valid_token "$setup_path" && [[ $(stat -c %U "$setup_path") == deploycp-panel ]] ||
+    install_error "Unsafe setup token."
+elif [[ ! -s $db ]]; then
+  install_error "Missing setup token."
+fi
+systemctl enable "$SERVICE_NAME"
 systemctl start "${SERVICE_NAME}"
 systemctl is-active --quiet "${SERVICE_NAME}"
 APP_PORT="$(read_env_value "${ENV_FILE}" APP_PORT)"
 APP_PORT="${APP_PORT:-2024}"
+page=setup
+if [[ ! -e $setup_path && -s $db ]]; then page=login; fi
 panel_ready=0
 for _ in {1..20}; do
-  if [[ $(curl -s --max-time 3 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${APP_PORT}/setup") == 200 ]]; then
+  if [[ $(curl -s --max-time 3 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${APP_PORT}/$page") == 200 ]]; then
     panel_ready=1
     break
   fi
@@ -965,6 +972,15 @@ if [[ "$panel_ready" -ne 1 ]]; then
   exit 1
 fi
 run_deploycp_cli_quiet verify-host
+# A late resume can skip the service stage, including after a reboot.
+if [[ $pkg_manager == apt ]] && profile_has php; then
+  php_version=$(apt_php_version)
+  services+=("php$php_version-fpm.service")
+fi
+for service in "${services[@]}" deploycp deploycp-ingress; do
+  systemctl is-active --quiet "$service" || install_error "Service $service is inactive."
+done
+unlink "$pending"
 
 # Resolve display values for the post-install message.
 DISPLAY_PORT="$(read_env_value "${ENV_FILE}" "APP_PORT")"

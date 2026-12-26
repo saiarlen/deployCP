@@ -84,7 +84,7 @@ build_target() {
   )
   cp "${ROOT_DIR}/.env.example" "$out_dir/"
   mkdir -p "${out_dir}/scripts/linux" "${out_dir}/assets" "${out_dir}/docs" "${out_dir}/frontend"
-  for script in backup harden-host install install-remote layout prepare-journals profiles reconcile recovery-repository check-backup runtime-manager self-update separated-panel sqlite-snapshot uninstall update verify-host; do
+  for script in backup harden-host install install-state install-remote layout prepare-journals profiles reconcile recovery-repository check-backup runtime-manager self-update separated-panel ssh-protection sqlite-snapshot uninstall update verify-host; do
     cp "$ROOT_DIR/scripts/linux/$script.sh" "$out_dir/scripts/linux/"
   done
   cp "$ROOT_DIR"/scripts/linux/{recovery-public.pem,deploycp-channel.json} "$out_dir/scripts/linux/"

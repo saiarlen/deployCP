@@ -2044,6 +2044,9 @@ repository() {
   fi
   umount /mnt
 }
+case "$mode" in
+  ubuntu-full|ubuntu-resume|ubuntu-reboot|ubuntu-upgrade) source /lab/vm/ubuntu-ftps.sh; exit 0 ;;
+esac
 drill=no
 case $mode in
   readiness-burst)

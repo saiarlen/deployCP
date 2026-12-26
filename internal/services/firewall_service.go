@@ -31,6 +31,19 @@ func NewFirewallService(cfg *config.Config, runner *system.Runner, audit *AuditS
 	return &FirewallService{cfg: cfg, runner: runner, audit: audit}
 }
 
+func (s *FirewallService) SyncSSHProtection(ctx context.Context, actor *uint, ip string) (string, error) {
+	if !s.cfg.App.Separated {
+		return "", fmt.Errorf("SSH protection requires an installed Linux panel")
+	}
+	ports, err := hostops.Call(ctx, hostops.Request{Operation: "ssh-protect", Firewall: &hostops.FirewallRule{}}, nil)
+	if err != nil || ports == "" {
+		s.audit.Record(actor, "firewall.ssh_sync.failed", "fail2ban", "sshd", ip, nil)
+		return "", fmt.Errorf("Could not verify SSH protection. Check the managed Fail2ban jail and active bans on the server")
+	}
+	s.audit.Record(actor, "firewall.ssh_sync", "fail2ban", "sshd", ip, map[string]string{"ports": ports})
+	return ports, nil
+}
+
 func (s *FirewallService) ApplyRule(ctx context.Context, rule *models.PanelFirewallRule, actor *uint, ip string) error {
 	if rule == nil {
 		return fmt.Errorf("firewall rule is required")

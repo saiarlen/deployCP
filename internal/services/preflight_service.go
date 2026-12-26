@@ -18,6 +18,7 @@ import (
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
 	"deploycp/internal/repositories"
+	linuxscripts "deploycp/scripts/linux"
 )
 
 type PreflightCheck struct {
@@ -118,6 +119,18 @@ func (s *PreflightService) Run(ctx context.Context) PreflightReport {
 				add("sshd_config", "fail", commandFailureDetail(err, output))
 			} else {
 				add("sshd_config", "ok", "sshd configuration is valid")
+			}
+		}
+		if os.Geteuid() == 0 {
+			checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			check := exec.CommandContext(checkCtx, "/bin/bash", "-c", linuxscripts.SSHProtection, "deploycp-ssh", "verify")
+			check.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
+			out, err := check.Output()
+			cancel()
+			if err != nil {
+				add("fail2ban_ssh", "warn", "could not verify Fail2ban coverage for the detected SSH ports. Review Settings > Firewall")
+			} else {
+				add("fail2ban_ssh", "ok", "Fail2ban protects SSH on TCP "+strings.TrimSpace(string(out)))
 			}
 		}
 		if detail, err := s.restrictedShellSmokeTest(ctx); err != nil {

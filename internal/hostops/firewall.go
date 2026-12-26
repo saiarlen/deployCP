@@ -7,12 +7,14 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+
+	linuxscripts "deploycp/scripts/linux"
 )
 
 type FirewallRule struct{ Protocol, Port, Source, Action string }
 
 func (r FirewallRule) validate(op string) error {
-	if op == "ufw-status" && r == (FirewallRule{}) {
+	if (op == "ufw-status" || op == "ssh-protect") && r == (FirewallRule{}) {
 		return nil
 	}
 	if op != "ufw-add" && op != "ufw-delete" && op != "ufw-repair" {
@@ -48,6 +50,11 @@ func (r FirewallRule) apply(ctx context.Context, op string) response {
 	const ufw = "/usr/sbin/ufw"
 	if r.validate(op) != nil {
 		return response{Failed: true}
+	}
+	if op == "ssh-protect" {
+		// No browser-provided ports, paths, commands or configuration.
+		out, err := firewallRun(ctx, "/bin/bash", "-c", linuxscripts.SSHProtection, "deploycp-ssh", "sync")
+		return response{Failed: err != nil, Output: strings.TrimSpace(out)}
 	}
 	if op == "ufw-status" {
 		out, err := firewallRun(ctx, ufw, "status")
