@@ -327,6 +327,7 @@ systemctl is-active --quiet "${SERVICE_NAME}"
 verify_panel_http
 systemctl status "${SERVICE_NAME}" --no-pager
 record_stage committed
+install_site_log_rotation || echo "WARNING: Could not configure site log rotation." >&2
 install_catalog_schedule || echo "WARNING: Could not schedule daily runtime catalogs." >&2
 
 # A host protection repair is independent of the panel release transaction.

@@ -61,6 +61,27 @@ EOF
   mv -T "$tmp" "$wrapper"
 )
 
+# Keep the extra rule separate so updates preserve existing logrotate edits.
+install_site_log_rotation() (
+  local path=/etc/logrotate.d/deploycp-site-logs tmp
+  [[ ! -e $path && ! -L $path ]] || return 0
+  tmp=$(mktemp /etc/logrotate.d/.deploycp-site-logs.XXXXXXXX) || return 1
+  trap 'rm -f -- "$tmp"' EXIT
+  cat >"$tmp" <<'EOF' || return 1
+/var/lib/deploycp/site-logs/*.log {
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su root root
+}
+EOF
+  chmod 0644 "$tmp" && ln -T "$tmp" "$path"
+)
+
 # Use the same daily job for fresh installations and existing v1.2 hosts.
 # Preserve an administrator's custom schedule or disabled job.
 install_catalog_schedule() {

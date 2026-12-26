@@ -13,8 +13,10 @@ if [[ -x ./prior-controller ]]; then
 fi
 export DEPLOYCP_VERSION=v1.2.3
 source tests/install-linux.sh minimal
-# The v1.2.3 host has no catalog schedule. Rollback must leave it that way.
+# The older host has neither of the new policies. Install them only on commit.
 mv /etc/cron.d/deploycp-catalog /tmp/fresh-catalog-schedule
+mv /etc/logrotate.d/deploycp-site-logs /tmp/fresh-site-log-policy
+cp /etc/logrotate.d/deploycp /tmp/original-log-policy
 if [[ -x "$release/candidate" ]]; then
   mv "$release/candidate" "$release/deploycp"
   echo "Testing upgrade between different controller builds"
@@ -115,6 +117,7 @@ update --recover-only
 check_previous
 page /profile
 [[ ! -e /etc/cron.d/deploycp-catalog ]]
+[[ ! -e /etc/logrotate.d/deploycp-site-logs ]]
 echo 'PASS rollback remains pending until HTTP is ready'
 update
 check_data
@@ -131,6 +134,8 @@ else
 fi
 grep -qx APP_VERSION=v1.2.4 "$ENV_FILE"
 grep -q refresh-runtime-catalogs /etc/cron.d/deploycp-catalog
+cmp /tmp/original-log-policy /etc/logrotate.d/deploycp
+cmp /tmp/fresh-site-log-policy /etc/logrotate.d/deploycp-site-logs
 echo 'PASS upgrade, login and version'
 cd "$CORE_DIR"
 bin/deploycp inventory > "$scratch/inventory"

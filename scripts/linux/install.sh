@@ -901,6 +901,7 @@ if [[ $phase == configure ]]; then
   write_separated_units /etc/systemd/system
   install_catalog_schedule || echo "WARNING: Could not schedule daily runtime catalogs." >&2
   bash "${CORE_DIR}/scripts/linux/harden-host.sh"
+  install_site_log_rotation
 
   ensure_firewall_access
 

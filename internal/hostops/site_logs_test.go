@@ -2,9 +2,33 @@ package hostops
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestSiteLogPathSurvivesRegistryRoundTrip(t *testing.T) {
+	var site siteRecord
+	// Existing records have no storage flag. Their Nginx config must stay
+	// byte-identical after updates, even if the host's permissions change.
+	if err := json.Unmarshal([]byte(`{"ID":7,"Domain":"logs.test","Kind":"static","LogID":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}`), &site); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{siteLogDir, stateLogDir} {
+		config := site.nginx()
+		var loaded siteRecord
+		if err := json.Unmarshal([]byte(site.encode()), &loaded); err != nil || loaded.nginx() != config {
+			t.Fatalf("changed configuration for %s: %v", dir, err)
+		}
+		for _, kind := range []string{"access", "error"} {
+			path := dir + "/dcp-7-" + site.LogID + "-" + kind + ".log"
+			if loaded.logFile(kind) != path || !strings.Contains(config, kind+"_log "+path+";") {
+				t.Fatal("incorrect log path", path)
+			}
+		}
+		site.StateLogs = true
+	}
+}
 
 func TestSiteLogRequests(t *testing.T) {
 	ref := SiteRef{ID: 4, Domain: "site.test"}

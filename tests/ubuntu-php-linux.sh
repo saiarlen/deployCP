@@ -76,10 +76,20 @@ grep -q 'value="8.5"' /tmp/page
 if grep -q 'value="8.1"' /tmp/page; then exit 1; fi
 mv "$slots/8.1" "$slots/8.5"
 echo 'PASS site creation lists installed FPM versions independently of CLI entries'
+# Match the Ubuntu Server rsyslog layout even in the minimal base image.
+getent group syslog >/dev/null || groupadd -r syslog
+chgrp syslog /var/log
+chmod 0775 /var/log
 submit /platforms "/platforms/$(printf website:1 | base64 | tr -d '=')" \
-  -d 'create_kind=php&wordpress=on&application_domain=wp.test&php_version=8.5'
+  -d 'create_kind=php&wordpress=on&application_domain=wp.test&php_version=8.5&site_username=labwp&site_password=Lab-Only-Wordpress-124'
 site=/home/deploycp-sites/wp.test/htdocs
 [[ -d $site && $(sql 'SELECT php_version FROM platforms LIMIT 1') == 8.5 ]]
+[[ $(stat -c %U:%G:%a /var/log) == root:syslog:775 ]]
+[[ $(stat -c %U:%G:%a "$DATA_DIR/site-logs") == root:root:700 ]]
+grep -Fq "access_log $DATA_DIR/site-logs/dcp-1-" /etc/nginx/sites-enabled/dcp-1.conf
+logrotate -d /etc/logrotate.d/deploycp-site-logs >/tmp/site-rotation 2>&1
+if runuser -u labwp -- test -w "$DATA_DIR/site-logs"; then exit 1; fi
+echo 'PASS group-writable system log directory preserved, private site log policy installed'
 echo 'PASS PHP 8.5 offered by the panel and WordPress platform provisioned'
 # Use the distribution WordPress core without installing Apache or a second PHP.
 mkdir /tmp/wp
@@ -129,6 +139,27 @@ done
 nginx -t
 page /profile
 echo 'PASS Nginx, real PHP-FPM pool, WordPress installation, persistent MariaDB data and wp-config protection'
+(
+  # A recovery without logs still needs the private directory for nginx -t.
+  for logs in false true; do
+    target="$DATA_DIR/backups/$logs"
+    sed -i "s|^BACKUP_TARGET_DIR=.*|BACKUP_TARGET_DIR=$target|;s/^BACKUP_INCLUDE_PLATFORM_LOGS=.*/BACKUP_INCLUDE_PLATFORM_LOGS=$logs/" "$ENV_FILE"
+    bash "$CORE_DIR/scripts/linux/backup.sh"
+    archives=("$target"/deploycp-backup-*.tar.gz)
+    bash "$CORE_DIR/scripts/linux/check-backup.sh" "${archives[0]}"
+    mkdir "/tmp/recovered-$logs"
+    tar -C "/tmp/recovered-$logs" -xzf "${archives[0]}" "${DATA_DIR#/}/site-logs" etc/logrotate.d/deploycp-site-logs
+    recovered="/tmp/recovered-$logs$DATA_DIR/site-logs"
+    [[ $(stat -c %U:%G:%a "$recovered") == root:root:700 ]]
+    if [[ $logs == true ]]; then
+      grep -q 'GET /probe.php' "$recovered"/dcp-1-*-access.log
+    else
+      [[ -z $(ls -A "$recovered") ]]
+    fi
+  done
+  sed -i "s|^BACKUP_TARGET_DIR=.*|BACKUP_TARGET_DIR=$DATA_DIR/backups|;s/^BACKUP_INCLUDE_PLATFORM_LOGS=.*/BACKUP_INCLUDE_PLATFORM_LOGS=false/" "$ENV_FILE"
+)
+echo 'PASS server archive integrity and site log recovery with logs included and excluded'
 
 # Local mirror for the worker's apt-get download calls. No external network,
 # custom repository, replacement package index or relaxed signature policy.
@@ -173,6 +204,39 @@ runuser -u deploycp-panel -- "$root/node/node22.24.0/bin/node" -e 'console.log(p
 page '/settings?tab=services'
 grep -q 'option value="node22.24.0"' /tmp/page
 grep -q 'option value="go1.26.12"' /tmp/page
+# Exercise the same creation, backup and retirement routes used by the UI.
+check_runtime_site() {
+  local id=$1 kind=$2 version=$3 user=lab$2 domain=lab$2.test ref site archive
+  ref="/platforms/$(printf 'website:%s' "$id" | base64 | tr -d '=')"
+  site="$SITES_DIR/$domain"
+  page /profile
+  submit /platforms "$ref" -d "create_kind=$kind&runtime_version=$version&application_domain=$domain&site_username=$user&site_password=Lab-Only-Account-124"
+  [[ $(getent passwd "$user" | cut -d: -f6,7) == "$site:/usr/local/bin/deploycp-rshell" ]]
+  runuser -u "$user" -- sh -c 'echo "$1" > "$2/htdocs/check.txt"' sh "$version" "$site"
+  if runuser -u "$user" -- test -r "$SITES_DIR/wp.test/htdocs/wp-config.php"; then return 1; fi
+  runtime_action "$kind" remove "$version" 400
+  [[ -d $root/$kind/$version ]]
+  page /profile
+  submit "$ref/manage/ops/backup" "$ref#operations" -d scope=files
+  archive=$(sql "SELECT file_path FROM platform_backups WHERE website_id=$id AND status='completed'")
+  [[ $(tar -xOzf "$archive" htdocs/check.txt) == "$version" ]]
+  # Run the unprivileged restore worker on an isolated copy of the document tree.
+  # Docker does not necessarily allow bubblewrap's nested user namespaces.
+  mkdir /site /site/htdocs
+  touch /site/htdocs/old.txt
+  chown -R "$user:$user" /site
+  (cd /site && runuser -u "$user" -- env SITE_REF="{\"ID\":$id,\"Domain\":\"$domain\"}" "$CORE_DIR/bin/deploycp" site-restore < "$archive")
+  [[ ! -e /site/htdocs/old.txt && $(cat /site/htdocs/check.txt) == "$version" ]]
+  mv /site "/tmp/restored-$kind"
+  page /profile
+  submit "/websites/$id/delete" /platforms
+  [[ ! -e $site && ! -e /etc/nginx/sites-enabled/dcp-$id.conf ]]
+  [[ -f $SITES_DIR/.retired/dcp-$id/htdocs/check.txt && $(getent passwd "$user" | cut -d: -f7) == /usr/sbin/nologin ]]
+  echo "PASS $kind site, restricted owner, in-use refusal, backup, file restore and retirement"
+}
+check_runtime_site 2 go go1.27.5
+check_runtime_site 3 node node24.24.0
+check_runtime_site 4 python python3.14
 for k in go node;do
  v=go1.26.12
  if [[ $k == node ]];then v=node22.24.0;fi

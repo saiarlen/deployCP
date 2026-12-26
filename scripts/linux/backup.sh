@@ -151,6 +151,7 @@ add_path /etc/proftpd/conf.d/deploycp-tls.conf
 add_path /etc/cron.d/deploycp-certificates
 add_path "/etc/cron.d/deploycp-backup"
 add_path "/etc/logrotate.d/deploycp"
+add_path "/etc/logrotate.d/deploycp-site-logs"
 add_path "/etc/fail2ban/jail.d/deploycp.local"
 
 if [[ "$INCLUDE_SITE_CONTENT" == "true" ]]; then
@@ -158,6 +159,10 @@ if [[ "$INCLUDE_SITE_CONTENT" == "true" ]]; then
 fi
 if [[ "$INCLUDE_PLATFORM_LOGS" == "true" ]]; then
   add_path "$(env_or_default LOG_ROOT "${LOG_DIR}")"
+  add_path "$DATA_DIR/site-logs"
+elif [[ -d $DATA_DIR/site-logs && ! -L $DATA_DIR/site-logs ]]; then
+  # Nginx needs the directory on recovery even when logs are excluded.
+  INCLUDE_LIST+=(--no-recursion "$DATA_DIR/site-logs" --recursion)
 fi
 
 if [[ "${#INCLUDE_LIST[@]}" -eq 0 ]]; then

@@ -33,6 +33,7 @@ type Provision struct {
 type siteRecord struct {
 	PublicSubpath           string `json:",omitempty"`
 	LogID                   string `json:",omitempty"`
+	StateLogs               bool   `json:",omitempty"`
 	WordPress               bool
 	Cache                   *CachePolicy
 	Rules                   WebRules

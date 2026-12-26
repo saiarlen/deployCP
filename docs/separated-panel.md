@@ -70,7 +70,9 @@ These operations require the worker's root-owned record for the numeric platform
 
 ### Site logs
 
-New sites use separate Nginx access and error logs under `/var/log/deploycp/system/sites`. The directory belongs to root and the host logrotate policy handles its files. Logs remain on the host after site retirement. Both app and website log endpoints use the registered site ID and primary domain. The worker reads up to 1,000 lines and 256 KiB per request. Runtime stdout and stderr share one journal view, filtered by the current service name and site UID. The controller cannot browse the host log directory, select a system journal by name through these endpoints or execute a site's tools for diagnostics.
+New sites use separate Nginx access and error logs under `/var/log/deploycp/system/sites`. If the group can write to `/var/log`, as on Ubuntu with rsyslog, new sites use the root-only directory `/var/lib/deploycp/site-logs`. DeployCP records the choice at creation. Existing sites keep their paths. Leave the system log directory permissions unchanged.
+
+Logrotate handles both locations. Logs remain on the host after site retirement. Both app and website log endpoints use the registered site ID and primary domain. The worker reads up to 1,000 lines and 256 KiB per request. Runtime stdout and stderr share one journal view, filtered by the current service name and site UID. The controller cannot browse the host log directory, select a system journal by name through these endpoints or execute a site's tools for diagnostics.
 
 ### Runtime Setup
 

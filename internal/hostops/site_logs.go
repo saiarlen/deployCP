@@ -14,18 +14,33 @@ import (
 
 // Only the root worker selects log paths and journal match fields.
 const siteLogDir = "/var/log/deploycp/system/sites"
+const stateLogDir = "/var/lib/deploycp/site-logs"
 
 var logToken = regexp.MustCompile("^[A-Z2-7]{26}$")
 
+func (s siteRecord) logDir() string {
+	if s.StateLogs {
+		return stateLogDir
+	}
+	return siteLogDir
+}
+
 func (s *siteRecord) prepareLogs() error {
-	if trustedParent(siteLogDir) != nil {
+	// Ubuntu's syslog group can write /var/log. Never relax trustedParent
+	// or chmod a shared system directory. Pin the choice at creation so
+	// later permission changes cannot alter a registered Nginx config.
+	if st, err := os.Lstat("/var/log"); err == nil && st.IsDir() && st.Mode().Perm()&0020 != 0 {
+		s.StateLogs = true
+	}
+	dir := s.logDir()
+	if trustedParent(dir) != nil {
 		return denied
 	}
-	if err := os.Mkdir(siteLogDir, 0700); err != nil && !os.IsExist(err) {
+	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
 		return err
 	}
-	info, err := os.Lstat(siteLogDir)
-	if err != nil || rootDir(siteLogDir) != nil || info.Mode().Perm() != 0700 {
+	info, err := os.Lstat(dir)
+	if err != nil || rootDir(dir) != nil || info.Mode().Perm() != 0700 {
 		return denied
 	}
 	s.LogID = rand.Text()
@@ -38,7 +53,7 @@ func (s *siteRecord) prepareLogs() error {
 }
 
 func (s siteRecord) logFile(kind string) string {
-	return fmt.Sprintf("%s/%s-%s-%s.log", siteLogDir, s.name(), s.LogID, kind)
+	return fmt.Sprintf("%s/%s-%s-%s.log", s.logDir(), s.name(), s.LogID, kind)
 }
 
 func (r Request) siteLog(ctx context.Context) response {
