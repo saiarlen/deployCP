@@ -159,7 +159,7 @@
               <label class="block text-sm font-medium">Password
                 <div class="flex gap-2 mt-2">
                   <input class="field flex-1" type="text" name="panel_basic_auth_password" id="panel-basic-auth-password" autocomplete="new-password" placeholder="Leave blank to keep current">
-                  <button type="button" class="btn" onclick="document.getElementById('panel-basic-auth-password').value=settingsGeneratePassword()">Generate</button>
+                  <button type="button" class="btn" onclick="document.getElementById('panel-basic-auth-password').value=generatePanelPassword()">Generate</button>
                 </div>
               </label>
             </div>
@@ -311,7 +311,7 @@
         <label class="block text-sm font-medium lg:col-span-2">Password *
           <div class="flex gap-2 mt-2">
             <input class="field flex-1" type="text" name="password" id="create-user-password" autocomplete="new-password" required>
-            <button type="button" class="btn" onclick="document.getElementById('create-user-password').value=settingsGeneratePassword()">Generate</button>
+            <button type="button" class="btn" onclick="document.getElementById('create-user-password').value=generatePanelPassword()">Generate</button>
           </div>
         </label>
         <label class="block text-sm font-medium">Role *
@@ -387,7 +387,7 @@
             <label class="block text-sm font-medium lg:col-span-2">Password *
               <div class="flex gap-2 mt-2">
                 <input class="field flex-1" type="text" name="password" id="user-password-{{ u.ID }}" autocomplete="new-password" required>
-                <button type="button" class="btn" onclick="document.getElementById('user-password-{{ u.ID }}').value=settingsGeneratePassword()">Generate</button>
+                <button type="button" class="btn" onclick="document.getElementById('user-password-{{ u.ID }}').value=generatePanelPassword()">Generate</button>
               </div>
             </label>
             <label class="block text-sm font-medium">Role *
@@ -1430,15 +1430,6 @@ $(function () {
     });
   });
 });
-
-function settingsGeneratePassword() {
-  var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%';
-  var out = '';
-  for (var i = 0; i < 20; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
-}
 
 if (typeof lucide !== 'undefined') lucide.createIcons();
 </script>

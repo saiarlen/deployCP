@@ -1477,17 +1477,13 @@ func (h *SettingsHandler) runtimeVersionUsage(runtime, version string) (int, []s
 		}
 	}
 
-	if rt == "php" && h.websiteService != nil {
+	if h.websiteService != nil {
 		websites, err := h.websiteService.List()
 		if err != nil {
 			return 0, nil, err
 		}
-		targetFPMVersion := phpFPMUsageVersion(ver)
 		for _, site := range websites {
-			if !strings.EqualFold(strings.TrimSpace(site.Type), "php") {
-				continue
-			}
-			if !strings.EqualFold(phpFPMUsageVersion(site.PHPVersion), targetFPMVersion) {
+			if !siteUsesVersion(site, rt, ver) {
 				continue
 			}
 			name := strings.TrimSpace(site.Name)
@@ -1496,6 +1492,8 @@ func (h *SettingsHandler) runtimeVersionUsage(runtime, version string) (int, []s
 			}
 			usage[name] = struct{}{}
 		}
+	}
+	if rt == "php" && h.websiteService != nil {
 		items, err := h.websiteService.ManagedPHPShellFallbackUsage(ver)
 		if err != nil {
 			return 0, nil, err
@@ -1511,6 +1509,17 @@ func (h *SettingsHandler) runtimeVersionUsage(runtime, version string) (int, []s
 	}
 	sort.Strings(names)
 	return len(names), names, nil
+}
+
+// A site keeps its shell selection before attaching a service and after
+// detachment. The root worker still checks the registry independently.
+func siteUsesVersion(site models.Website, runtime, version string) bool {
+	if runtime == "php" && strings.EqualFold(strings.TrimSpace(site.Type), "php") &&
+		phpFPMUsageVersion(site.PHPVersion) == phpFPMUsageVersion(version) {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(site.ShellRuntime), runtime) &&
+		strings.EqualFold(strings.TrimSpace(site.ShellRuntimeVersion), version)
 }
 
 func phpFPMUsageVersion(version string) string {

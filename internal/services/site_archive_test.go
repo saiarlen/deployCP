@@ -18,6 +18,9 @@ func TestSiteArchiveBoundary(t *testing.T) {
 		valid bool
 	}{
 		{"./htdocs/index.html", tar.TypeReg, true},
+		{"./.deploycp-user-state", tar.TypeDir, false},
+		{"./.deploycp-user-state/editor/.bash_history", tar.TypeReg, false},
+		{"./htdocs/.deploycp-user-state/readme", tar.TypeReg, true},
 		{"./.deploycp-backup/manifest.json", tar.TypeReg, false},
 		{"./.deploycp/deploy/id_deploy", tar.TypeReg, false},
 		{"../other/private", tar.TypeReg, false},

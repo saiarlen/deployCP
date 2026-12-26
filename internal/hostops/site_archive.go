@@ -44,7 +44,13 @@ func (s SiteArchive) worker(ctx context.Context, pipe *os.File, op string) error
 	if err != nil || resolved != s.Home || statErr != nil || !info.IsDir() || info.Sys().(*syscall.Stat_t).Uid != uint32(uid) {
 		return denied
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/tar", "--create", "--file=-", "--hard-dereference", "--exclude=./.deploycp/deploy/id_deploy*", "--exclude=./.deploycp/managers", "--exclude=./.deploycp/npm-cache", "--exclude=./.deploycp/npm-previous", "--exclude=./.deploycp/.npm-*", "--exclude=./.deploycp-backup", "--directory", s.Home, ".")
+	// Independent SSH logins own private 0700 state. Do not walk their
+	// history or caches, or weaken the site UID's archive permissions.
+	cmd := exec.CommandContext(ctx, "/usr/bin/tar", "--create", "--file=-", "--hard-dereference",
+		"--exclude=./.deploycp-user-state", "--exclude=./.deploycp/deploy/id_deploy*",
+		"--exclude=./.deploycp/managers", "--exclude=./.deploycp/npm-cache",
+		"--exclude=./.deploycp/npm-previous", "--exclude=./.deploycp/.npm-*",
+		"--exclude=./.deploycp-backup", "--directory", s.Home, ".")
 	if op == "site-files" {
 		// Set the site's UID before exec. The only writable host mount is
 		// the verified home. A host without bubblewrap/userns fails closed.

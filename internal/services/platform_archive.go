@@ -12,6 +12,12 @@ import (
 	"syscall"
 )
 
+func excludedSitePath(rel string) bool {
+	top, _, _ := strings.Cut(rel, "/")
+	return top == ".deploycp-backup" || top == ".deploycp-user-state" ||
+		strings.HasPrefix(rel, ".deploycp/deploy/id_deploy")
+}
+
 func writeTarGz(srcRoot, destFile string, extraFiles ...map[string]string) error {
 	srcRoot = filepath.Clean(srcRoot)
 	source, err := os.OpenRoot(srcRoot)
@@ -28,7 +34,7 @@ func writeTarGz(srcRoot, destFile string, extraFiles ...map[string]string) error
 	defer f.Close()
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
-	err = filepath.Walk(srcRoot, func(path string, info os.FileInfo, walkErr error) error {
+	err = filepath.WalkDir(srcRoot, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -36,11 +42,15 @@ func writeTarGz(srcRoot, destFile string, extraFiles ...map[string]string) error
 		if err != nil || rel == "." {
 			return err
 		}
-		if strings.HasPrefix(rel, ".deploycp/deploy/id_deploy") {
+		if excludedSitePath(rel) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
-		if rel == ".deploycp-backup" || strings.HasPrefix(rel, ".deploycp-backup"+string(filepath.Separator)) {
-			return nil
+		info, err := entry.Info()
+		if err != nil {
+			return err
 		}
 		header, err := tar.FileInfoHeader(info, "")
 		if err != nil {

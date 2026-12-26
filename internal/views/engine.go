@@ -34,8 +34,6 @@ func NewEngine(cfg *config.Config) *jet.Engine {
 	engine.AddFunc("formatFloat1", func(v float64) string {
 		return fmt.Sprintf("%.1f", v)
 	})
-	engine.AddFunc("websiteStackIconURL", WebsiteStackIconURL)
-	engine.AddFunc("appStackIconURL", AppStackIconURL)
 	engine.AddFunc("deployCPFaviconURL", DeployCPFaviconURL)
 	engine.AddFunc("platformShowURL", func(kind string, id any) string {
 		v, ok := anyToUint(id)

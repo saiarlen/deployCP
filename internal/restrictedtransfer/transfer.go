@@ -21,13 +21,12 @@ import (
 )
 
 const (
-	SFTPCommand                  = "restricted-sftp"
-	SCPCommand                   = "restricted-scp"
-	ShellCommand                 = "restricted-shell"
-	RuntimeControlCommand        = "runtime-control"
-	SandboxConfigPath            = "/etc/deploycp/restricted-shell.json"
-	ShellRCPath                  = "/usr/local/libexec/deploycp-shell.rc"
-	restrictedTransferHelperPath = "/usr/local/libexec/deploycp-transfer"
+	SFTPCommand           = "restricted-sftp"
+	SCPCommand            = "restricted-scp"
+	ShellCommand          = "restricted-shell"
+	RuntimeControlCommand = "runtime-control"
+	SandboxConfigPath     = "/etc/deploycp/restricted-shell.json"
+	ShellRCPath           = "/usr/local/libexec/deploycp-shell.rc"
 )
 
 type runtimeControlRequest struct {
@@ -164,6 +163,12 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error)
 	}
 }
 
+// A credential must fit Linux uid_t/gid_t and cannot be root or the
+// all-ones sentinel used to leave an ID unchanged.
+func validRestrictedID(id int) bool {
+	return id > 0 && uint64(id) < 1<<32-1
+}
+
 func lookupSudoAccount() (*user.User, int, int, error) {
 	if os.Geteuid() != 0 {
 		return nil, 0, 0, errors.New("restricted access helper must run through sudo")
@@ -177,11 +182,11 @@ func lookupSudoAccount() (*user.User, int, int, error) {
 		return nil, 0, 0, fmt.Errorf("lookup restricted access user: %w", err)
 	}
 	uid, err := strconv.Atoi(account.Uid)
-	if err != nil || uid <= 0 {
+	if err != nil || !validRestrictedID(uid) {
 		return nil, 0, 0, errors.New("invalid restricted access uid")
 	}
 	gid, err := strconv.Atoi(account.Gid)
-	if err != nil || gid <= 0 {
+	if err != nil || !validRestrictedID(gid) {
 		return nil, 0, 0, errors.New("invalid restricted access gid")
 	}
 	return account, uid, gid, nil
@@ -197,16 +202,9 @@ func enterUserChroot(account *user.User, uid, gid int) error {
 		return errors.New("restricted transfer root is not a directory")
 	}
 
-	groupIDs, err := account.GroupIds()
+	groups, err := restrictedGroups(account)
 	if err != nil {
-		return fmt.Errorf("resolve restricted transfer groups: %w", err)
-	}
-	groups := make([]int, 0, len(groupIDs))
-	for _, raw := range groupIDs {
-		value, convErr := strconv.Atoi(raw)
-		if convErr == nil && value >= 0 {
-			groups = append(groups, value)
-		}
+		return err
 	}
 	if err := syscall.Chroot(root); err != nil {
 		return fmt.Errorf("chroot restricted transfer: %w", err)
@@ -260,12 +258,9 @@ func serveRestrictedShell(account *user.User, uid, gid int, stdin io.Reader, std
 	if err != nil {
 		return errors.New("bubblewrap is required for interactive platform SSH")
 	}
-	if _, err := exec.LookPath("setpriv"); err != nil {
-		return errors.New("setpriv is required for interactive platform SSH")
-	}
-	groupIDs, err := supplementaryGroupIDs(account)
+	cred, err := shellCredentials(account, uid, gid)
 	if err != nil {
-		return fmt.Errorf("resolve restricted shell groups: %w", err)
+		return err
 	}
 	controlDir, err := os.MkdirTemp("/run", "deploycp-runtime-")
 	if err != nil {
@@ -290,8 +285,13 @@ func serveRestrictedShell(account *user.User, uid, gid int, stdin io.Reader, std
 	done := make(chan struct{})
 	defer close(done)
 	go serveRuntimeControl(listener, account.Username, done)
-	args := buildBubblewrapArgs(account, uid, gid, groupIDs, home, runtimeRoot, controlDir, controlPath)
+	args := buildBubblewrapArgs(account, home, runtimeRoot, controlDir, controlPath)
 	command := exec.Command(bwrap, args...)
+	// Enter the user namespace as the login itself. Inside a single-ID
+	// namespace a subsequent setresuid to the host UID can fail with EPERM.
+	// Keep privileged service actions in the separately checked socket broker.
+	command.Dir = "/"
+	command.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
 	command.Stdin = stdin
 	command.Stdout = stdout
 	command.Stderr = stderr
@@ -302,42 +302,51 @@ func serveRestrictedShell(account *user.User, uid, gid int, stdin io.Reader, std
 	return nil
 }
 
-func supplementaryGroupIDs(account *user.User) ([]string, error) {
-	if account == nil {
-		return nil, errors.New("restricted shell account is unavailable")
+// Apply the same group policy to the shell, SFTP and legacy SCP.
+func restrictedGroups(account *user.User) ([]int, error) {
+	raw, err := account.GroupIds()
+	if err != nil {
+		return nil, fmt.Errorf("resolve restricted access groups: %w", err)
 	}
-	rawIDs, err := account.GroupIds()
+	return parseRestrictedGroups(raw)
+}
+
+func parseRestrictedGroups(raw []string) ([]int, error) {
+	groups := make([]int, 0, len(raw))
+	for _, id := range raw {
+		group, err := strconv.Atoi(id)
+		if err != nil || !validRestrictedID(group) {
+			return nil, errors.New("invalid restricted access group")
+		}
+		groups = append(groups, group)
+	}
+	return groups, nil
+}
+
+func shellCredentials(account *user.User, uid, gid int) (*syscall.Credential, error) {
+	if account == nil || !validRestrictedID(uid) || !validRestrictedID(gid) || account.Uid != strconv.Itoa(uid) || account.Gid != strconv.Itoa(gid) {
+		return nil, errors.New("invalid restricted shell identity")
+	}
+	groups, err := restrictedGroups(account)
 	if err != nil {
 		return nil, err
 	}
-	return normalizedGroupIDs(rawIDs), nil
-}
-
-func normalizedGroupIDs(rawIDs []string) []string {
-	seen := make(map[string]struct{}, len(rawIDs))
-	groupIDs := make([]string, 0, len(rawIDs))
-	for _, raw := range rawIDs {
-		value, convErr := strconv.Atoi(raw)
-		if convErr != nil || value < 0 {
-			continue
-		}
-		id := strconv.Itoa(value)
-		if _, exists := seen[id]; exists {
-			continue
-		}
-		seen[id] = struct{}{}
-		groupIDs = append(groupIDs, id)
+	cred := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+	for _, group := range groups {
+		cred.Groups = append(cred.Groups, uint32(group))
 	}
-	return groupIDs
+	return cred, nil
 }
 
-func buildBubblewrapArgs(account *user.User, uid, gid int, groupIDs []string, home, runtimeRoot string, controlPaths ...string) []string {
+func buildBubblewrapArgs(account *user.User, home, runtimeRoot, controlDir, controlPath string) []string {
 	term := strings.TrimSpace(os.Getenv("TERM"))
 	if term == "" || strings.ContainsAny(term, " \t\r\n/") {
 		term = "xterm-256color"
 	}
 	args := []string{
 		"--die-with-parent",
+		"--unshare-user",
+		"--cap-drop", "ALL",
 		"--unshare-ipc",
 		"--unshare-pid",
 		"--unshare-uts",
@@ -350,7 +359,7 @@ func buildBubblewrapArgs(account *user.User, uid, gid int, groupIDs []string, ho
 		// files or directories below them. Bubblewrap derives automatically
 		// created parent permissions from the mounted source; a 0640 passwd
 		// file or 2770 platform home can therefore produce a root-only 0750
-		// parent that the site account cannot traverse after setpriv runs.
+		// parent that the site account cannot traverse for the login.
 		"--dir", "/etc",
 		"--dir", "/run",
 		"--dir", "/var",
@@ -364,20 +373,17 @@ func buildBubblewrapArgs(account *user.User, uid, gid int, groupIDs []string, ho
 		"--setenv", "TERM", term,
 		"--setenv", "LANG", "C.UTF-8",
 	}
-	if len(controlPaths) == 2 {
-		args = append(args, "--setenv", "DEPLOYCP_RUNTIME_CONTROL_SOCKET", controlPaths[1], "--dir", "/usr/local", "--dir", "/usr/local/libexec", "--ro-bind", restrictedTransferHelperPath, restrictedTransferHelperPath, "--bind", controlPaths[0], controlPaths[0])
-	}
+	args = append(args, "--setenv", "DEPLOYCP_RUNTIME_CONTROL_SOCKET", controlPath, "--ro-bind", controlDir, controlDir)
 	for _, source := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64"} {
 		if _, err := os.Stat(source); err == nil {
 			args = append(args, "--ro-bind", source, source)
 		}
 	}
 	for _, source := range []string{
-		"/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow", "/etc/login.defs", "/etc/bash.bashrc",
+		"/etc/passwd", "/etc/group", "/etc/login.defs", "/etc/bash.bashrc",
 		"/etc/nsswitch.conf", "/etc/resolv.conf", "/etc/hosts",
 		"/etc/ssl", "/etc/pki", "/etc/ca-certificates", "/etc/localtime", "/etc/ld.so.cache",
-		"/etc/gitconfig", "/etc/machine-id", "/etc/sudo.conf", "/etc/sudoers", "/etc/sudoers.d",
-		"/etc/pam.d", "/etc/security", "/run/systemd", "/run/dbus",
+		"/etc/gitconfig", "/etc/machine-id",
 	} {
 		if _, err := os.Stat(source); err == nil {
 			args = append(args, "--ro-bind", source, source)
@@ -394,33 +400,10 @@ func buildBubblewrapArgs(account *user.User, uid, gid int, groupIDs []string, ho
 	for _, parent := range sandboxHomeParents(home) {
 		args = append(args, "--dir", parent, "--chmod", "0755", parent)
 	}
-	args = append(args,
-		"--bind", home, home,
-		// With DAC override dropped, the launcher cannot enter a private
-		// site home. Change directory only after setpriv assumes the login.
-		"--chdir", "/",
-		// setpriv uses these two capabilities only long enough to assume the
-		// site account. Keep them in the bounding set so the setuid sudo binary
-		// can later honor DeployCP's exact, per-runtime systemctl allow-list.
-		"--cap-drop", "ALL",
-		"--cap-add", "CAP_SETUID",
-		"--cap-add", "CAP_SETGID",
-		"/usr/bin/setpriv",
-		fmt.Sprintf("--reuid=%d", uid),
-		fmt.Sprintf("--regid=%d", gid),
-	)
-	if len(groupIDs) == 0 {
-		args = append(args, "--clear-groups")
-	} else {
-		args = append(args, "--groups="+strings.Join(groupIDs, ","))
-	}
-	args = append(args,
-		"--inh-caps=-all",
-		"--ambient-caps=-all",
-		"/usr/bin/env", "--chdir="+home,
+	return append(args,
+		"--bind", home, home, "--chdir", home,
 		"/bin/bash", "--noprofile", "--rcfile", ShellRCPath, "-i",
 	)
-	return args
 }
 
 func sandboxHomeParents(home string) []string {

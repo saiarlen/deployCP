@@ -47,6 +47,14 @@ func guardHostChanges(path string) fiber.Handler {
 			return fiber.NewError(fiber.StatusServiceUnavailable, err.Error())
 		}
 		if errors.Is(err, system.ErrOperationBusy) {
+			if c.Method() == fiber.MethodPost && strings.TrimRight(c.Path(), "/") == "/platforms" {
+				if c.Get("X-DeployCP-Async") == "platform" {
+					return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Another operation is running. Wait for it to finish, then deploy again."})
+				}
+				if strings.Contains(c.Get("Accept"), "text/html") {
+					return c.Redirect("/platforms/new?busy=1", fiber.StatusSeeOther)
+				}
+			}
 			return fiber.NewError(fiber.StatusConflict, err.Error())
 		}
 		if err != nil {

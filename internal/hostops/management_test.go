@@ -11,14 +11,15 @@ import (
 func TestManagementCatalog(t *testing.T) {
 	db := Database{Engine: "mariadb", Name: "sample_db", User: "dbuser", Password: "sample's pass"}
 	fw := FirewallRule{Action: "allow", Port: "12500", Protocol: "tcp", Source: "192.0.2.4"}
-	account := SitePassword{User: "site", Home: "/home/deploycp-sites/sample", UID: 1022, GID: 1022, Password: "new pass"}
+	account := SitePassword{User: "site", Home: "/home/deploycp-sites/sample", UID: 1022, GID: 1022, Password: "fixture-site-password"}
 	archive := SiteArchive{User: account.User, Home: account.Home}
 	redis := Redis{ID: 1, DB: 3, Port: 16379, Password: "abc\"\\"}
-	if (Request{Operation: "ssh-protect", Firewall: &fw}).validate() == nil {
+	if (Request{Operation: "ssh-protect", Firewall: &fw}).validate() == nil || (Request{Operation: "ssh-ports", Firewall: &fw}).validate() == nil {
 		t.Fatal("SSH protection accepted a user-supplied port")
 	}
 	for _, r := range []Request{
 		{Operation: "ssh-protect", Firewall: &FirewallRule{}},
+		{Operation: "ssh-ports", Firewall: &FirewallRule{}},
 		{Operation: "ufw-repair", Firewall: &fw}, {Operation: "redis-repair", Redis: &redis},
 		{Operation: "ftp-repair", FTP: &FTP{SiteRef: SiteRef{ID: 12, Domain: "lab.test"}, User: "ftpuser", Password: "fixture-pass"}},
 		{Operation: "cron-repair", Cron: &CronJob{Site: 12, ID: 2, User: "demo", Home: "/home/deploycp-sites/lab.test", Schedule: "@daily", Command: "true"}},
@@ -89,6 +90,24 @@ func TestManagementCatalog(t *testing.T) {
 		redis.Password = pass
 		if db.validate("db-create") == nil || redis.validate("redis-create") == nil || account.validate("site-password") == nil {
 			t.Fatal("invalid password accepted")
+		}
+	}
+}
+
+func TestSitePasswordPolicy(t *testing.T) {
+	for _, bad := range []string{"", "short", "embedded:colon", "line break\nhere", strings.Repeat("a", 257)} {
+		if ValidSitePassword(bad) {
+			t.Fatal("accepted invalid site password")
+		}
+	}
+	for _, good := range []string{"sample P 2026-10-01", "sample PS 2026-10-01\n"} {
+		if !activePasswordStatus("sample", good) {
+			t.Fatal(good)
+		}
+	}
+	for _, bad := range []string{"", "other P", "sample L", "sample LK", "sample NP", "sample P\nother L", "sample PSX"} {
+		if activePasswordStatus("sample", bad) {
+			t.Fatal(bad)
 		}
 	}
 }

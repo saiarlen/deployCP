@@ -134,11 +134,34 @@ func TestCLIAndHTTPShareOperationLock(t *testing.T) {
 			t.Fatalf("%s %s got %d, want %d", method, path, res.StatusCode, want)
 		}
 	}
+	for _, inline := range []bool{false, true} {
+		req := httptest.NewRequest("POST", "/platforms", nil)
+		req.Header.Set("Accept", "text/html")
+		if inline {
+			req.Header.Set("X-DeployCP-Async", "platform")
+		}
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if inline {
+			if res.StatusCode != 409 || !strings.Contains(string(body), "Another operation is running") {
+				t.Fatal(res.StatusCode, string(body))
+			}
+		} else if res.StatusCode != 303 || res.Header.Get("Location") != "/platforms/new?busy=1" {
+			t.Fatal(res.StatusCode, res.Header)
+		}
+	}
 	check("GET", "/dashboard/live", 200)
 	check("POST", "/apps/3/delete", http.StatusConflict)
 	check("GET", "/websites/1/elfinder?cmd=rm", http.StatusConflict)
 	held.Close()
-	check("POST", "/apps/3/delete", 200)
+	check("POST", "/platforms", 200)
 	check("POST", "/apps/3/delete", 200)
 }
 

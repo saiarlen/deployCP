@@ -21,7 +21,7 @@ if [[ -x "$release/candidate" ]]; then
   mv "$release/candidate" "$release/deploycp"
   echo "Testing upgrade between different controller builds"
 fi
-export DEPLOYCP_VERSION=v1.2.4
+export DEPLOYCP_VERSION=v1.2.6
 sqlite3() { command sqlite3 -cmd '.timeout 10000' "$@"; }
 scratch=$(mktemp -d)
 old_tree=$(stat -c '%d:%i' "$CORE_DIR")
@@ -54,6 +54,7 @@ check_previous() {
   check_data
   [[ $(stat -c '%d:%i' "$CORE_DIR") == "$old_tree" && ! -e /opt/.deploycp-update ]]
   cmp "$scratch/previous" "$CORE_DIR/bin/deploycp"
+  cmp "$scratch/previous" /usr/local/libexec/deploycp-transfer
   cmp "$scratch/previous-ingress" "$CORE_DIR/bin/deploycp-ingress"
   cmp "$scratch/original" "$ENV_FILE"
   [[ "$(sqlite3 "$db" "SELECT count(*) FROM sqlite_master WHERE name='deploycp_schema'")" == 1 ]]
@@ -132,7 +133,8 @@ if [[ ${prior_build:-false} == true ]]; then
 else
   page /profile
 fi
-grep -qx APP_VERSION=v1.2.4 "$ENV_FILE"
+cmp "$CORE_DIR/bin/deploycp" /usr/local/libexec/deploycp-transfer
+grep -qx APP_VERSION=v1.2.6 "$ENV_FILE"
 grep -q refresh-runtime-catalogs /etc/cron.d/deploycp-catalog
 cmp /tmp/original-log-policy /etc/logrotate.d/deploycp
 cmp /tmp/fresh-site-log-policy /etc/logrotate.d/deploycp-site-logs
@@ -178,7 +180,7 @@ grep -q '^failed ' "$LOG_DIR/system/backup.status"
 echo 'PASS missing database refusal'
 # Prepare a failed snapshot without modifying the panel database.
 ln -s /bin/false "/tmp/install-tools/sqlite3"
-if DEPLOYCP_VERSION=v1.2.5 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
+if DEPLOYCP_VERSION=v1.2.7 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
 grep -i snapshot "$scratch/snapshot.log"
 mv "/tmp/install-tools/sqlite3" "$scratch/failed-snapshot"
 check_data

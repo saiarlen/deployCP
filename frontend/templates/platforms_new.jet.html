@@ -23,7 +23,7 @@
     <div class="pw-stack-grid" id="sa-tiles">
       <button class="pw-stack-card sa-tile" data-kind="static" type="button">
         <div class="pw-stack-icon">
-          <img src="{{ websiteStackIconURL("static", "") }}" alt="Static" loading="lazy" decoding="async" />
+          <i data-lucide="globe" aria-hidden="true"></i>
         </div>
         <div class="pw-stack-info">
           <span class="pw-stack-title">Static</span>
@@ -32,7 +32,7 @@
       </button>
       <button class="pw-stack-card sa-tile" data-kind="php" type="button">
         <div class="pw-stack-icon">
-          <img src="{{ websiteStackIconURL("php", "") }}" alt="PHP" loading="lazy" decoding="async" />
+          <i data-lucide="file-code" aria-hidden="true"></i>
         </div>
         <div class="pw-stack-info">
           <span class="pw-stack-title">PHP</span>
@@ -41,7 +41,7 @@
       </button>
       <button class="pw-stack-card sa-tile" data-kind="go" type="button">
         <div class="pw-stack-icon">
-          <img src="{{ appStackIconURL("go") }}" alt="Go" loading="lazy" decoding="async" />
+          <i data-lucide="fast-forward" aria-hidden="true"></i>
         </div>
         <div class="pw-stack-info">
           <span class="pw-stack-title">Go</span>
@@ -50,7 +50,7 @@
       </button>
       <button class="pw-stack-card sa-tile" data-kind="python" type="button">
         <div class="pw-stack-icon">
-          <img src="{{ appStackIconURL("python") }}" alt="Python" loading="lazy" decoding="async" />
+          <i data-lucide="terminal" aria-hidden="true"></i>
         </div>
         <div class="pw-stack-info">
           <span class="pw-stack-title">Python</span>
@@ -59,7 +59,7 @@
       </button>
       <button class="pw-stack-card sa-tile" data-kind="node" type="button">
         <div class="pw-stack-icon">
-          <img src="{{ appStackIconURL("node") }}" alt="Node.js" loading="lazy" decoding="async" />
+          <i data-lucide="hexagon" aria-hidden="true"></i>
         </div>
         <div class="pw-stack-info">
           <span class="pw-stack-title">Node.js</span>
@@ -68,7 +68,7 @@
       </button>
       <button class="pw-stack-card sa-tile" data-kind="binary" type="button">
         <div class="pw-stack-icon">
-          <img src="{{ appStackIconURL("binary") }}" alt="Binary" loading="lazy" decoding="async" />
+          <i data-lucide="binary" aria-hidden="true"></i>
         </div>
         <div class="pw-stack-info">
           <span class="pw-stack-title">Binary</span>
@@ -123,7 +123,7 @@
               <span class="pw-label">SSH Password <span class="pw-required">*</span></span>
               <div class="pw-pass-row">
                 <input id="sa-pass" class="field" type="text" name="site_password" autocomplete="new-password" placeholder="Enter password" required>
-                <button type="button" class="btn pw-pass-generate" onclick="document.getElementById('sa-pass').value=saGenPw()"><i data-lucide="refresh-cw"></i><span>Generate</span></button>
+                <button type="button" class="btn pw-pass-generate" onclick="this.previousElementSibling.value=generatePanelPassword();this.previousElementSibling.dispatchEvent(new Event('input',{bubbles:true}))"><i data-lucide="refresh-cw"></i><span>Generate</span></button>
               </div>
               <span id="sa-pass-error" class="pw-error" aria-live="polite"></span>
             </label>
@@ -205,6 +205,7 @@
       </div>
     </div>
     
+    <p id="sa-submit-error" class="pw-error pw-submit-error" role="alert" tabindex="-1"></p>
     <div class="pw-actions">
       <button class="btn btn-primary pw-submit-btn" type="submit"><i data-lucide="rocket"></i><span>Deploy Platform</span></button>
       <button class="btn btn-ghost" type="button" onclick="saReset()">Reset Flow</button>
@@ -224,7 +225,6 @@
 
 <script>
 var saAllowRelativeRootPath = {{ if IsDryRun }}true{{ else }}false{{ end }};
-function saGenPw(){var c="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%",o="";for(var i=0;i<18;i++)o+=c[Math.floor(Math.random()*c.length)];return o}
 function saCategoryByKind(kind){
   if(kind==='static' || kind==='php' || kind==='go' || kind==='python' || kind==='node' || kind==='binary') return 'site';
   return '';
@@ -342,6 +342,8 @@ function saValidateForm(){
 }
 function saReset(){
   if($('#sa-form').hasClass('is-submitting'))return;
+  document.getElementById('sa-form').reset();
+  $('.sa-workdir').removeData('user-edited');
   $('#sa-kind').val('');
   $('#sa-category').val('');
   $('#sa-step-inputs').removeClass('is-visible');
@@ -411,13 +413,35 @@ function saSetSubmitting(submitting){
     }
     saSetFieldError(id,'');
   });
-  $('#sa-form').on('submit', function(e){
+  $('#sa-form').on('submit', async function(e){
+    e.preventDefault();
+    if(this.classList.contains('is-submitting'))return;
     if(!saValidateForm()){
-      e.preventDefault();
       saSetSubmitting(false);
       return;
     }
+    const message = document.getElementById('sa-submit-error');
+    message.textContent = '';
+    const body = new URLSearchParams(new FormData(this));
     saSetSubmitting(true);
+    try {
+      const response = await fetch(this.action, {
+        method: 'POST', body, redirect: 'error',
+        headers: {'Accept':'application/json', 'X-DeployCP-Async':'platform'}
+      });
+      const result = await response.json();
+      if(response.ok && typeof result.redirect === 'string' && result.redirect.startsWith('/platforms/')){
+        window.location.assign(result.redirect);
+        return;
+      }
+      message.textContent = response.status === 403
+        ? 'Your session or security token expired. Reload the form before retrying.'
+        : result.error || 'Check the platform list before trying again.';
+    } catch (_) {
+      message.textContent = 'Could not confirm deployment. Check the platform list before retrying.';
+    }
+    saSetSubmitting(false);
+    message.focus();
   });
 
   $('.sa-tile').on('click',function(){

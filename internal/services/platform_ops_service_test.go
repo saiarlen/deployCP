@@ -91,6 +91,13 @@ func TestWriteTarGzAddsMetadataAndSkipsDeployPrivateKey(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, ".deploycp", "deploy", "id_deploy"), []byte("private-key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	private := filepath.Join(src, ".deploycp-user-state", "editor")
+	if err := os.MkdirAll(private, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(private, ".bash_history"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	metaPath := filepath.Join(tmp, "manifest.json")
 	if err := os.WriteFile(metaPath, []byte(`{"version":1}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -105,6 +112,9 @@ func TestWriteTarGzAddsMetadataAndSkipsDeployPrivateKey(t *testing.T) {
 	}
 	if !names[".deploycp-backup/manifest.json"] {
 		t.Fatal("backup metadata manifest was not included")
+	}
+	if names[".deploycp-user-state"] || names[".deploycp-user-state/editor/.bash_history"] {
+		t.Fatal("private shell state included in site archive")
 	}
 	if names[".deploycp/deploy/id_deploy"] {
 		t.Fatal("deploy private key must not be archived")

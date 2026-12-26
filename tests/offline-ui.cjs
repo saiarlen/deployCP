@@ -3,15 +3,18 @@
 const {chromium} = require("playwright-core");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const {readFile} = require("node:fs/promises");
 const fixtures = process.env.DEPLOYCP_RENDER_FIXTURES;
 assert(fixtures && path.isAbsolute(fixtures), "Set DEPLOYCP_RENDER_FIXTURES");
 const assets = path.resolve(process.env.DEPLOYCP_TEST_ASSETS || path.join(__dirname, "../frontend/assets"));
 const cases = [
+  ["create", "", "Deploy New Platform"],
   ["services", "services", "Managed System Services"],
   ["security", "security", "Database tools"],
   ["firewall", "firewall", "Sync SSH ports"],
   ["enroll", "", "Two-factor authentication required"],
   ["profile", "", "Active sessions"],
+  ["access", "settings", "Primary Access"],
   ["site", "ssl", "Domain aliases"],
   ["operations", "operations", "Backups"],
 ];
@@ -20,7 +23,7 @@ async function check(browser, width) {
   const page = await browser.newPage({viewport: {width, height: 860}, offline: true});
   const failures = [];
   page.on("pageerror", error => failures.push(error.message));
-  let current;
+  let current, attempts = 0;
   await page.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
@@ -28,11 +31,29 @@ async function check(browser, width) {
       failures.push("Unexpected remote origin " + url.origin);
       return route.abort();
     }
+    if (url.pathname === "/platforms" && req.method() === "POST") {
+      const data = new URLSearchParams(req.postData());
+      assert.equal(req.headers()["x-deploycp-async"], "platform");
+      assert.equal(data.get("application_domain"), "demo.test");
+      assert.equal(data.get("site_username"), "demo");
+      assert.equal(data.get("site_password"), "Fixture-only&+126");
+      assert(data.get("_csrf"));
+      if (++attempts === 1) {
+        return route.fulfill({status:409, json:{error:"Another operation is running. Wait for it to finish, then deploy again."}});
+      }
+      return route.fulfill({json:{redirect:"/platforms/fixture"}});
+    }
     if (url.pathname.startsWith("/settings/runtime-versions/")) {
       return route.fulfill({status: 400, json: {ok:false, error:"Fixture request refused"}});
     }
     if (req.resourceType() === "document") {
-      return route.fulfill({path: path.join(fixtures, current + ".html")});
+      const file = path.join(fixtures, current + ".html");
+      if (current === "profile") {
+        const html = await readFile(file, "utf8");
+        const flash = '<div hidden id="app-flash" data-flash="Example &lt;b&gt;label&lt;/b&gt; &amp; text"></div>';
+        return route.fulfill({contentType:"text/html", body: html.replace("</main>", flash + "</main>")});
+      }
+      return route.fulfill({path: file});
     }
     if (url.pathname.startsWith("/assets/")) {
       const file = path.resolve(assets, "." + url.pathname.slice(7));
@@ -65,7 +86,49 @@ async function check(browser, width) {
       assert(await page.evaluate(() => !!window.jQuery && !!document.querySelector("svg")));
     }
     assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
+    if (view === "create") {
+      assert.equal(await page.locator(".pw-stack-icon svg").count(), 6);
+      await page.locator('.sa-tile[data-kind="static"]').click();
+      await page.fill("#sa-domain", "old.test");
+      await page.fill("#sa-root-path", "/old/htdocs");
+      await page.click(".pw-pass-generate");
+      assert.match(await page.inputValue("#sa-pass"), /^[A-Za-z0-9_-]{24}$/);
+      await page.getByRole("button", {name: "Reset Flow"}).click();
+      assert.equal(await page.inputValue("#sa-pass"), "");
+      assert.equal(await page.inputValue("#sa-domain"), "");
+      await page.locator('.sa-tile[data-kind="static"]').click();
+      await page.fill("#sa-domain", "demo.test");
+      assert.match(await page.inputValue("#sa-root-path"), /demo[.]test\/htdocs$/);
+      await page.fill("#sa-site-username", "demo");
+      await page.fill("#sa-pass", "Fixture-only&+126");
+      await page.click(".pw-submit-btn");
+      const alert = page.locator("#sa-submit-error");
+      await alert.getByText(/Another operation is running/).waitFor({timeout: 5000});
+      assert.equal(await page.inputValue("#sa-domain"), "demo.test");
+      assert.equal(await page.inputValue("#sa-pass"), "Fixture-only&+126");
+      assert(await page.locator(".pw-submit-btn").isEnabled());
+      assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
+    }
     await page.screenshot({path: path.join(fixtures, view + width + ".png"), animations: "disabled"});
+    if (view === "create") {
+      await page.click(".pw-submit-btn");
+      await page.waitForURL("**/platforms/fixture", {timeout: 5000});
+      assert.equal(attempts, 2);
+    }
+    if (view === "profile") {
+      const notice = page.locator(".notyf__message");
+      await notice.waitFor({timeout: 5000});
+      assert.equal(await notice.textContent(), "Example <b>label</b> & text");
+      assert.equal(await notice.locator("b").count(), 0);
+    }
+    if (view === "access") {
+      assert.equal(await page.locator("#siteuser-pw").count(), 0);
+      assert.equal(await page.locator('[data-copy-success="SSH command copied"]').count(), 0);
+      await page.locator('.manage-tab[data-tab="ssh"]').click();
+      await page.locator('#ssh-password').evaluate(input => input.closest("details").open = true);
+      await page.locator('#ssh-password + button').click();
+      assert.match(await page.inputValue("#ssh-password"), /^[A-Za-z0-9_-]{24}$/);
+    }
     if (view === "services") {
       const cards = page.locator("[data-runtime-card]");
       assert.equal(await cards.count(), 4);
@@ -113,6 +176,8 @@ async function check(browser, width) {
       }
     }
     if (view === "security") {
+      await page.locator("#create-user-password + button").evaluate(button => button.click());
+      assert.match(await page.inputValue("#create-user-password"), /^[A-Za-z0-9_-]{24}$/);
       assert.equal(await page.locator("[data-runtime-card]").count(), 0);
       current = "services";
       await Promise.all([

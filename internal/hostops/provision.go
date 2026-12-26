@@ -72,7 +72,7 @@ func (p Provision) validate(op string) error {
 	if op != "site-create" || !p.valid() || !siteUserName.MatchString(p.User) || strings.HasPrefix(p.User, "deploycp") || p.User == "root" {
 		return denied
 	}
-	if p.Password != "" && (len(p.Password) < 12 || len(p.Password) > 256 || strings.TrimSpace(p.Password) == "" || strings.ContainsAny(p.Password, "\r\n\x00:")) {
+	if p.Password != "" && !ValidSitePassword(p.Password) {
 		return denied
 	}
 	if p.Version != "" {

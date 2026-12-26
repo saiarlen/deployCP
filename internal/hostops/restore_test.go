@@ -66,3 +66,24 @@ func TestRestoreRequiresSiteManifestAndPlainFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreWithoutService(t *testing.T) {
+	for _, kind := range []string{"static", "php", "go", "python", "node", "binary"} {
+		site := siteRecord{Kind: kind}
+		if !site.canRestoreWithoutService() {
+			t.Fatal(kind)
+		}
+		site.Port = 8123
+		if site.canRestoreWithoutService() {
+			t.Fatal("ignored port", kind)
+		}
+		site.Port = 0
+		site.Runtime = &Runtime{}
+		if site.canRestoreWithoutService() {
+			t.Fatal("ignored runtime", kind)
+		}
+	}
+	if (siteRecord{Kind: "proxy"}).canRestoreWithoutService() {
+		t.Fatal("unexpected platform kind")
+	}
+}

@@ -35,7 +35,7 @@ func (r Restore) apply(ctx context.Context, in *os.File) response {
 			return err
 		}
 		if s.Port == 0 {
-			if s.Kind != "static" && s.Kind != "php" {
+			if !s.canRestoreWithoutService() {
 				return denied
 			}
 		} else if !s.ownsUnit(ctx) || system(ctx, "is-active", "--quiet", s.unit()) != nil {
@@ -44,6 +44,19 @@ func (r Restore) apply(ctx context.Context, in *os.File) response {
 		return r.restore(ctx, in, s)
 	})
 	return response{Failed: err != nil}
+}
+
+// A provisioned or detached app can have a pinned version without a
+// process. There is no unit to restart. Never skip checks for a linked unit.
+func (s siteRecord) canRestoreWithoutService() bool {
+	if s.Port != 0 || s.Runtime != nil {
+		return false
+	}
+	switch s.Kind {
+	case "static", "php", "go", "node", "python", "binary":
+		return true
+	}
+	return false
 }
 
 func (r Restore) restore(ctx context.Context, in *os.File, s siteRecord) error {

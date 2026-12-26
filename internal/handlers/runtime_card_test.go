@@ -1,8 +1,10 @@
 package handlers
 
 import (
-	"deploycp/internal/services"
 	"testing"
+
+	"deploycp/internal/models"
+	"deploycp/internal/services"
 )
 
 func TestSystemRuntimeIsNotAnIndependentCopy(t *testing.T) {
@@ -19,5 +21,35 @@ func TestSystemRuntimeIsNotAnIndependentCopy(t *testing.T) {
 	}
 	if !currentRuntime("php", "8.5", services.RuntimeDefaultStatus{Runtime: "php", Version: "8.5.4"}) {
 		t.Fatal("missing PHP series alias")
+	}
+}
+
+func TestPinnedWebsiteRuntimeUsage(t *testing.T) {
+	site := models.Website{Type: "python", ShellRuntime: "python", ShellRuntimeVersion: "python3.14"}
+	if !siteUsesVersion(site, "python", "python3.14") || siteUsesVersion(site, "python", "python3.13") || siteUsesVersion(site, "node", "python3.14") {
+		t.Fatal("incorrect shell usage for a site without a service")
+	}
+	php := models.Website{Type: "php", PHPVersion: "8.5.4"}
+	if !siteUsesVersion(php, "php", "8.5") || siteUsesVersion(php, "php", "8.4") {
+		t.Fatal("incorrect FPM usage")
+	}
+}
+
+func TestSSHCommandPortSelection(t *testing.T) {
+	for ports, want := range map[string]string{"22": "ssh", "7722": "ssh -p 7722", "7722,22": "ssh", "7722,8022": "ssh -p 7722", "": "", "0": "", "65536": "", "22,invalid": "", "22 -v": "", "0077": ""} {
+		if got := sshPrefixForPorts(ports); got != want {
+			t.Errorf("ports %q got %q, want %q", ports, got, want)
+		}
+	}
+}
+
+func TestSiteSSHCommand(t *testing.T) {
+	for _, addr := range []string{"dev.test", "192.0.2.14", "2001:db8::2"} {
+		if siteSSHCommand("ssh -p 7722", "sample", addr) != "ssh -p 7722 sample@"+addr {
+			t.Fatal(addr)
+		}
+	}
+	if siteSSHCommand("", "sample", "dev.test") != "" || siteSSHCommand("ssh", "sample", "host;other") != "" || siteSSHCommand("ssh", "-o", "dev.test") != "" {
+		t.Fatal("unsafe SSH command")
 	}
 }

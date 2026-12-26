@@ -23,16 +23,15 @@ func TestBubblewrapShellOnlyMountsPlatformHomeWritable(t *testing.T) {
 	if err := os.MkdirAll(runtimeRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	args := buildBubblewrapArgs(&user.User{Username: "siteuser"}, 2001, 2001, []string{"2001", "2201"}, home, runtimeRoot)
+	args := buildBubblewrapArgs(&user.User{Username: "siteuser"}, home, runtimeRoot, "/run/test-control", "/run/test-control/control.sock")
 	joined := strings.Join(args, " ")
 	for _, want := range append([]string{
 		"--dir /etc",
-		"--chdir / --cap-drop",
-		"--ambient-caps=-all /usr/bin/env --chdir=" + home + " /bin/bash",
+		"--unshare-user --cap-drop ALL",
+		"--chdir " + home + " /bin/bash",
+		"--ro-bind /run/test-control /run/test-control",
 		"--bind " + home + " " + home,
 		"--ro-bind " + runtimeRoot + " " + runtimeRoot,
-		"/usr/bin/setpriv --reuid=2001 --regid=2001 --groups=2001,2201",
-		"--cap-drop ALL --cap-add CAP_SETUID --cap-add CAP_SETGID",
 		"--symlink ../run /var/run",
 	}, prefixedDirArgs(sandboxHomeParents(home))...) {
 		if !strings.Contains(joined, want) {
@@ -53,11 +52,10 @@ func TestBubblewrapShellOnlyMountsPlatformHomeWritable(t *testing.T) {
 	if strings.Contains(joined, "--bind / /") || strings.Contains(joined, "--ro-bind / /") {
 		t.Fatalf("sandbox must not expose the host root: %s", joined)
 	}
-	if strings.Contains(joined, "--bounding-set=-all") || strings.Contains(joined, "--no-new-privs") {
-		t.Fatalf("sandbox must preserve the narrowly scoped sudo service-control path: %s", joined)
-	}
-	if strings.Contains(joined, "--init-groups") {
-		t.Fatalf("sandbox must pass host-resolved supplementary groups directly: %s", joined)
+	for _, unsafe := range []string{"--cap-add", "setpriv", "/etc/shadow", "/etc/sudoers", "/run/dbus", "/run/systemd"} {
+		if strings.Contains(joined, unsafe) {
+			t.Fatalf("unexpected privileged shell option %q", unsafe)
+		}
 	}
 }
 
@@ -77,18 +75,16 @@ func prefixedDirArgs(paths []string) []string {
 	return args
 }
 
-func TestBubblewrapShellClearsSupplementaryGroupsWhenNoneExist(t *testing.T) {
-	args := buildBubblewrapArgs(&user.User{Username: "siteuser"}, 2001, 2001, nil, "/home/siteuser", "/srv/runtimes")
-	if !strings.Contains(strings.Join(args, " "), "--clear-groups") {
-		t.Fatalf("sandbox must clear supplementary groups when the account has none: %s", strings.Join(args, " "))
+func TestShellCredentialsRejectRootOrWrongAccount(t *testing.T) {
+	for _, id := range []int64{-1, 0, 1<<32 - 1, 1 << 32, 1<<32 + 100} {
+		if int64(int(id)) == id && validRestrictedID(int(id)) {
+			t.Fatal("accepted invalid ID", id)
+		}
 	}
-}
-
-func TestNormalizedGroupIDsFiltersInvalidValuesAndDuplicates(t *testing.T) {
-	got := normalizedGroupIDs([]string{"2001", "invalid", "2201", "2001", "-1"})
-	want := []string{"2001", "2201"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("normalized group IDs = %#v, want %#v", got, want)
+	for _, pair := range [][2]int{{0, 101}, {101, 0}, {102, 101}, {101, 102}} {
+		if _, err := shellCredentials(&user.User{Uid: "101", Gid: "101"}, pair[0], pair[1]); err == nil {
+			t.Fatal("accepted invalid credentials", pair)
+		}
 	}
 }
 
@@ -219,4 +215,16 @@ func TestSFTPServerConfinesTraversalToVirtualRoot(t *testing.T) {
 	_ = server.Close()
 	_ = clientConn.Close()
 	<-serverDone
+}
+
+func TestRestrictedGroups(t *testing.T) {
+	groups, err := parseRestrictedGroups([]string{"1001", "1002"})
+	if err != nil || !reflect.DeepEqual(groups, []int{1001, 1002}) {
+		t.Fatal(groups, err)
+	}
+	for _, id := range []string{"0", "", "invalid", "-1", "4294967295", "4294967296"} {
+		if _, err := parseRestrictedGroups([]string{"1001", id}); err == nil {
+			t.Fatal("accepted invalid group", id)
+		}
+	}
 }

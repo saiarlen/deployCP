@@ -47,7 +47,7 @@ func (a SSHAccount) validate(op string) error {
 	default:
 		return denied
 	}
-	if len(a.Password) < 12 || len(a.Password) > 256 || strings.TrimSpace(a.Password) == "" || strings.ContainsAny(a.Password, "\x00\n\r:") {
+	if !ValidSitePassword(a.Password) {
 		return denied
 	}
 	return nil

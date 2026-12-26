@@ -139,6 +139,9 @@ func (h *AppHandler) SitesApps(c *fiber.Ctx) error {
 }
 
 func (h *AppHandler) SitesAppsNew(c *fiber.Ctx) error {
+	if c.Query("busy") == "1" {
+		h.base.Sessions.SetFlash(c, "Another operation is running. Wait for it to finish, then deploy again.")
+	}
 	phpVersions := h.settings.PHPFPMVersionChoices()
 	goVersions := h.runtimeVersions("go")
 	pythonVersions := h.runtimeVersions("python")
@@ -155,7 +158,11 @@ func (h *AppHandler) SitesAppsNew(c *fiber.Ctx) error {
 }
 
 func (h *AppHandler) SitesAppsCreate(c *fiber.Ctx) error {
+	inline := c.Get("X-DeployCP-Async") == "platform"
 	fail := func(err error) error {
+		if inline {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/platforms/new")
 	}
@@ -199,6 +206,9 @@ func (h *AppHandler) SitesAppsCreate(c *fiber.Ctx) error {
 		msg += ". SSH user password: " + generated
 	}
 	h.base.Sessions.SetFlash(c, msg)
+	if inline {
+		return c.JSON(fiber.Map{"redirect": platformURL("website", site.ID)})
+	}
 	return c.Redirect(platformURL("website", site.ID))
 }
 

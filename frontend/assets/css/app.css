@@ -2233,6 +2233,7 @@ body.light-theme .settings-tab-active { color: var(--primary-dark); }
 }
 
 .primary-access-meta {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -4965,10 +4966,10 @@ body.light-theme .pw-stack-card {
   border-color: var(--primary-light);
 }
 
-.pw-stack-icon img {
+.pw-stack-icon .lucide {
   width: 1.5rem;
   height: 1.5rem;
-  object-fit: contain;
+  color: var(--primary);
 }
 
 .pw-stack-info {
@@ -5097,6 +5098,17 @@ body.light-theme .pw-runtime-head h4 {
 }
 .pw-error-block {
   margin-top: calc(var(--space-1) * -1);
+}
+.pw-submit-error:not(:empty) {
+  margin: var(--space-4) 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  border-inline-start: 3px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--text);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .pw-input-error {
   border-color: var(--danger) !important;

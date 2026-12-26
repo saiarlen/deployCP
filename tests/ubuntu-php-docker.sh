@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Run from the checkout with a locally built native Linux archive.
 set -euo pipefail
-archive=${1:?pass the trusted v1.2.4 Linux archive for the Docker host architecture}
+archive=${1:?pass the trusted v1.2.6 Linux archive for the Docker host architecture}
 [[ -f $archive ]]
 case "$(docker info --format '{{.Architecture}}')" in
   arm64|aarch64) arch=arm64 ;;
   amd64|x86_64) arch=amd64 ;;
   *) exit 2 ;;
 esac
-[[ $(basename "$archive") == "deploycp-v1.2.4-linux-$arch.tar.gz" ]]
+[[ $(basename "$archive") == "deploycp-v1.2.6-linux-$arch.tar.gz" ]]
 image="deploycp-ubuntu-php:lab-$$-$RANDOM"
 trial=
 cleanup() {
@@ -44,7 +44,7 @@ RUN set -eu; mkdir -p /mirror/ubuntu; cd /mirror/ubuntu; \
     if [ -n "$dest" ] && [ ! -f "$dest" ]; then apt-get download "$pkg"; mkdir -p "$(dirname "$dest")"; mv libatomic1_*.deb "$dest"; fi
 DOCKER
 trial=$(docker run -d --rm --network none --hostname localhost --memory=3g \
-  -e DEPLOYCP_DISPOSABLE_TEST=1 "$image" sleep 900)
+  -e DEPLOYCP_TEST_NAMESPACES="${DEPLOYCP_TEST_NAMESPACES:-0}" -e DEPLOYCP_DISPOSABLE_TEST=1 "$image" sleep 900)
 [[ $(docker inspect -f '{{.HostConfig.NetworkMode}} {{len .Mounts}}' "$trial") == 'none 0' ]]
 source tests/testdata/runtime-archives.sh
 cache_runtimes "$trial" "$arch"

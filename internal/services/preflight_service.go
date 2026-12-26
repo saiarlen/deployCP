@@ -3,6 +3,7 @@ package services
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"os/exec"
@@ -334,7 +335,7 @@ func (s *PreflightService) restrictedShellSmokeTest(ctx context.Context) (string
 		return "", fmt.Errorf("restricted shell path is invalid")
 	}
 	for _, item := range users {
-		if err := restrictedShellSmokeTestUser(ctx, sudo, shellPath, item); err != nil {
+		if err := restrictedShellSmokeTestUser(ctx, sudo, shellPath, item, s.cfg.App.Separated); err != nil {
 			return "", err
 		}
 	}
@@ -352,9 +353,11 @@ func activeSSHUsers(users []models.SiteUser) []models.SiteUser {
 	return active
 }
 
-func restrictedShellSmokeTestUser(ctx context.Context, sudo, shellPath string, item models.SiteUser) error {
+func restrictedShellSmokeTestUser(ctx context.Context, sudo, shellPath string, item models.SiteUser, managed bool) error {
 	username := strings.TrimSpace(item.Username)
-	homeDirectory := filepath.Clean(strings.TrimSpace(item.HomeDirectory))
+	if !filepath.IsAbs(strings.TrimSpace(item.HomeDirectory)) {
+		return fmt.Errorf("SSH home directory is invalid for %s", username)
+	}
 	testCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	cmd := restrictedShellTestCommand(testCtx, sudo, username, shellPath, "")
 	cmd.Stdin = strings.NewReader("exit\n")
@@ -367,7 +370,7 @@ func restrictedShellSmokeTestUser(ctx context.Context, sudo, shellPath string, i
 		return fmt.Errorf("restricted SSH sandbox failed for %s: %s", username, commandFailureDetail(err, output))
 	}
 
-	sftpCtx, cancelSFTP := context.WithTimeout(ctx, 20*time.Second)
+	sftpCtx, cancelSFTP := context.WithTimeout(ctx, 45*time.Second)
 	sftpCmd := restrictedShellTestCommand(sftpCtx, sudo, username, shellPath, "internal-sftp")
 	sftpStdout, err := sftpCmd.StdoutPipe()
 	if err != nil {
@@ -385,10 +388,16 @@ func restrictedShellSmokeTestUser(ctx context.Context, sudo, shellPath string, i
 		cancelSFTP()
 		return fmt.Errorf("start SFTP smoke test for %s: %w", username, err)
 	}
+	var scpErr error
 	sftpClient, err := sftp.NewClientPipe(sftpStdout, sftpStdin)
 	if err == nil {
 		_, err = sftpClient.ReadDir(".")
+		if err == nil {
+			scpErr = checkRestrictedSCP(ctx, sudo, username, shellPath, managed, sftpClient)
+		}
 		_ = sftpClient.Close()
+	} else {
+		_ = sftpStdin.Close()
 	}
 	waitErr := sftpCmd.Wait()
 	timedOut := sftpCtx.Err() == context.DeadlineExceeded
@@ -403,29 +412,38 @@ func restrictedShellSmokeTestUser(ctx context.Context, sudo, shellPath string, i
 		return fmt.Errorf("SFTP helper failed for %s: %s", username, commandFailureDetail(waitErr, sftpStderr.Bytes()))
 	}
 
-	if homeDirectory == "." || !filepath.IsAbs(homeDirectory) {
-		return fmt.Errorf("SSH home directory is invalid for %s", username)
+	return scpErr
+}
+
+// Additional logins may write shared content, never the site home itself.
+// Inspect and remove the probe through the same unprivileged SFTP session.
+func checkRestrictedSCP(ctx context.Context, sudo, username, shellPath string, managed bool, client *sftp.Client) error {
+	dir := "."
+	if managed {
+		dir = "htdocs"
 	}
-	smokeName := fmt.Sprintf(".deploycp-scp-smoke-%d", time.Now().UnixNano())
-	smokePath := filepath.Join(homeDirectory, smokeName)
-	defer os.Remove(smokePath)
-	scpCtx, cancelSCP := context.WithTimeout(ctx, 20*time.Second)
-	scpCmd := restrictedShellTestCommand(scpCtx, sudo, username, shellPath, "scp -t .")
-	scpCmd.Stdin = bytes.NewReader(append([]byte(fmt.Sprintf("C0600 0 %s\n", smokeName)), 0))
-	scpOutput, scpErr := scpCmd.CombinedOutput()
-	scpTimedOut := scpCtx.Err() == context.DeadlineExceeded
-	cancelSCP()
-	if scpTimedOut {
-		return fmt.Errorf("legacy SCP smoke test timed out for %s", username)
-	}
-	if scpErr != nil {
-		return fmt.Errorf("legacy SCP smoke test failed for %s: %s", username, commandFailureDetail(scpErr, scpOutput))
-	}
-	if info, err := os.Stat(smokePath); err != nil || info.Size() != 0 {
-		if err == nil {
-			err = fmt.Errorf("unexpected smoke file size %d", info.Size())
+	name := ".deploycp-scp-smoke-" + rand.Text()
+	target := filepath.Join(dir, name)
+	scpCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := restrictedShellTestCommand(scpCtx, sudo, username, shellPath, "scp -td "+dir)
+	cmd.Stdin = strings.NewReader("C0600 0 " + name + "\n\x00")
+	// SCP puts binary protocol acknowledgments on stdout, errors on stderr.
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		_ = client.Remove(target)
+		if scpCtx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("legacy SCP smoke test timed out for %s", username)
 		}
-		return fmt.Errorf("legacy SCP did not write inside %s home: %w", username, err)
+		return fmt.Errorf("legacy SCP smoke test failed for %s: %s", username, commandFailureDetail(err, stderr.Bytes()))
+	}
+	info, err := client.Lstat(target)
+	if removeErr := client.Remove(target); removeErr != nil {
+		return fmt.Errorf("remove SCP probe for %s: %w", username, removeErr)
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+		return fmt.Errorf("could not verify legacy SCP upload for %s", username)
 	}
 	return nil
 }

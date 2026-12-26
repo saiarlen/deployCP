@@ -14,7 +14,7 @@ import (
 type FirewallRule struct{ Protocol, Port, Source, Action string }
 
 func (r FirewallRule) validate(op string) error {
-	if (op == "ufw-status" || op == "ssh-protect") && r == (FirewallRule{}) {
+	if (op == "ufw-status" || op == "ssh-protect" || op == "ssh-ports") && r == (FirewallRule{}) {
 		return nil
 	}
 	if op != "ufw-add" && op != "ufw-delete" && op != "ufw-repair" {
@@ -51,9 +51,13 @@ func (r FirewallRule) apply(ctx context.Context, op string) response {
 	if r.validate(op) != nil {
 		return response{Failed: true}
 	}
-	if op == "ssh-protect" {
-		// No browser-provided ports, paths, commands or configuration.
-		out, err := firewallRun(ctx, "/bin/bash", "-c", linuxscripts.SSHProtection, "deploycp-ssh", "sync")
+	if op == "ssh-protect" || op == "ssh-ports" {
+		// The read-only lookup never edits or reloads the jail.
+		mode := "ports"
+		if op == "ssh-protect" {
+			mode = "sync"
+		}
+		out, err := firewallRun(ctx, "/bin/bash", "-c", linuxscripts.SSHProtection, "deploycp-ssh", mode)
 		return response{Failed: err != nil, Output: strings.TrimSpace(out)}
 	}
 	if op == "ufw-status" {

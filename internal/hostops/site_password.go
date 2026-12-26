@@ -3,7 +3,6 @@ package hostops
 import (
 	"context"
 	"os"
-	"os/exec"
 	"os/user"
 	"slices"
 	"strconv"
@@ -15,10 +14,15 @@ type SitePassword struct {
 	UID, GID             int
 }
 
+// ValidSitePassword enforces one policy for primary and additional logins.
+// An empty field requesting automatic generation is handled before validation.
+func ValidSitePassword(password string) bool {
+	return len(password) >= 12 && len(password) <= 256 && strings.TrimSpace(password) != "" && !strings.ContainsAny(password, "\x00:\n\r")
+}
+
 func (s SitePassword) validate(op string) error {
 	if op != "site-password" || !siteUserName.MatchString(s.User) || s.User == "root" || strings.HasPrefix(s.User, "deploycp") ||
-		!sitePath.MatchString(s.Home) || s.UID < 1000 || s.GID < 1000 || len(s.Password) > 256 ||
-		strings.TrimSpace(s.Password) == "" || strings.ContainsAny(s.Password, "\x00:\n\r") {
+		!sitePath.MatchString(s.Home) || s.UID < 1000 || s.GID < 1000 || !ValidSitePassword(s.Password) {
 		return denied
 	}
 	return nil
@@ -66,16 +70,31 @@ func (s SitePassword) rotate(ctx context.Context) error {
 		if len(parts) != 7 || parts[0] != s.User || parts[2] != u.Uid || parts[3] != u.Gid || parts[5] != u.HomeDir || parts[6] != "/usr/local/bin/deploycp-rshell" {
 			continue
 		}
-		status := exec.CommandContext(ctx, "/usr/bin/passwd", "-S", u.Username)
-		status.Env = []string{"LANG=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
-		out, err := status.Output()
-		if err != nil || !strings.HasPrefix(string(out), u.Username+" P ") {
+		if !passwordActive(ctx, u.Username) {
 			return denied
 		}
-		cmd := exec.CommandContext(ctx, "/usr/sbin/chpasswd")
-		cmd.Env = status.Env
+		cmd := command(ctx, "/usr/sbin/chpasswd")
 		cmd.Stdin = strings.NewReader(u.Username + ":" + s.Password + "\n")
 		return cmd.Run()
 	}
 	return denied
+}
+
+// Minimal RPM hosts may ship shadow-utils and util-linux without passwd.
+// Fall back only for a missing utility, never for a failed or locked result.
+func passwordActive(ctx context.Context, username string) bool {
+	const passwd = "/usr/bin/passwd"
+	if _, err := os.Stat(passwd); os.IsNotExist(err) {
+		out, err := command(ctx, "/usr/bin/lslogins", "--noheadings", "--raw", "--notruncate",
+			"-o", "USER,PWD-LOCK,PWD-EMPTY,PWD-DENY", "-l", username).Output()
+		return err == nil && strings.TrimSpace(string(out)) == username+" 0 0 0"
+	}
+	out, err := command(ctx, passwd, "-S", username).Output()
+	return err == nil && activePasswordStatus(username, string(out))
+}
+
+func activePasswordStatus(username, status string) bool {
+	status = strings.TrimSpace(status)
+	fields := strings.Fields(status)
+	return !strings.ContainsAny(status, "\r\n") && len(fields) >= 2 && fields[0] == username && (fields[1] == "P" || fields[1] == "PS")
 }

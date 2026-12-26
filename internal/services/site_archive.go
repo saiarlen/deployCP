@@ -79,7 +79,7 @@ func mergeSiteFiles(tw *tar.Writer, tr *tar.Reader) error {
 		if rel == "." && header.Typeflag == tar.TypeDir {
 			continue
 		}
-		if !filepath.IsLocal(rel) || rel == "." || rel == ".deploycp-backup" || strings.HasPrefix(rel, ".deploycp-backup/") || strings.HasPrefix(rel, ".deploycp/deploy/id_deploy") {
+		if !filepath.IsLocal(rel) || rel == "." || excludedSitePath(rel) {
 			return fmt.Errorf("unsafe site archive member")
 		}
 		switch header.Typeflag {

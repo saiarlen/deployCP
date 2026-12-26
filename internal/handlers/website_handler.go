@@ -3,17 +3,21 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/middleware"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
@@ -22,6 +26,50 @@ import (
 	"deploycp/internal/utils"
 	"deploycp/internal/validators"
 )
+
+var sshHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
+
+func siteSSHCommand(prefix, username, address string) string {
+	username = strings.TrimSpace(username)
+	if prefix == "" || validators.ValidateUsername(username) != nil || (net.ParseIP(address) == nil && !sshHost.MatchString(address)) {
+		return ""
+	}
+	return prefix + " " + username + "@" + address
+}
+
+// Use the same socket/master/config detection as the SSH protection check.
+// Only a validated numeric port can enter a copyable command.
+func sshCommandPrefix(ctx context.Context, separated bool) string {
+	if !separated {
+		return "ssh"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ports, err := hostops.Call(ctx, hostops.Request{Operation: "ssh-ports", Firewall: &hostops.FirewallRule{}}, nil)
+	if err != nil {
+		return ""
+	}
+	return sshPrefixForPorts(ports)
+}
+
+func sshPrefixForPorts(ports string) string {
+	first := ""
+	standard := false
+	for _, port := range strings.Split(ports, ",") {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 || strconv.FormatUint(n, 10) != port {
+			return ""
+		}
+		if first == "" {
+			first = port
+		}
+		standard = standard || n == 22
+	}
+	if standard {
+		return "ssh"
+	}
+	return "ssh -p " + first
+}
 
 type WebsiteHandler struct {
 	base            *BaseHandler
@@ -229,6 +277,10 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 	primaryDomain := primaryWebsiteDomain(item.Domains)
 	scopedSSL := websiteSSLItems(item, sslItems)
 	serverAddress := displayServerAddress(h.base.Config, c.Hostname())
+	sshCommand := ""
+	if item.SiteUser != nil && item.SiteUser.SSHEnabled && item.SiteUser.IsActive {
+		sshCommand = siteSSHCommand(sshCommandPrefix(c.Context(), h.base.Config.App.Separated), item.SiteUser.Username, serverAddress)
+	}
 	runtimeSetupRuntime := lockedWebsiteRuntime(item)
 	opsView := services.PlatformOpsView{}
 	if h.ops != nil {
@@ -246,6 +298,7 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		"PrimaryDomain":        primaryDomain,
 		"DomainScheme":         domainSchemeFor(primaryDomain, scopedSSL),
 		"ServerAddress":        serverAddress,
+		"SSHCommand":           sshCommand,
 		"Item":                 item,
 		"PhpCfg":               phpCfg,
 		"LinkedApp":            linkedApp,

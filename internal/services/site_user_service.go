@@ -145,7 +145,8 @@ func (s *SiteUserService) Create(ctx context.Context, in SiteUserInput, actor *u
 }
 
 func (s *SiteUserService) ResetPassword(ctx context.Context, id uint, password string, actor *uint, ip string) (string, error) {
-	if password == "" {
+	generated := password == ""
+	if generated {
 		password = utils.GeneratePassword()
 	}
 	user, err := s.repo.Find(id)
@@ -155,6 +156,9 @@ func (s *SiteUserService) ResetPassword(ctx context.Context, id uint, password s
 	if s.cfg.App.Separated {
 		if user.RestrictedPolicy == DelegatedSSH || !user.IsActive || !user.SSHEnabled || user.UID == nil || user.GID == nil {
 			return "", fmt.Errorf("an active site account with verified IDs is required")
+		}
+		if !hostops.ValidSitePassword(password) {
+			return "", fmt.Errorf("use an SSH password of 12–256 bytes without colons or line breaks")
 		}
 		spec := &hostops.SitePassword{User: user.Username, Home: user.HomeDirectory, UID: *user.UID, GID: *user.GID, Password: password}
 		if _, err := hostops.Call(ctx, hostops.Request{Operation: "site-password", Account: spec}, nil); err != nil {
@@ -181,7 +185,10 @@ func (s *SiteUserService) ResetPassword(ctx context.Context, id uint, password s
 		return "", err
 	}
 	s.audit.Record(actor, "site_user.password.reset", "site_user", fmt.Sprintf("%d", id), ip, nil)
-	return password, nil
+	if generated {
+		return password, nil
+	}
+	return "", nil
 }
 
 func (s *SiteUserService) ToggleEnabled(ctx context.Context, id uint, enabled bool, actor *uint, ip string) error {

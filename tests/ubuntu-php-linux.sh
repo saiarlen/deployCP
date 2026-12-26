@@ -5,10 +5,10 @@ set -euo pipefail
 grep -qx 'VERSION_ID="26.04"' /etc/os-release
 [[ ! -d /etc/php && ! -d /var/lib/mysql && -s /tmp/wordpress.deb ]]
 if command -v php; then exit 1; fi
-export DEPLOYCP_REAL_APT=1 DEPLOYCP_VERSION=v1.2.4
+export DEPLOYCP_REAL_APT=1 DEPLOYCP_VERSION=v1.2.6
 source tests/install-linux.sh standard
-[[ $(deploycp --version) == v1.2.4 ]]
-grep -qx APP_VERSION=v1.2.4 "$ENV_FILE"
+[[ $(deploycp --version) == v1.2.6 ]]
+grep -qx APP_VERSION=v1.2.6 "$ENV_FILE"
 php -r 'echo "PHP ",PHP_VERSION,PHP_EOL; exit(PHP_MAJOR_VERSION == 8 && PHP_MINOR_VERSION == 5 ? 0 : 1);'
 php-fpm8.5 -t
 grep -Fxq 'deploycp-managed-debian-v1 php 8.5' "$DATA_DIR/runtimes/php/8.5/.deploycp-origin"
@@ -30,6 +30,10 @@ echo 'PASS inactive FPM refusal'
 echo 'PASS missing FPM extension refusal'
 mariadb -Nse 'SELECT VERSION()'
 source "$release/tests/testdata/runtime-actions.sh"
+source "$release/tests/testdata/platform-checks.sh"
+check_platform_form
+sed -i '1iPort 7722' /etc/ssh/sshd_config
+sshd -t
 slots=$DATA_DIR/runtimes/php
 page '/settings?tab=services'
 python3 - <<'CHECK'
@@ -205,38 +209,12 @@ page '/settings?tab=services'
 grep -q 'option value="node22.24.0"' /tmp/page
 grep -q 'option value="go1.26.12"' /tmp/page
 # Exercise the same creation, backup and retirement routes used by the UI.
-check_runtime_site() {
-  local id=$1 kind=$2 version=$3 user=lab$2 domain=lab$2.test ref site archive
-  ref="/platforms/$(printf 'website:%s' "$id" | base64 | tr -d '=')"
-  site="$SITES_DIR/$domain"
-  page /profile
-  submit /platforms "$ref" -d "create_kind=$kind&runtime_version=$version&application_domain=$domain&site_username=$user&site_password=Lab-Only-Account-124"
-  [[ $(getent passwd "$user" | cut -d: -f6,7) == "$site:/usr/local/bin/deploycp-rshell" ]]
-  runuser -u "$user" -- sh -c 'echo "$1" > "$2/htdocs/check.txt"' sh "$version" "$site"
-  if runuser -u "$user" -- test -r "$SITES_DIR/wp.test/htdocs/wp-config.php"; then return 1; fi
-  runtime_action "$kind" remove "$version" 400
-  [[ -d $root/$kind/$version ]]
-  page /profile
-  submit "$ref/manage/ops/backup" "$ref#operations" -d scope=files
-  archive=$(sql "SELECT file_path FROM platform_backups WHERE website_id=$id AND status='completed'")
-  [[ $(tar -xOzf "$archive" htdocs/check.txt) == "$version" ]]
-  # Run the unprivileged restore worker on an isolated copy of the document tree.
-  # Docker does not necessarily allow bubblewrap's nested user namespaces.
-  mkdir /site /site/htdocs
-  touch /site/htdocs/old.txt
-  chown -R "$user:$user" /site
-  (cd /site && runuser -u "$user" -- env SITE_REF="{\"ID\":$id,\"Domain\":\"$domain\"}" "$CORE_DIR/bin/deploycp" site-restore < "$archive")
-  [[ ! -e /site/htdocs/old.txt && $(cat /site/htdocs/check.txt) == "$version" ]]
-  mv /site "/tmp/restored-$kind"
-  page /profile
-  submit "/websites/$id/delete" /platforms
-  [[ ! -e $site && ! -e /etc/nginx/sites-enabled/dcp-$id.conf ]]
-  [[ -f $SITES_DIR/.retired/dcp-$id/htdocs/check.txt && $(getent passwd "$user" | cut -d: -f7) == /usr/sbin/nologin ]]
-  echo "PASS $kind site, restricted owner, in-use refusal, backup, file restore and retirement"
-}
-check_runtime_site 2 go go1.27.5
-check_runtime_site 3 node node24.24.0
-check_runtime_site 4 python python3.14
+if [[ ${DEPLOYCP_TEST_NAMESPACES:-} == 1 ]]; then
+  check_restricted_login labwp /home/deploycp-sites/wp.test
+fi
+check_platform_runtime 2 go go1.27.5
+check_platform_runtime 3 node node24.24.0
+check_platform_runtime 4 python python3.14
 for k in go node;do
  v=go1.26.12
  if [[ $k == node ]];then v=node22.24.0;fi

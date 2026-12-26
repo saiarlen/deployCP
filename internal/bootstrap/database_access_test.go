@@ -486,7 +486,7 @@ func TestSecurityChangeRevokesDevicesAndPolicyFailureBlocksAccess(t *testing.T) 
 }
 
 func TestOfflineHostingViews(t *testing.T) {
-	app := testPanel(t, false)
+	app := testPanelSecurity(t, false, true)
 	issue, request := panelRequests(t, app)
 	cookie := issue(1)
 	app.Config.App.Separated = true
@@ -494,10 +494,23 @@ func TestOfflineHostingViews(t *testing.T) {
 	if err := app.DB.Create(&site).Error; err != nil {
 		t.Fatal(err)
 	}
-	for name, path := range map[string]string{"services": "/settings?tab=services", "profile": "/profile", "security": "/settings?tab=security", "firewall": "/settings?tab=firewall", "site": utils.PlatformShowURL("website", site.ID) + "?tab=ssl", "operations": utils.PlatformShowURL("website", site.ID) + "?tab=operations"} {
+	owner := models.SiteUser{Username: "studio", HomeDirectory: "/home/deploycp-sites/studio.test", Shell: "/usr/sbin/nologin", WebsiteID: &site.ID}
+	if err := app.DB.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := app.DB.Model(&owner).Update("ssh_enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := app.DB.Model(&site).Update("site_user_id", owner.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"access": utils.PlatformShowURL("website", site.ID) + "?tab=settings", "create": "/platforms/new", "services": "/settings?tab=services", "profile": "/profile", "security": "/settings?tab=security", "firewall": "/settings?tab=firewall", "site": utils.PlatformShowURL("website", site.ID) + "?tab=ssl", "operations": utils.PlatformShowURL("website", site.ID) + "?tab=operations"} {
 		page := request(cookie, "GET", path, "", 200)
 		if strings.Contains(page, "<script src=\"https:") || strings.Contains(page, "fonts.googleapis.com") {
 			t.Fatal("remote frontend asset", name)
+		}
+		if name == "access" && (!strings.Contains(page, "SSH access is disabled.") || strings.Contains(page, "SSH command copied") || strings.Contains(page, "Reset SSH Password")) {
+			t.Fatal("disabled owner offered an SSH command or reset")
 		}
 		if name == "site" && (!strings.Contains(page, "/manage/domain/2/delete") || strings.Contains(page, "name=\"deploy_command\"")) {
 			t.Fatal("managed alias or git control missing/misleading")
