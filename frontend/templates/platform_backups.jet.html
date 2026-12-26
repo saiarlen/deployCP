@@ -1,0 +1,44 @@
+  <div class="surface platform-backups">
+    <div class="backup-heading">
+      <div><h3 class="text-sm font-semibold">Backups</h3><p class="text-sm opacity-70">{{ if ManagedRestore }}Restore files replaces htdocs only. Databases, Redis and site settings stay unchanged.{{ else }}Backups are per-platform tar.gz archives with safe restore validation.{{ end }}</p></div>
+      <form action="{{ OpsActionBase }}/backup" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}">{{ if ManagedRestore }}<select class="field" name="scope" aria-label="Backup contents"><option value="all">Files and attached data</option><option value="files">Files only</option></select>{{ end }}<button class="btn btn-primary" type="submit" data-loading-label="Backing up..."><i data-lucide="archive"></i> Create backup</button></form>
+    </div>
+    {{ if Ops.Backups }}
+    <div class="table-shell">
+      <table>
+        <thead><tr><th>Created</th><th>Status</th><th>Bytes</th><th>File</th><th aria-label="Actions"></th></tr></thead>
+        <tbody>
+        {{ range _, backup := Ops.Backups }}
+          <tr>
+            <td>{{ formatTime(backup.CreatedAt) }}</td>
+            <td><span class="badge {{ if backup.Status == "completed" }}badge-ok{{ else if backup.Status == "failed" }}badge-danger{{ else }}badge-neutral{{ end }}">{{ backup.Status }}</span></td>
+            <td class="backup-bytes">{{ backup.SizeBytes }}</td>
+            <td class="backup-path">
+              <span class="font-mono text-xs">{{ backup.FilePath }}</span>
+              {{ if backup.Kind == "files" || backup.Kind == "pre-restore-files" }}<p class="text-xs">Files only</p>{{ end }}
+              {{ if ManagedRestore && backup.Status == "completed" && backup.DataMAC != "" && backup.Kind != "files" && backup.Kind != "pre-restore-files" }}
+              <details class="backup-data">
+                <summary>Restore data</summary>
+                <form action="{{ OpsActionBase }}/restore" method="post" data-confirm-message="Restore the selected backup? This replaces data in the attached databases and Redis. DeployCP will create a safety backup first." data-confirm-cta="Restore backup">
+                  <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+                  <input type="hidden" name="backup_id" value="{{ backup.ID }}">
+                  <p>{{ backup.Message }}</p>
+                  <label><input type="radio" name="scope" value="data" checked> Data only</label>
+                  <label><input type="radio" name="scope" value="full"> Files and data</label>
+                  <p>Restores matching local databases and dedicated Redis instances. Newer values will be overwritten. Restoring files also restarts a running app.</p>
+                  <label><input type="checkbox" required name="confirm_data" value="replace"> I paused writes and understand this replaces current data.</label>
+                  <button type="submit" class="btn btn-sm btn-danger">Restore backup</button>
+                </form>
+              </details>
+              {{ end }}
+            </td>
+            <td>{{ if backup.Status == "completed" }}<form action="{{ OpsActionBase }}/restore" method="post" data-confirm-message="{{ if ManagedRestore }}Replace the current files in htdocs? DeployCP will back up the site first and restart any running app. Databases and Redis will stay unchanged.{{ else }}Restore this backup? A pre-restore backup will be created first.{{ end }}">{{ if ManagedRestore }}<input type="hidden" name="scope" value="files">{{ end }}<input type="hidden" name="_csrf" value="{{ CSRFToken }}"><input type="hidden" name="backup_id" value="{{ backup.ID }}"><button class="btn btn-sm" type="submit">Restore{{ if ManagedRestore }} files{{ end }}</button></form>{{ end }}</td>
+          </tr>
+        {{ end }}
+        </tbody>
+      </table>
+    </div>
+    {{ else }}
+    <p class="text-sm opacity-70">No backups yet.</p>
+    {{ end }}
+  </div>

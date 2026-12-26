@@ -1,0 +1,96 @@
+// Run with generated test fixtures, playwright-core and a local Chrome.
+// The test browser receives no real panel data or external network access.
+const {chromium} = require("playwright-core");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const fixtures = process.env.DEPLOYCP_RENDER_FIXTURES;
+assert(fixtures && path.isAbsolute(fixtures), "Set DEPLOYCP_RENDER_FIXTURES");
+const assets = path.resolve(process.env.DEPLOYCP_TEST_ASSETS || path.join(__dirname, "../frontend/assets"));
+const cases = [
+  ["services", "services", "Managed System Services"],
+  ["security", "security", "Database tools"],
+  ["profile", "", "Active sessions"],
+  ["site", "ssl", "Domain aliases"],
+  ["operations", "operations", "Backups"],
+];
+
+async function check(browser, width) {
+  const page = await browser.newPage({viewport: {width, height: 860}, offline: true});
+  const failures = [];
+  page.on("pageerror", error => failures.push(error.message));
+  let current;
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== "http://deploycp.invalid") {
+      failures.push("Unexpected remote origin " + url.origin);
+      return route.abort();
+    }
+    if (req.resourceType() === "document") {
+      return route.fulfill({path: path.join(fixtures, current + ".html")});
+    }
+    if (url.pathname.startsWith("/assets/")) {
+      const file = path.resolve(assets, "." + url.pathname.slice(7));
+      if (file.startsWith(assets + path.sep)) {
+        try {
+          return await route.fulfill({path: file});
+        } catch {
+          failures.push("Missing asset " + url.pathname);
+          return route.abort();
+        }
+      }
+    }
+    return route.fulfill({json: []});
+  });
+  for (const [view, tab, label] of cases) {
+    current = view;
+    await page.goto("http://deploycp.invalid/" + view + "?tab=" + tab);
+    if (tab) {
+      const active = page.locator(".manage-tab-active, .settings-tab-active").first();
+      assert.equal(await active.getAttribute("data-tab"), tab);
+    }
+    const heading = page.getByText(label, {exact: true}).first();
+    await heading.waitFor({state: "visible", timeout: 5000});
+    await heading.evaluate(el => el.scrollIntoView({block:"center"}));
+    assert(await page.evaluate(() => !!window.jQuery && !!document.querySelector("svg")));
+    assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
+    await page.screenshot({path: path.join(fixtures, view + width + ".png"), animations: "disabled"});
+    if (view === "operations") {
+      const edited = await page.evaluate(async () => {
+        await new Promise((resolve, reject) =>
+          window.require(["vs/editor/editor.main"], resolve, reject));
+        const root = document.createElement("div");
+        root.style.cssText = "width: 300px; height: 180px";
+        document.body.appendChild(root);
+        const editor = monaco.editor.create(root, {language: "php", value: "<?php "});
+        try {
+          // Exercise a lazily loaded language module and the text model offline.
+          await new Promise((resolve, reject) =>
+            window.require(["vs/basic-languages/php/php"], resolve, reject));
+          editor.setPosition({lineNumber: 1, column: 7});
+          editor.trigger("keyboard", "type", {text: "echo 42;"});
+          return editor.getValue();
+        } finally {
+          editor.dispose();
+          root.remove();
+        }
+      });
+      assert.equal(edited, "<?php echo 42;");
+    }
+    assert.deepEqual(failures, []);
+    console.log("PASS offline", view, width);
+  }
+  await page.close();
+}
+
+(async () => {
+  const browser = await chromium.launch({channel: "chrome", headless: true});
+  try {
+    for (const width of [390, 1280]) await check(browser, width);
+  } finally {
+    await browser.close();
+  }
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

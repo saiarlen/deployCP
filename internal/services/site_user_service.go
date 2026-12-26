@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
 	"deploycp/internal/repositories"
@@ -48,6 +49,11 @@ func (s *SiteUserService) ReconcileSystemAccess(ctx context.Context) error {
 	}
 	for i := range items {
 		item := &items[i]
+		// These logins share the owner's home. Only the registry-backed
+		// operation may change their identity or lock state.
+		if item.RestrictedPolicy == DelegatedSSH {
+			continue
+		}
 		if err := s.adapter.Users().SyncHome(ctx, item.Username, item.HomeDirectory, item.AllowedRoot, s.cfg.Paths.RestrictedShellPath); err != nil {
 			return fmt.Errorf("reconcile SSH user %s: %w", item.Username, err)
 		}
@@ -73,6 +79,9 @@ func (s *SiteUserService) Find(id uint) (*models.SiteUser, error) {
 }
 
 func (s *SiteUserService) Create(ctx context.Context, in SiteUserInput, actor *uint, ip string) (*models.SiteUser, string, error) {
+	if s.cfg.App.Separated {
+		return nil, "", fmt.Errorf("use platform-scoped SSH management")
+	}
 	if err := validators.ValidateUsername(in.Username); err != nil {
 		return nil, "", err
 	}
@@ -103,7 +112,7 @@ func (s *SiteUserService) Create(ctx context.Context, in SiteUserInput, actor *u
 	if err := s.adapter.Users().EnsureRestrictedShell(ctx, s.cfg.Paths.RestrictedShellPath); err != nil {
 		return nil, "", err
 	}
-	_, _, err := s.adapter.Users().Create(ctx, platform.SiteUserSpec{
+	uid, gid, err := s.adapter.Users().Create(ctx, platform.SiteUserSpec{
 		Username:    in.Username,
 		Password:    password,
 		HomeDir:     in.HomeDirectory,
@@ -123,6 +132,10 @@ func (s *SiteUserService) Create(ctx context.Context, in SiteUserInput, actor *u
 		SSHEnabled:       in.SSHEnabled,
 		WebsiteID:        in.WebsiteID,
 	}
+	if s.cfg.Security.SiteRunAsOwner && uid > 0 && gid > 0 {
+		model.UID = &uid
+		model.GID = &gid
+	}
 	if err := s.repo.Create(model); err != nil {
 		_ = s.adapter.Users().Delete(ctx, in.Username)
 		return nil, "", err
@@ -139,17 +152,27 @@ func (s *SiteUserService) ResetPassword(ctx context.Context, id uint, password s
 	if err != nil {
 		return "", err
 	}
-	if err := s.adapter.Users().EnsureRestrictedShell(ctx, s.cfg.Paths.RestrictedShellPath); err != nil {
-		return "", err
-	}
-	if err := s.adapter.Users().SetPassword(ctx, user.Username, password); err != nil {
-		return "", err
-	}
-	// chpasswd replaces a locked password hash on Linux. Preserve the panel's
-	// disabled state instead of accidentally re-enabling SSH during a reset.
-	if !user.IsActive {
-		if err := s.adapter.Users().Disable(ctx, user.Username); err != nil {
+	if s.cfg.App.Separated {
+		if user.RestrictedPolicy == DelegatedSSH || !user.IsActive || !user.SSHEnabled || user.UID == nil || user.GID == nil {
+			return "", fmt.Errorf("an active site account with verified IDs is required")
+		}
+		spec := &hostops.SitePassword{User: user.Username, Home: user.HomeDirectory, UID: *user.UID, GID: *user.GID, Password: password}
+		if _, err := hostops.Call(ctx, hostops.Request{Operation: "site-password", Account: spec}, nil); err != nil {
 			return "", err
+		}
+	} else {
+		if err := s.adapter.Users().EnsureRestrictedShell(ctx, s.cfg.Paths.RestrictedShellPath); err != nil {
+			return "", err
+		}
+		if err := s.adapter.Users().SetPassword(ctx, user.Username, password); err != nil {
+			return "", err
+		}
+		// chpasswd replaces a locked password hash on Linux. Preserve the panel's
+		// disabled state instead of accidentally re-enabling SSH during a reset.
+		if !user.IsActive {
+			if err := s.adapter.Users().Disable(ctx, user.Username); err != nil {
+				return "", err
+			}
 		}
 	}
 	now := time.Now()
@@ -162,6 +185,9 @@ func (s *SiteUserService) ResetPassword(ctx context.Context, id uint, password s
 }
 
 func (s *SiteUserService) ToggleEnabled(ctx context.Context, id uint, enabled bool, actor *uint, ip string) error {
+	if s.cfg.App.Separated {
+		return fmt.Errorf("use platform-scoped SSH management")
+	}
 	user, err := s.repo.Find(id)
 	if err != nil {
 		return err
@@ -184,6 +210,9 @@ func (s *SiteUserService) ToggleEnabled(ctx context.Context, id uint, enabled bo
 }
 
 func (s *SiteUserService) Delete(ctx context.Context, id uint, actor *uint, ip string) error {
+	if s.cfg.App.Separated {
+		return fmt.Errorf("use platform-scoped SSH management")
+	}
 	user, err := s.repo.Find(id)
 	if err != nil {
 		return err

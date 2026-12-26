@@ -21,11 +21,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"gorm.io/gorm"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
 	"deploycp/internal/repositories"
@@ -35,6 +37,8 @@ import (
 )
 
 type WebsiteInput struct {
+	PublicSubpath        *string
+	WordPress            bool
 	Name                 string
 	RootPath             string
 	Type                 string
@@ -284,6 +288,7 @@ func (s *WebsiteService) Create(ctx context.Context, in WebsiteInput, actor *uin
 	}
 	platformHome := platformHomeFromWebRoot(in.RootPath)
 	site := &models.Website{
+		WordPress:            in.WordPress,
 		Name:                 in.Name,
 		RootPath:             in.RootPath,
 		Type:                 in.Type,
@@ -328,6 +333,9 @@ func (s *WebsiteService) Create(ctx context.Context, in WebsiteInput, actor *uin
 }
 
 func (s *WebsiteService) Update(ctx context.Context, id uint, in WebsiteInput, actor *uint, ip string) error {
+	if s.cfg.App.Separated {
+		return s.updateManaged(ctx, id, in, actor, ip)
+	}
 	if err := s.ensurePHPFPMVersion(ctx, strings.TrimSpace(in.Type), strings.TrimSpace(in.PHPVersion), actor, ip); err != nil {
 		return err
 	}
@@ -383,6 +391,9 @@ func (s *WebsiteService) Delete(ctx context.Context, id uint, actor *uint, ip st
 	site, err := s.repo.Find(id)
 	if err != nil {
 		return err
+	}
+	if s.cfg.App.Separated {
+		return s.retireManaged(ctx, site, true, actor, ip)
 	}
 	if app := runtimeFromWebsite(site); app != nil {
 		if err := s.deleteLinkedAppRuntime(ctx, app, actor, ip); err != nil {
@@ -449,6 +460,9 @@ func (s *WebsiteService) RemoveRuntime(ctx context.Context, id uint, actor *uint
 	if err != nil {
 		return err
 	}
+	if s.cfg.App.Separated {
+		return s.retireManaged(ctx, site, false, actor, ip)
+	}
 	app := runtimeFromWebsite(site)
 	if app == nil {
 		return nil
@@ -472,6 +486,9 @@ func (s *WebsiteService) ToggleEnabled(ctx context.Context, id uint, enabled boo
 		return err
 	}
 	site.Enabled = enabled
+	if s.cfg.App.Separated {
+		return s.editManaged(ctx, site, "site-edit", hostops.SiteEdit{MaintenanceIPs: site.MaintenanceBypassIPs, Enabled: enabled, PublicSubpath: site.PublicSubpath}, actor, ip)
+	}
 	if err := s.repo.Update(site, domainsFromModel(site.Domains)); err != nil {
 		return err
 	}
@@ -492,6 +509,9 @@ func (s *WebsiteService) UpdateClientMaxBodySize(ctx context.Context, id uint, v
 		return err
 	}
 	site.ClientMaxBodySize = value
+	if s.cfg.App.Separated {
+		return s.editManaged(ctx, site, "site-limit", hostops.SiteEdit{Limit: value}, actor, ip)
+	}
 	// The structured setting owns this directive.  Remove a legacy value from
 	// custom directives so regenerated configurations never contain two limits.
 	site.CustomDirectives = withoutClientMaxBodySizeDirective(site.CustomDirectives)
@@ -760,6 +780,16 @@ func (s *WebsiteService) UpdateShellRuntime(ctx context.Context, id uint, runtim
 	}
 	runtimeName = strings.ToLower(strings.TrimSpace(runtimeName))
 	version = strings.TrimSpace(version)
+	if s.cfg.App.Separated {
+		if runtimeName != site.ShellRuntime || !isValidRuntimeVersion(runtimeName, version) {
+			return fmt.Errorf("select an installed version of this platform runtime")
+		}
+		if err := s.ensureShellRuntimeVersion(runtimeName, version); err != nil {
+			return err
+		}
+		site.ShellRuntimeVersion = version
+		return s.editManaged(ctx, site, "site-version", hostops.SiteEdit{Version: version}, actor, ip)
+	}
 	if err := s.ensureShellRuntimeVersion(runtimeName, version); err != nil {
 		return err
 	}
@@ -786,6 +816,9 @@ func (s *WebsiteService) UpdatePhpSettings(ctx context.Context, id uint, phpVers
 	data, err = normalizePhpSettings(data)
 	if err != nil {
 		return err
+	}
+	if s.cfg.App.Separated {
+		return s.phpManaged(ctx, site, phpVersion, data, actor, ip)
 	}
 	if phpVersion != "" {
 		if err := s.ensurePHPFPMVersion(ctx, "php", strings.TrimSpace(phpVersion), actor, ip); err != nil {
@@ -1110,6 +1143,22 @@ func (s *WebsiteService) EnsureNginxUnknownHostReject(ctx context.Context) error
 	if err != nil {
 		return err
 	}
+	if s.cfg.App.Separated {
+		// Refuse operator changes, including replacement of the enabled link.
+		if info, e := os.Lstat(available); e == nil {
+			if !info.Mode().IsRegular() || info.Size() != int64(len(content)) {
+				return fmt.Errorf("check operator edits in %s", available)
+			}
+			if data, e := os.ReadFile(available); e != nil || string(data) != content {
+				return fmt.Errorf("check operator edits in %s", available)
+			}
+		} else if !os.IsNotExist(e) {
+			return e
+		}
+		if target, e := os.Readlink(enabled); !os.IsNotExist(e) && (e != nil || target != available) {
+			return fmt.Errorf("check operator edits in %s", enabled)
+		}
+	}
 	if err := s.applyNginxTransaction(ctx, []string{available, enabled, stockDefault}, func() error {
 		if disableErr := s.disableStockNginxDefaultSite(); disableErr != nil {
 			return disableErr
@@ -1120,6 +1169,9 @@ func (s *WebsiteService) EnsureNginxUnknownHostReject(ctx context.Context) error
 		return s.enableConfig(available, enabled)
 	}); err != nil {
 		return err
+	}
+	if s.cfg.App.Separated {
+		return nil
 	}
 	return s.cleanupDanglingNginxConfigEntries()
 }
@@ -1222,6 +1274,7 @@ func (s *WebsiteService) ensureNginxCatchallCertificate() (string, string, error
 }
 
 type nginxPathSnapshot struct {
+	owner      *syscall.Stat_t
 	path       string
 	exists     bool
 	mode       os.FileMode
@@ -1253,6 +1306,7 @@ func captureNginxPaths(paths []string) ([]nginxPathSnapshot, error) {
 		}
 		snapshot.exists = true
 		snapshot.mode = info.Mode()
+		snapshot.owner, _ = info.Sys().(*syscall.Stat_t)
 		if info.Mode()&os.ModeSymlink != 0 {
 			snapshot.symlink = true
 			snapshot.linkTarget, err = os.Readlink(itemPath)
@@ -1286,10 +1340,14 @@ func restoreNginxPaths(snapshots []nginxPathSnapshot) error {
 			if err := os.Symlink(snapshot.linkTarget, snapshot.path); err != nil {
 				restoreErrors = append(restoreErrors, err)
 			}
+		} else if err := utils.WriteFileAtomic(snapshot.path, snapshot.content, snapshot.mode.Perm()); err != nil {
+			restoreErrors = append(restoreErrors, err)
 			continue
 		}
-		if err := utils.WriteFileAtomic(snapshot.path, snapshot.content, snapshot.mode.Perm()); err != nil {
-			restoreErrors = append(restoreErrors, err)
+		if snapshot.owner != nil && os.Geteuid() == 0 {
+			if err := os.Lchown(snapshot.path, int(snapshot.owner.Uid), int(snapshot.owner.Gid)); err != nil {
+				restoreErrors = append(restoreErrors, err)
+			}
 		}
 	}
 	return errors.Join(restoreErrors...)
@@ -1692,7 +1750,7 @@ func (s *WebsiteService) ensureBasicAuthFile(site *models.Website, auth *models.
 		return "", err
 	}
 	ensurePathTraversable(path)
-	password, err := utils.DecryptString(s.cfg.Security.SessionSecret, auth.PasswordEnc)
+	password, err := utils.DecryptString(s.cfg.Security.StorageKey(), auth.PasswordEnc)
 	if err != nil {
 		return "", err
 	}
@@ -2110,6 +2168,7 @@ func runtimeFromWebsite(site *models.Website) *models.GoApp {
 		Workers:             site.Workers,
 		WorkerClass:         site.WorkerClass,
 		MaxMemory:           site.MaxMemory,
+		CPUQuota:            site.CPUQuota,
 		Timeout:             site.Timeout,
 		ExecMode:            site.ExecMode,
 		StdoutLogPath:       site.StdoutLogPath,
@@ -2149,6 +2208,9 @@ func (s *WebsiteService) ListLogFiles(id uint) ([]LogFileInfo, error) {
 	site, err := s.repo.Find(id)
 	if err != nil {
 		return nil, err
+	}
+	if s.cfg != nil && s.cfg.App.Separated {
+		return s.managedLogFiles(site), nil
 	}
 	platformHome := platformHomeFromWebRoot(site.RootPath)
 	platformLogDir := filepath.Join(platformHome, "logs")
@@ -2231,6 +2293,9 @@ func (s *WebsiteService) ReadLogFile(id uint, filename string, lines int) (strin
 	site, err := s.repo.Find(id)
 	if err != nil {
 		return "", err
+	}
+	if s.cfg != nil && s.cfg.App.Separated {
+		return s.managedLog(site, filename, lines)
 	}
 	safe := filepath.Base(filename)
 	if content, ok, err := s.readPlatformVirtualLog(site, safe, lines); ok || err != nil {
@@ -2608,31 +2673,13 @@ func activeWebsiteCertificates(site *models.Website, items []models.SSLCertifica
 }
 
 func tailFile(path string, lines int) (string, error) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		if errorsIsNotFound(err) {
-			return "", nil
-		}
-		return "", err
-	}
-	rows := strings.Split(string(content), "\n")
-	if len(rows) > lines {
-		rows = rows[len(rows)-lines:]
-	}
-	return strings.Join(rows, "\n"), nil
-}
-
-func errorsIsNotFound(err error) bool {
-	return err != nil && (os.IsNotExist(err) || errorsIsGormNotFound(err))
+	return utils.TailLog(path, lines)
 }
 
 func errorsIsGormNotFound(err error) bool {
 	return err == gorm.ErrRecordNotFound
 }
 
-// ensurePathTraversable sets the world-execute bit (o+x) on every parent
-// directory of target so that nginx (www-data) and site users can traverse
-// the path. Only adds execute — does not grant read or write.
 // platformHomeFromWebRoot returns the platform home directory from a web root path.
 // If the root ends with /htdocs, the platform home is the parent directory.
 func platformHomeFromWebRoot(webRoot string) string {
@@ -2643,6 +2690,8 @@ func websiteSharedGroup(websiteID uint) string {
 	return fmt.Sprintf("deploycp-w%d", websiteID)
 }
 
+// ensurePathTraversable adds only the execute bit for others on parent
+// directories so nginx and site users can traverse the path.
 func ensurePathTraversable(target string) {
 	target = filepath.Clean(target)
 	var dirs []string

@@ -6,7 +6,7 @@ LOG_PATH="${2:-}"
 CURRENT_VERSION="${3:-}"
 TARGET_VERSION="${4:-}"
 REPO="${5:-saiarlen/deployCP}"
-CORE_DIR="${6:-/home/deploycp/core}"
+CORE_DIR="${6:-/opt/deploycp}"
 UNIT_NAME="${7:-deploycp-self-update}"
 
 if [[ -z "$STATUS_PATH" || -z "$LOG_PATH" || -z "$CORE_DIR" ]]; then
@@ -54,6 +54,7 @@ log "Current version: ${CURRENT_VERSION:-unknown}"
 log "Target version: ${TARGET_VERSION:-latest}"
 log "Repository: ${REPO}"
 
+export CORE_DIR
 export DEPLOYCP_REPO="$REPO"
 if [[ -n "$TARGET_VERSION" ]]; then
   export DEPLOYCP_VERSION="$TARGET_VERSION"

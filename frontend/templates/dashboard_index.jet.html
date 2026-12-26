@@ -145,7 +145,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script src="/assets/vendor/chart.umd.min.js"></script>
 <script>
   (function () {
     const rangeButtons = Array.from(document.querySelectorAll(".range-chip[data-range]"));
@@ -463,8 +463,22 @@
 
     drawCharts();
     setRange("1h");
-    refreshLive();
-    setInterval(refreshLive, 2000);
+    let polling = false;
+    let liveTimer;
+    async function pollLive() {
+      if (document.hidden || polling) return;
+      polling = true;
+      try { await refreshLive(); }
+      finally {
+        polling = false;
+        if (!document.hidden) liveTimer = setTimeout(pollLive, 2000);
+      }
+    }
+    document.addEventListener("visibilitychange", () => {
+      clearTimeout(liveTimer);
+      if (!document.hidden) pollLive();
+    });
+    pollLive();
     if (typeof lucide !== 'undefined') lucide.createIcons();
   })();
 </script>

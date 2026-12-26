@@ -1,0 +1,109 @@
+package services
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"deploycp/internal/config"
+	"deploycp/internal/models"
+	"deploycp/internal/platform/dryrun"
+	"deploycp/internal/repositories"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+func TestSharedServiceDependencies(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AutoMigrate(&models.ManagedService{}, &models.Setting{}, &models.Website{},
+		&models.DatabaseConnection{}, &models.RedisConnection{}, &models.FTPUser{}, &models.CronJob{},
+		&models.VarnishConfig{}, &models.AuditLog{}, &models.ActivityLog{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	cfg.App.Separated, cfg.Features.EnableServiceManage = true, true
+	cfg.Paths.CronDir = t.TempDir()
+	repos := repositories.New(db, "test-secret")
+	adapter := dryrun.New(cfg)
+	s := NewServiceService(cfg, repos.Services, repos.Settings, adapter, NewAuditService(repos.Audit, repos.Activity), nil)
+	ctx := t.Context()
+	check := func(unit string, blocked bool) {
+		t.Helper()
+		item := &models.ManagedService{Name: unit}
+		for _, action := range []string{"start", "enable", "restart", "stop", "disable"} {
+			err := s.Action(ctx, item, action, nil, "127.0.0.1")
+			if blocked && (action == "stop" || action == "disable") {
+				if err == nil || !strings.Contains(err.Error(), "depends on it") {
+					t.Fatalf("%s %s should be blocked, got %v", action, unit, err)
+				}
+			} else if err != nil {
+				t.Fatalf("%s %s failed: %v", action, unit, err)
+			}
+		}
+		state, err := adapter.Services().Status(ctx, unit)
+		if err != nil || state.Active != blocked || state.Enabled != blocked {
+			t.Fatalf("wrong final state for %s: %+v, %v", unit, state, err)
+		}
+	}
+	insert := func(row any) {
+		t.Helper()
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("nginx", false)
+	insert(&models.Website{Type: "php", PHPVersion: "8.2", Enabled: true})
+	check("nginx", true)
+	check("php8.2-fpm", true)
+	check("php-fpm", true)
+	check("php8.3-fpm", false)
+	if err := db.Model(&models.Website{}).Where("type = ?", "php").Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("php8.2-fpm", false)
+	check("nginx", false)
+	insert(&models.Setting{Key: "panel_custom_domain", Value: "panel.example.test"})
+	check("nginx.service", true)
+	insert(&models.DatabaseConnection{Engine: "mariadb", Host: "db.example.test"})
+	check("mariadb", false)
+	insert(&models.DatabaseConnection{Engine: "mariadb", Host: "LocalHost"})
+	check("mysql.service", true)
+	check("mariadb", true)
+	check("postgresql", false)
+	insert(&models.DatabaseConnection{Engine: "postgres", Host: "::1"})
+	check("postgresql", true)
+	insert(&models.RedisConnection{Host: "127.0.0.1", Port: 6380})
+	check("redis-server", false)
+	insert(&models.RedisConnection{Host: "127.0.0.1", Port: 6379})
+	check("redis-server", true)
+	check("redis", true)
+	insert(&models.FTPUser{IsActive: true})
+	insert(&models.VarnishConfig{Enabled: true})
+	check("proftpd", true)
+	check("varnish", true)
+	check("cron", false)
+	backup := filepath.Join(cfg.Paths.CronDir, "deploycp-backup")
+	if err := os.WriteFile(backup, []byte("schedule"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("cron", true)
+	if err := os.Remove(backup); err != nil {
+		t.Fatal(err)
+	}
+	insert(&models.CronJob{WebsiteID: 1})
+	check("cron", true)
+	if err := db.Migrator().DropTable(&models.DatabaseConnection{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ActionByRef(ctx, "mariadb", "stop", nil, "127.0.0.1"); err == nil || !strings.Contains(err.Error(), "cannot verify dependencies") {
+		t.Fatalf("database lookup failure was not handled: %v", err)
+	}
+	state, _ := adapter.Services().Status(ctx, "mariadb")
+	if !state.Active {
+		t.Fatal("service stopped after failed lookup")
+	}
+}

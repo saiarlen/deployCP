@@ -22,26 +22,28 @@ import (
 )
 
 type AppInput struct {
-	Name             string
-	Runtime          string
-	ExecutionMode    string
-	ProcessManager   string
-	BinaryPath       string
-	EntryPoint       string
-	WorkingDirectory string
-	Host             string
-	Port             int
-	StartArgs        string
-	HealthPath       string
-	RestartPolicy    string
-	Workers          int
-	WorkerClass      string
-	MaxMemory        string
-	Timeout          int
-	ExecMode         string
-	WebsiteID        *uint
-	Enabled          bool
-	Env              map[string]string
+	KeepStartArgs, KeepHealthPath bool
+	Name                          string
+	Runtime                       string
+	ExecutionMode                 string
+	ProcessManager                string
+	BinaryPath                    string
+	EntryPoint                    string
+	WorkingDirectory              string
+	Host                          string
+	Port                          int
+	StartArgs                     string
+	HealthPath                    string
+	RestartPolicy                 string
+	Workers                       int
+	WorkerClass                   string
+	MaxMemory                     string
+	CPUQuota                      *int
+	Timeout                       int
+	ExecMode                      string
+	WebsiteID                     *uint
+	Enabled                       bool
+	Env                           map[string]string
 }
 
 type AppStatus struct {
@@ -95,8 +97,10 @@ func (s *AppService) Create(ctx context.Context, in AppInput, actor *uint, ip st
 	serviceName := appSystemdServiceName(in.Name)
 	stdoutPath := absoluteRuntimePath(filepath.Join(s.cfg.Paths.LogRoot, "apps", in.Name, "stdout.log"))
 	stderrPath := absoluteRuntimePath(filepath.Join(s.cfg.Paths.LogRoot, "apps", in.Name, "stderr.log"))
-	if err := os.MkdirAll(filepath.Dir(stdoutPath), 0o755); err != nil {
-		return nil, err
+	if !s.cfg.App.Separated {
+		if err := os.MkdirAll(filepath.Dir(stdoutPath), 0o755); err != nil {
+			return nil, err
+		}
 	}
 	app := &models.GoApp{
 		Name:             in.Name,
@@ -122,8 +126,14 @@ func (s *AppService) Create(ctx context.Context, in AppInput, actor *uint, ip st
 		WebsiteID:        in.WebsiteID,
 		Enabled:          in.Enabled,
 	}
+	if in.CPUQuota != nil {
+		app.CPUQuota = *in.CPUQuota
+	}
 	if in.WebsiteID != nil && *in.WebsiteID > 0 {
 		app.AppWorkingDirectory = in.WorkingDirectory
+	}
+	if s.cfg.App.Separated {
+		return s.attach(ctx, app, in.Env, actor, ip)
 	}
 	if err := s.repo.Create(app, in.Env); err != nil {
 		return nil, err
@@ -178,12 +188,12 @@ func (s *AppService) rollbackFailedCreate(ctx context.Context, app *models.GoApp
 	}
 	if strings.EqualFold(strings.TrimSpace(app.Runtime), "python") {
 		if venvPath := pythonRuntimeVenvPathForApp(app); venvPath != "" {
-			_ = removeTreeSafe(venvPath, s.cfg.Paths.DefaultSiteRoot, s.cfg.Paths.StorageRoot)
+			_ = s.removeAppRuntime(app, venvPath)
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(app.Runtime), "node") {
 		if toolsPath := nodeRuntimeToolsPathForApp(app); toolsPath != "" {
-			_ = removeTreeSafe(toolsPath, s.cfg.Paths.DefaultSiteRoot, s.cfg.Paths.StorageRoot)
+			_ = s.removeAppRuntime(app, toolsPath)
 		}
 	}
 	for _, logPath := range []string{app.StdoutLogPath, app.StderrLogPath} {
@@ -202,6 +212,9 @@ func (s *AppService) rollbackFailedCreate(ctx context.Context, app *models.GoApp
 }
 
 func (s *AppService) Update(ctx context.Context, id uint, in AppInput, actor *uint, ip string) error {
+	if s.cfg.App.Separated {
+		return s.updateManaged(ctx, id, in, actor, ip)
+	}
 	in = normalizeAppInput(in)
 	if err := s.validate(in); err != nil {
 		return err
@@ -229,6 +242,9 @@ func (s *AppService) Update(ctx context.Context, id uint, in AppInput, actor *ui
 	app.Workers = in.Workers
 	app.WorkerClass = in.WorkerClass
 	app.MaxMemory = in.MaxMemory
+	if in.CPUQuota != nil {
+		app.CPUQuota = *in.CPUQuota
+	}
 	app.Timeout = in.Timeout
 	app.ExecMode = in.ExecMode
 	app.WebsiteID = in.WebsiteID
@@ -285,14 +301,14 @@ func (s *AppService) Delete(ctx context.Context, id uint, actor *uint, ip string
 	}
 	if strings.EqualFold(strings.TrimSpace(app.Runtime), "python") {
 		if venvPath := pythonRuntimeVenvPathForApp(app); venvPath != "" {
-			if err := removeTreeSafe(venvPath, s.cfg.Paths.DefaultSiteRoot, s.cfg.Paths.StorageRoot); err != nil {
+			if err := s.removeAppRuntime(app, venvPath); err != nil {
 				return err
 			}
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(app.Runtime), "node") {
 		if toolsPath := nodeRuntimeToolsPathForApp(app); toolsPath != "" {
-			if err := removeTreeSafe(toolsPath, s.cfg.Paths.DefaultSiteRoot, s.cfg.Paths.StorageRoot); err != nil {
+			if err := s.removeAppRuntime(app, toolsPath); err != nil {
 				return err
 			}
 		}
@@ -346,6 +362,9 @@ func (s *AppService) Action(ctx context.Context, id uint, action string, actor *
 	if err != nil {
 		return err
 	}
+	if s.cfg.App.Separated && !strings.HasPrefix(app.ServiceName, "deploycp-app-") {
+		return fmt.Errorf("application requires a dedicated DeployCP unit")
+	}
 	svc := s.adapter.Services()
 	switch action {
 	case "start":
@@ -374,6 +393,12 @@ func (s *AppService) ListLogFiles(id uint) ([]LogFileInfo, error) {
 	app, err := s.repo.Find(id)
 	if err != nil {
 		return nil, err
+	}
+	if s.cfg != nil && s.cfg.App.Separated {
+		if app.WebsiteID == nil || *app.WebsiteID != id {
+			return nil, fmt.Errorf("linked platform required")
+		}
+		return s.websites.ListLogFiles(id)
 	}
 	seen := map[string]struct{}{}
 	files := make([]LogFileInfo, 0, 4)
@@ -422,6 +447,12 @@ func (s *AppService) ReadLogFile(id uint, filename string, lines int) (string, e
 	if err != nil {
 		return "", err
 	}
+	if s.cfg != nil && s.cfg.App.Separated {
+		if app.WebsiteID == nil || *app.WebsiteID != id {
+			return "", fmt.Errorf("linked platform required")
+		}
+		return s.websites.ReadLogFile(id, filename, lines)
+	}
 	safe := filepath.Base(filename)
 	var fp string
 	switch safe {
@@ -465,6 +496,10 @@ func (s *AppService) Logs(id uint, lines int) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
+	if s.cfg != nil && s.cfg.App.Separated {
+		out, err := s.ReadLogFile(id, "runtime-journal.log", lines)
+		return out, "", err
+	}
 	if lines <= 0 {
 		lines = 200
 	}
@@ -473,7 +508,7 @@ func (s *AppService) Logs(id uint, lines int) (string, string, error) {
 	return stdout, stderr, nil
 }
 
-func (s *AppService) UpdateRuntimeSettings(ctx context.Context, id uint, processManager string, workers int, workerClass, maxMemory string, timeout int, execMode, restartPolicy, healthPath string, port int, runtimeVersion, applyAction string, actor *uint, ip string) error {
+func (s *AppService) UpdateRuntimeSettings(ctx context.Context, id uint, processManager string, workers int, workerClass, maxMemory string, cpuQuota *int, timeout int, execMode, restartPolicy, healthPath string, port int, runtimeVersion, applyAction string, actor *uint, ip string) error {
 	app, err := s.repo.Find(id)
 	if err != nil {
 		return err
@@ -491,6 +526,12 @@ func (s *AppService) UpdateRuntimeSettings(ctx context.Context, id uint, process
 		return err
 	}
 	app.MaxMemory = normalizedMaxMemory
+	if cpuQuota != nil {
+		if err := validateCPUQuota(*cpuQuota); err != nil {
+			return err
+		}
+		app.CPUQuota = *cpuQuota
+	}
 	app.Timeout = timeout
 	app.ExecMode = execMode
 	if strings.TrimSpace(app.Host) == "" {
@@ -509,6 +550,12 @@ func (s *AppService) UpdateRuntimeSettings(ctx context.Context, id uint, process
 	envMap := make(map[string]string)
 	for _, ev := range app.EnvVars {
 		envMap[ev.Key] = ev.Value
+	}
+	if s.cfg.App.Separated {
+		if runtimeVersion != "" {
+			envMap["RUNTIME_VERSION"] = strings.TrimSpace(runtimeVersion)
+		}
+		return s.saveManaged(ctx, app, envMap, actor, ip)
 	}
 	if rv := strings.TrimSpace(runtimeVersion); rv != "" {
 		if s.runtime != nil && !s.runtime.VerifyInstalledVersion(app.Runtime, rv) {
@@ -600,24 +647,53 @@ func (s *AppService) installService(ctx context.Context, app *models.GoApp, env 
 			app.BinaryPath = resolvedBinary
 		}
 	}
-	if err := s.preparePythonRuntime(ctx, app, env); err != nil {
-		return err
-	}
-	if err := s.prepareNodeRuntime(ctx, app, env); err != nil {
-		return err
-	}
-	if err := s.syncPlatformSharedAccess(ctx, app); err != nil {
-		return err
-	}
-	app.BinaryPath = resolveAbsoluteExecutablePath(app.BinaryPath)
-	def := buildAppServiceDefinition(app, env)
-	serviceUser, err := s.appServiceUser(app)
+	process, err := s.appProcess(app.WebsiteID, appServiceWorkingDir(app))
 	if err != nil {
 		return err
 	}
-	def.User = serviceUser
-	if err := s.ensureServiceWritablePaths(ctx, app, serviceUser); err != nil {
+	if process != nil {
+		// Runtime scaffolding and version wrappers may have just been
+		// created by the panel. Apply normal site permissions before setup.
+		if err := s.syncPlatformSharedAccess(ctx, app); err != nil {
+			return err
+		}
+		// Include the shared group if synchronization just created it.
+		process, err = s.appProcess(app.WebsiteID, appServiceWorkingDir(app))
+		if err != nil {
+			return err
+		}
+		if err := s.ensureServiceWritablePaths(ctx, app, process.user); err != nil {
+			return err
+		}
+	}
+	if err := s.preparePythonRuntime(ctx, app, env, process); err != nil {
 		return err
+	}
+	if err := s.prepareNodeRuntime(ctx, app, env, process); err != nil {
+		return err
+	}
+	if process == nil {
+		if err := s.syncPlatformSharedAccess(ctx, app); err != nil {
+			return err
+		}
+	}
+	app.BinaryPath = resolveAbsoluteExecutablePath(app.BinaryPath)
+	def := buildAppServiceDefinition(app, env)
+	var serviceUser string
+	if process != nil {
+		serviceUser = process.user
+	} else {
+		var err error
+		serviceUser, err = s.appServiceUser(app)
+		if err != nil {
+			return err
+		}
+	}
+	def.User = serviceUser
+	if process == nil {
+		if err := s.ensureServiceWritablePaths(ctx, app, serviceUser); err != nil {
+			return err
+		}
 	}
 	unitPath, err := s.adapter.Services().Install(ctx, def)
 	if err != nil {
@@ -658,6 +734,35 @@ func (s *AppService) syncSiteUserRuntimeSudoers(ctx context.Context, app *models
 		}
 	}
 	return nil
+}
+
+func (s *AppService) removeAppRuntime(app *models.GoApp, path string) error {
+	if !s.cfg.Security.SiteRunAsOwner {
+		return removeTreeSafe(path, s.cfg.Paths.DefaultSiteRoot, s.cfg.Paths.StorageRoot)
+	}
+	if app.WebsiteID == nil || s.websites == nil {
+		return fmt.Errorf("cannot determine runtime site home")
+	}
+	site, err := s.websites.Find(*app.WebsiteID)
+	if err != nil {
+		return err
+	}
+	p := &siteProcess{home: platformHomeFromWebRoot(site.RootPath)}
+	return p.removeRuntime(path, s.cfg)
+}
+
+func (s *AppService) appProcess(id *uint, dir string) (*siteProcess, error) {
+	if !s.cfg.Security.SiteRunAsOwner {
+		return nil, nil
+	}
+	if id == nil || s.websites == nil {
+		return nil, fmt.Errorf("link the runtime to a platform with an active primary site user")
+	}
+	site, err := s.websites.Find(*id)
+	if err != nil {
+		return nil, err
+	}
+	return processForSite(s.cfg, site, dir)
 }
 
 func (s *AppService) appServiceUser(app *models.GoApp) (string, error) {
@@ -772,7 +877,7 @@ func (s *AppService) ensureServiceRuntimeStateDirs(app *models.GoApp) error {
 	return nil
 }
 
-func (s *AppService) preparePythonRuntime(ctx context.Context, app *models.GoApp, env map[string]string) error {
+func (s *AppService) preparePythonRuntime(ctx context.Context, app *models.GoApp, env map[string]string, process *siteProcess) error {
 	if app == nil || !strings.EqualFold(strings.TrimSpace(app.Runtime), "python") {
 		return nil
 	}
@@ -788,11 +893,11 @@ func (s *AppService) preparePythonRuntime(ctx context.Context, app *models.GoApp
 	if workingDir == "" || workingDir == "." {
 		return fmt.Errorf("python runtime working directory could not be resolved")
 	}
-	if err := os.MkdirAll(filepath.Dir(venvPath), 0o775); err != nil {
+	if err := process.mkdir(ctx, filepath.Dir(venvPath)); err != nil {
 		return err
 	}
 	selectedVersion := strings.TrimSpace(env["RUNTIME_VERSION"])
-	if err := s.recreatePythonVenvWhenVersionChanged(venvPath, selectedVersion); err != nil {
+	if err := s.recreatePythonVenvWhenVersionChanged(venvPath, selectedVersion, process); err != nil {
 		return err
 	}
 	pythonBin := "python3"
@@ -803,7 +908,7 @@ func (s *AppService) preparePythonRuntime(ctx context.Context, app *models.GoApp
 	}
 	venvPython := filepath.Join(venvPath, "bin", "python")
 	if st, err := os.Stat(venvPython); err != nil || st.IsDir() {
-		if err := runAppSetupCommand(ctx, pythonBin, []string{"-m", "venv", venvPath}, workingDir, env, 3*time.Minute); err != nil {
+		if err := process.runAppSetupCommand(ctx, pythonBin, []string{"-m", "venv", venvPath}, workingDir, env, 3*time.Minute); err != nil {
 			return fmt.Errorf("create python virtualenv: %w", err)
 		}
 	}
@@ -812,7 +917,7 @@ func (s *AppService) preparePythonRuntime(ctx context.Context, app *models.GoApp
 	case "gunicorn", "uwsgi":
 		pmBinary = filepath.Join(venvPath, "bin", pm)
 		if st, err := os.Stat(pmBinary); err != nil || st.IsDir() {
-			if err := runAppSetupCommand(ctx, venvPython, []string{"-m", "pip", "install", "--disable-pip-version-check", pm}, workingDir, env, 5*time.Minute); err != nil {
+			if err := process.runAppSetupCommand(ctx, venvPython, []string{"-m", "pip", "install", "--disable-pip-version-check", pm}, workingDir, env, 5*time.Minute); err != nil {
 				return fmt.Errorf("install python process manager %s: %w", pm, err)
 			}
 		}
@@ -822,9 +927,12 @@ func (s *AppService) preparePythonRuntime(ctx context.Context, app *models.GoApp
 	}
 	requirementsPath := filepath.Join(workingDir, "requirements.txt")
 	if st, err := os.Stat(requirementsPath); err == nil && !st.IsDir() {
-		if err := runAppSetupCommand(ctx, venvPython, []string{"-m", "pip", "install", "--disable-pip-version-check", "-r", requirementsPath}, workingDir, env, 5*time.Minute); err != nil {
+		if err := process.runAppSetupCommand(ctx, venvPython, []string{"-m", "pip", "install", "--disable-pip-version-check", "-r", requirementsPath}, workingDir, env, 5*time.Minute); err != nil {
 			return fmt.Errorf("install python requirements: %w", err)
 		}
+	}
+	if process != nil {
+		return process.versionMarker(ctx, pythonVenvVersionMarkerPath(venvPath), selectedVersion)
 	}
 	if err := writePythonVenvVersionMarker(venvPath, selectedVersion); err != nil {
 		return err
@@ -832,7 +940,7 @@ func (s *AppService) preparePythonRuntime(ctx context.Context, app *models.GoApp
 	return s.chownPythonRuntimeVenv(ctx, app, venvPath)
 }
 
-func (s *AppService) recreatePythonVenvWhenVersionChanged(venvPath, selectedVersion string) error {
+func (s *AppService) recreatePythonVenvWhenVersionChanged(venvPath, selectedVersion string, process *siteProcess) error {
 	if strings.TrimSpace(venvPath) == "" {
 		return nil
 	}
@@ -846,14 +954,14 @@ func (s *AppService) recreatePythonVenvWhenVersionChanged(venvPath, selectedVers
 			if strings.TrimSpace(selectedVersion) == "" {
 				return nil
 			}
-			return removeTreeSafe(venvPath, s.cfg.Paths.DefaultSiteRoot, s.cfg.Paths.StorageRoot)
+			return process.removeRuntime(venvPath, s.cfg)
 		}
 		return err
 	}
 	if strings.TrimSpace(string(existingVersion)) == strings.TrimSpace(selectedVersion) {
 		return nil
 	}
-	return removeTreeSafe(venvPath, s.cfg.Paths.DefaultSiteRoot, s.cfg.Paths.StorageRoot)
+	return process.removeRuntime(venvPath, s.cfg)
 }
 
 func pythonVenvVersionMarkerPath(venvPath string) string {
@@ -876,7 +984,7 @@ func pythonUsesManagedVenv(processManager string) bool {
 	}
 }
 
-func (s *AppService) prepareNodeRuntime(ctx context.Context, app *models.GoApp, env map[string]string) error {
+func (s *AppService) prepareNodeRuntime(ctx context.Context, app *models.GoApp, env map[string]string, process *siteProcess) error {
 	if app == nil || !strings.EqualFold(strings.TrimSpace(app.Runtime), "node") {
 		return nil
 	}
@@ -898,11 +1006,13 @@ func (s *AppService) prepareNodeRuntime(ctx context.Context, app *models.GoApp, 
 		if err != nil {
 			return err
 		}
-		if err := runAppSetupCommand(ctx, npmBin, nodeInstallArgs(workingDir), workingDir, env, 7*time.Minute); err != nil {
+		if err := process.runAppSetupCommand(ctx, npmBin, nodeInstallArgs(workingDir), workingDir, env, 7*time.Minute); err != nil {
 			return fmt.Errorf("install node dependencies: %w", err)
 		}
-		if err := s.chownNodeDependencyArtifacts(ctx, app, workingDir); err != nil {
-			return err
+		if process == nil {
+			if err := s.chownNodeDependencyArtifacts(ctx, app, workingDir); err != nil {
+				return err
+			}
 		}
 	}
 	if pm != "pm2" {
@@ -912,14 +1022,14 @@ func (s *AppService) prepareNodeRuntime(ctx context.Context, app *models.GoApp, 
 	if toolsPath == "" {
 		return fmt.Errorf("node runtime tools path could not be resolved")
 	}
-	if err := os.MkdirAll(toolsPath, 0o775); err != nil {
+	if err := process.mkdir(ctx, toolsPath); err != nil {
 		return err
 	}
 	selectedVersion := strings.TrimSpace(env["RUNTIME_VERSION"])
-	if err := s.recreateNodeToolsWhenVersionChanged(toolsPath, selectedVersion); err != nil {
+	if err := s.recreateNodeToolsWhenVersionChanged(toolsPath, selectedVersion, process); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(toolsPath, 0o775); err != nil {
+	if err := process.mkdir(ctx, toolsPath); err != nil {
 		return err
 	}
 	pm2Runtime := filepath.Join(toolsPath, "node_modules", ".bin", "pm2-runtime")
@@ -928,9 +1038,13 @@ func (s *AppService) prepareNodeRuntime(ctx context.Context, app *models.GoApp, 
 		if err != nil {
 			return err
 		}
-		if err := runAppSetupCommand(ctx, npmBin, []string{"install", "--prefix", toolsPath, "--omit=dev", "pm2"}, workingDir, env, 7*time.Minute); err != nil {
+		if err := process.runAppSetupCommand(ctx, npmBin, []string{"install", "--prefix", toolsPath, "--omit=dev", "pm2"}, workingDir, env, 7*time.Minute); err != nil {
 			return fmt.Errorf("install node process manager pm2: %w", err)
 		}
+	}
+	if process != nil {
+		app.BinaryPath = pm2Runtime
+		return process.versionMarker(ctx, nodeToolsVersionMarkerPath(toolsPath), selectedVersion)
 	}
 	if err := writeNodeToolsVersionMarker(toolsPath, selectedVersion); err != nil {
 		return err
@@ -980,7 +1094,7 @@ func nodeInstallArgs(workingDir string) []string {
 	return []string{"install", "--omit=dev"}
 }
 
-func (s *AppService) recreateNodeToolsWhenVersionChanged(toolsPath, selectedVersion string) error {
+func (s *AppService) recreateNodeToolsWhenVersionChanged(toolsPath, selectedVersion string, process *siteProcess) error {
 	if strings.TrimSpace(toolsPath) == "" {
 		return nil
 	}
@@ -994,14 +1108,14 @@ func (s *AppService) recreateNodeToolsWhenVersionChanged(toolsPath, selectedVers
 			if strings.TrimSpace(selectedVersion) == "" {
 				return nil
 			}
-			return removeTreeSafe(toolsPath, s.cfg.Paths.DefaultSiteRoot, s.cfg.Paths.StorageRoot)
+			return process.removeRuntime(toolsPath, s.cfg)
 		}
 		return err
 	}
 	if strings.TrimSpace(string(existingVersion)) == strings.TrimSpace(selectedVersion) {
 		return nil
 	}
-	return removeTreeSafe(toolsPath, s.cfg.Paths.DefaultSiteRoot, s.cfg.Paths.StorageRoot)
+	return process.removeRuntime(toolsPath, s.cfg)
 }
 
 func nodeToolsVersionMarkerPath(toolsPath string) string {
@@ -1053,12 +1167,10 @@ func (s *AppService) chownFirstSiteUserPath(ctx context.Context, app *models.GoA
 	return nil
 }
 
-func runAppSetupCommand(ctx context.Context, binary string, args []string, dir string, env map[string]string, timeout time.Duration) error {
+func (p *siteProcess) runAppSetupCommand(ctx context.Context, binary string, args []string, dir string, env map[string]string, timeout time.Duration) error {
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, binary, args...)
-	cmd.Dir = dir
-	cmd.Env = appSetupCommandEnv(env)
+	cmd := p.command(cmdCtx, dir, env, binary, args...)
 	output, err := cmd.CombinedOutput()
 	if cmdCtx.Err() == context.DeadlineExceeded {
 		return fmt.Errorf("%s timed out", strings.Join(append([]string{binary}, args...), " "))
@@ -1096,6 +1208,11 @@ func (s *AppService) chownPythonRuntimeVenv(ctx context.Context, app *models.GoA
 }
 
 func (s *AppService) validate(in AppInput) error {
+	if s.cfg.Features.EnableServiceManage {
+		if _, err := s.appProcess(in.WebsiteID, in.WorkingDirectory); err != nil {
+			return err
+		}
+	}
 	if err := validators.Require(in.Name, "name"); err != nil {
 		return err
 	}
@@ -1129,7 +1246,9 @@ func (s *AppService) validate(in AppInput) error {
 		}
 	}
 	if s.cfg.Features.PlatformMode != "dryrun" {
-		if !pythonUsesManagedVenvForInput(in, pm) && !nodeUsesManagedRuntimeForInput(in, pm) {
+		// Separated homes are private. systemd starts the validated entry
+		// under the site UID and the helper checks its listener before publishing.
+		if !s.cfg.App.Separated && !pythonUsesManagedVenvForInput(in, pm) && !nodeUsesManagedRuntimeForInput(in, pm) {
 			if err := validateExecutablePath(in.BinaryPath); err != nil {
 				return err
 			}
@@ -1172,6 +1291,11 @@ func (s *AppService) validate(in AppInput) error {
 	}
 	if err := validateRuntimeServiceInput(in); err != nil {
 		return err
+	}
+	if in.CPUQuota != nil {
+		if err := validateCPUQuota(*in.CPUQuota); err != nil {
+			return err
+		}
 	}
 	if _, err := normalizeAppMaxMemory(in.MaxMemory); err != nil {
 		return err
@@ -1560,6 +1684,13 @@ func normalizeOptionalHealthPath(path string) string {
 	return path
 }
 
+func validateCPUQuota(value int) error {
+	if value < 0 || value > 1000000 {
+		return fmt.Errorf("CPU limit must be between 0 and 1000000 percent")
+	}
+	return nil
+}
+
 func normalizeAppMaxMemory(value string) (string, error) {
 	value = strings.ToUpper(strings.TrimSpace(value))
 	if value == "" {
@@ -1838,6 +1969,7 @@ func buildAppServiceDefinition(app *models.GoApp, env map[string]string) platfor
 		WorkingDir:    absoluteRuntimePath(appServiceWorkingDir(app)),
 		Environment:   env,
 		RestartPolicy: app.RestartPolicy,
+		CPUQuota:      app.CPUQuota,
 		StdoutPath:    absoluteRuntimePath(app.StdoutLogPath),
 		StderrPath:    absoluteRuntimePath(app.StderrLogPath),
 	}

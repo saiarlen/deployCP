@@ -2,19 +2,90 @@ package main
 
 import (
 	"context"
+	"deploycp/internal/jobs"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
+	"os/signal"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"deploycp/internal/bootstrap"
 	"deploycp/internal/config"
+	"deploycp/internal/handlers"
+	"deploycp/internal/hostops"
+	"deploycp/internal/panelcli"
+	"deploycp/internal/panellistener"
+	"deploycp/internal/releasechannel"
 	"deploycp/internal/restrictedtransfer"
+	"deploycp/internal/services"
+	"deploycp/internal/system"
+	"deploycp/internal/version"
 	"deploycp/internal/views"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "release-channel" {
+		if err := releasechannel.Command(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "--version":
+			fmt.Println(version.Release)
+			return
+		case "site-git", "site-git-revert", "site-git-clean":
+			if err := hostops.GitWorker(os.Args[1]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "site-prepare-manager":
+			if err := hostops.ManagerWorker(); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "site-restore":
+			if err := hostops.RestoreWorker(); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "site-files":
+			if err := handlers.ServeSiteFiles(); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "prepare-adminer-files":
+			cfg, err := config.Read()
+			if err != nil {
+				log.Fatal(err)
+			}
+			if err := services.PrepareAdminerFiles(cfg); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "exchange-release":
+			if err := hostops.ExchangeRelease(); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case panelcli.ExportWorker:
+			if err := panelcli.ReceiveExport(bootstrap.DumpSnapshot); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "host-action":
+			if err := hostops.Serve(); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--self-test" {
 		if err := runSelfTest(); err != nil {
 			fmt.Fprintln(os.Stderr, "deploycp self-test failed:", err)
@@ -30,13 +101,221 @@ func main() {
 		}
 		return
 	}
-	app, err := bootstrap.Build()
-	if err != nil {
-		log.Fatalf("failed to initialize app: %v", err)
-	}
 	cmd := "serve"
 	if len(os.Args) > 1 {
 		cmd = strings.ToLower(strings.TrimSpace(os.Args[1]))
+	}
+	platformCLI := cmd == panelcli.Worker
+	platformDefault, branchDefault, origin := os.Getenv("DEPLOYCP_PLATFORM"), os.Getenv("DEPLOYCP_BRANCH"), ""
+	if platformCLI {
+		req, err := panelcli.Read()
+		if err != nil {
+			log.Fatal(err)
+		}
+		cmd = req.Args[0]
+		os.Args = append([]string{os.Args[0]}, req.Args...)
+		platformDefault, branchDefault, origin = req.Platform, req.Branch, req.Directory
+	}
+	if cmd == panelcli.RetireWorker && len(os.Args) != 2 {
+		log.Fatal("invalid retirement request")
+	}
+	if cmd == "teardown-managed" {
+		if len(os.Args) != 3 || (os.Args[2] != "--preview" && os.Args[2] != "--confirm") {
+			log.Fatal("usage: deploycp teardown-managed --preview | --confirm")
+		}
+		if os.Args[2] == "--preview" {
+			fmt.Println("Inventory only. Confirmation permanently removes eligible managed resources. Linked resources may block retirement.")
+			cmd = "inventory"
+			os.Args = []string{os.Args[0], cmd}
+		}
+	}
+	if cmd == "teardown-managed" && panelcli.Installed() {
+		if err := panelcli.RunRetirement(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	var selected uint
+	preview := false
+	if cmd == "reconcile-managed" {
+		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+		fs.BoolVar(&preview, "preview", false, "show scope without applying changes")
+		id := fs.String("platform", "", "restrict repair to one numeric platform ID")
+		_ = fs.Parse(os.Args[2:])
+		if fs.NArg() != 0 {
+			log.Fatal("unexpected arguments to reconcile-managed")
+		}
+
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "platform" {
+				n, e := strconv.ParseUint(*id, 10, strconv.IntSize)
+				if e != nil || n == 0 {
+					log.Fatal("--platform requires a positive platform ID")
+				}
+				selected = uint(n)
+			}
+		})
+	}
+	if cmd == panelcli.RepairDefaults && !platformCLI {
+		log.Fatal("internal bootstrap operation requires the controller")
+	}
+	inspect := cmd == "inventory" || preview || cmd == panelcli.VerifyState || cmd == panelcli.RepairDefaults
+	batch := cmd == "reconcile-managed" && !preview && selected == 0
+	if platformCLI && !inspect && !batch && !panelcli.Supported(cmd, selected) {
+		log.Fatal("a single platform is required")
+	}
+	// Read-only callers without root privileges retain their existing access.
+	// An installed root invocation must drop privileges before opening SQLite.
+	handoff := batch || panelcli.Supported(cmd, selected)
+	if inspect {
+		handoff = os.Geteuid() == 0
+	}
+	if !platformCLI && handoff && panelcli.Installed() {
+		if err := panelcli.Run(os.Args[1:], inspect); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if cmd == panelcli.RetireWorker {
+		if err := panelcli.ReadRetirement(); err != nil {
+			log.Fatal(err)
+		}
+		platformCLI = true
+		cmd = "teardown-managed"
+	}
+	if cmd == "backup-databases" {
+		if len(os.Args) != 5 {
+			log.Fatal("usage: deploycp backup-databases ENV_FILE SQLITE_SNAPSHOT NEW_DIRECTORY")
+		}
+		if err := bootstrap.DumpLocalDatabases(context.Background(), os.Args[2], os.Args[3], os.Args[4]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if inspect {
+		cfg, err := config.Read()
+		if err != nil {
+			log.Fatal(err)
+		}
+		cfg.App.Separated = platformCLI
+		if cmd == panelcli.VerifyState || cmd == panelcli.RepairDefaults {
+			if !platformCLI {
+				log.Fatal("panel state verification requires the controller")
+			}
+			if err := bootstrap.VerifyPanelState(cfg, os.Stdout); err != nil {
+				log.Fatal(err)
+			}
+			if cmd == panelcli.RepairDefaults {
+				if err := bootstrap.RepairFTPDefaults(cfg); err != nil {
+					log.Fatal(err)
+				}
+			}
+			return
+		}
+		if err := bootstrap.Inspect(cfg, os.Stdout, preview, selected); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	switch cmd {
+	case "", "serve", "server", "panel-controller", "bootstrap-host", "prepare-update", "teardown-managed", "verify-host", "reconcile-managed", "runtime", "deploy", "health-check":
+	default:
+		log.Fatalf("unknown command %q", cmd)
+	}
+	separated := cmd == "panel-controller"
+	if separated {
+		if err := panellistener.CheckController(); err != nil {
+			log.Fatal(err)
+		}
+		cmd = "serve"
+	}
+	serve := cmd == "serve" || cmd == "server" || cmd == ""
+	if serve && os.Geteuid() == 0 {
+		log.Fatal("refusing to start HTTP as root, use the deploycp systemd service")
+	}
+	fresh := cmd == "bootstrap-host" && len(os.Args) == 3 && os.Args[2] == "--fresh"
+	if cmd == "bootstrap-host" && len(os.Args) != 2 && (!fresh || !panelcli.Installed()) {
+		log.Fatal("usage: deploycp bootstrap-host [--fresh] (fresh installations only)")
+	}
+	hostOnly := (cmd == "bootstrap-host" || cmd == "prepare-update" || cmd == "verify-host") && panelcli.Installed()
+	load := config.Load
+	if separated || platformCLI || hostOnly {
+		load = config.Read
+	}
+	cfg, err := load()
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg.App.Separated = separated || platformCLI || hostOnly
+	if separated {
+		cfg.App.Env = "production"
+		if err := cfg.Validate(); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if hostOnly && os.Geteuid() != 0 {
+		log.Fatal("installed host maintenance requires root")
+	}
+	if !serve && cmd != "verify-host" && cmd != "prepare-update" {
+		acquire := system.LockOperations
+		if hostOnly && !fresh || platformCLI && cmd == "teardown-managed" {
+			acquire = system.LockExistingOperations
+		}
+		lock, err := acquire(cfg.Database.SQLitePath)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer lock.Close()
+	}
+	if cmd == "teardown-managed" && platformCLI {
+		if cfg.Features.PlatformMode == "dryrun" {
+			log.Fatal("cannot retire an installed system in dry-run mode")
+		}
+		if err := bootstrap.VerifyPanelState(cfg, io.Discard); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if cmd == "reconcile-managed" {
+		if err := bootstrap.Inspect(cfg, io.Discard, true, selected); err != nil {
+			log.Fatal(err)
+		}
+		if batch && platformCLI {
+			if err := bootstrap.RepairInstalled(cfg, os.Stdout); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+	}
+	var app *bootstrap.Application
+	if hostOnly {
+		if fresh {
+			if _, err := os.Lstat(cfg.Database.SQLitePath); !os.IsNotExist(err) {
+				log.Fatal("fresh bootstrap requires an absent database")
+			}
+		}
+		if cmd == "verify-host" {
+			if err := panelcli.Run([]string{panelcli.VerifyState}, true); err != nil {
+				log.Fatalf("panel database verification failed: %v", err)
+			}
+		}
+		if cmd == "bootstrap-host" && !fresh {
+			if err := panelcli.Run([]string{panelcli.RepairDefaults}, true); err != nil {
+				log.Fatalf("host bootstrap checks failed: %v", err)
+			}
+		}
+		app = bootstrap.HostTools(cfg, fresh)
+	} else if serve {
+		app, err = bootstrap.BuildConfigured(cfg, true)
+	} else {
+		app, err = bootstrap.BuildMaintenance(cfg)
+	}
+	if err != nil {
+		log.Fatalf("failed to initialize app: %v", err)
+	}
+	if app.DB != nil {
+		if pool, e := app.DB.DB(); e == nil {
+			defer pool.Close()
+		}
 	}
 	switch cmd {
 	case "", "serve", "server":
@@ -51,9 +330,9 @@ func main() {
 		switch subcmd {
 		case "restart":
 			fs := flag.NewFlagSet("runtime restart", flag.ExitOnError)
-			platformRef := fs.String("platform", os.Getenv("DEPLOYCP_PLATFORM"), "platform id, name, or domain")
+			platformRef := fs.String("platform", platformDefault, "platform id, name, or domain")
 			_ = fs.Parse(os.Args[3:])
-			id, err := app.PlatformOps.ResolvePlatformID(*platformRef, "")
+			id, err := app.PlatformOps.ResolvePlatformID(*platformRef, origin)
 			if err != nil {
 				log.Fatalf("resolve platform failed: %v", err)
 			}
@@ -70,10 +349,10 @@ func main() {
 			log.Fatalf("platform operations service unavailable")
 		}
 		fs := flag.NewFlagSet("deploy", flag.ExitOnError)
-		platformRef := fs.String("platform", os.Getenv("DEPLOYCP_PLATFORM"), "platform id, name, or domain")
-		branch := fs.String("branch", os.Getenv("DEPLOYCP_BRANCH"), "branch override")
+		platformRef := fs.String("platform", platformDefault, "platform id, name, or domain")
+		branch := fs.String("branch", branchDefault, "branch override")
 		_ = fs.Parse(os.Args[2:])
-		id, err := app.PlatformOps.ResolvePlatformID(*platformRef, "")
+		id, err := app.PlatformOps.ResolvePlatformID(*platformRef, origin)
 		if err != nil {
 			log.Fatalf("resolve platform failed: %v", err)
 		}
@@ -91,9 +370,9 @@ func main() {
 			log.Fatalf("platform operations service unavailable")
 		}
 		fs := flag.NewFlagSet("health-check", flag.ExitOnError)
-		platformRef := fs.String("platform", os.Getenv("DEPLOYCP_PLATFORM"), "platform id, name, or domain")
+		platformRef := fs.String("platform", platformDefault, "platform id, name, or domain")
 		_ = fs.Parse(os.Args[2:])
-		id, err := app.PlatformOps.ResolvePlatformID(*platformRef, "")
+		id, err := app.PlatformOps.ResolvePlatformID(*platformRef, origin)
 		if err != nil {
 			log.Fatalf("resolve platform failed: %v", err)
 		}
@@ -162,6 +441,13 @@ func main() {
 		if app.ReconcileService == nil {
 			log.Fatalf("reconcile service unavailable")
 		}
+		if selected != 0 {
+			if err := app.PlatformOps.RepairPlatform(context.Background(), selected, nil, "cli"); err != nil {
+				log.Fatal(err)
+			}
+			fmt.Printf("repaired platform %d\n", selected)
+			return
+		}
 		result, err := app.ReconcileService.Run(context.Background(), nil, "")
 		if err != nil {
 			log.Fatalf("reconcile failed: %v", err)
@@ -171,11 +457,30 @@ func main() {
 		}
 		return
 	default:
-		log.Fatalf("unknown command %q (supported: serve, bootstrap-host, prepare-update, teardown-managed, verify-host, reconcile-managed, runtime restart, deploy, health-check)", cmd)
+		log.Fatalf("unknown command %q (supported: serve, inventory, backup-databases, bootstrap-host, prepare-update, teardown-managed, verify-host, reconcile-managed, runtime restart, deploy, health-check)", cmd)
 	}
 	addr := fmt.Sprintf("%s:%d", app.Config.App.Host, app.Config.App.Port)
 	log.Printf("%s running on %s", app.Config.App.Name, addr)
-	if err := app.Fiber.Listen(addr); err != nil {
+	if separated {
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer cancel()
+		renewed := make(chan struct{})
+		go func() { defer close(renewed); app.RenewCertificates(ctx) }()
+		err = panellistener.Control(ctx, addr, cfg.App.PanelRunAs, app.Fiber.Handler())
+		cancel()
+		<-renewed
+		app.Dashboard.StopCollector()
+		drain, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		if e := jobs.Drain(drain); e != nil {
+			log.Print("Job drain timed out. Verify interrupted operations on restart.")
+		} else if pool, e := app.DB.DB(); e == nil {
+			pool.Close()
+		}
+	} else {
+		err = app.Fiber.Listen(addr)
+	}
+	if err != nil {
 		log.Fatalf("server stopped: %v", err)
 	}
 }

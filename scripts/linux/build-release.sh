@@ -5,13 +5,21 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist"
 VERSION="${VERSION:-$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)}"
 
+[[ "$VERSION" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]] || { echo "Invalid release version" >&2; exit 2; }
+case "${1:-all}" in all|amd64|arm64|armv7) ;; *) echo "Unknown release target" >&2; exit 2 ;; esac
+[[ ! -L "$DIST_DIR" ]] || { echo "Refusing a symlinked dist directory" >&2; exit 1; }
 mkdir -p "$DIST_DIR"
+stage=$(mktemp -d "$DIST_DIR/.build.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
 
 (
   cd "$ROOT_DIR"
+  bash tools/frontend/build.sh
+  go run ./cmd/release-channel
   go test ./...
   go vet ./...
-  bash -n scripts/linux/*.sh
+  for file in scripts/linux/*.sh tests/*.sh; do bash -n "$file"; done
+  bash tests/profiles.sh
 )
 
 target_cc() {
@@ -19,14 +27,10 @@ target_cc() {
   local goarch="$2"
   local goarm="${3:-}"
 
-  if [[ "$goos" != "linux" ]]; then
-    echo "gcc"
-    return
-  fi
-
   case "$goarch" in
-    amd64) echo "gcc" ;;
-    arm64) echo "aarch64-linux-gnu-gcc" ;;
+    amd64)
+      if [[ $(uname -s)-$(uname -m) == Linux-x86_64 ]]; then echo gcc; else echo x86_64-linux-gnu-gcc; fi ;;
+    arm64) if [[ $(uname -s)-$(uname -m) == Linux-aarch64 ]]; then echo gcc; else echo aarch64-linux-gnu-gcc; fi ;;
     arm)
       if [[ "$goarm" == "7" ]]; then
         echo "arm-linux-gnueabihf-gcc"
@@ -49,8 +53,20 @@ build_target() {
   if [[ -n "$goarm" ]]; then
     suffix="${suffix}v${goarm}"
   fi
-  local out_dir="${DIST_DIR}/deploycp-${VERSION}-${suffix}"
-  mkdir -p "$out_dir"
+  local name="deploycp-${VERSION}-${suffix}"
+  local out_dir="$stage/$name" archive="$name.tar.gz" sum="$name.tar.gz.sha256"
+  local file
+  for file in "$archive" "$sum" "$sum.sig"; do
+    if [[ -L $DIST_DIR/$file || -d $DIST_DIR/$file ]]; then
+      echo "Unexpected release output path $file" >&2
+      exit 1
+    fi
+  done
+  if [[ -f $DIST_DIR/$sum.sig ]]; then
+    echo "A signed release already exists. Choose a new version or move the old artifacts first." >&2
+    exit 1
+  fi
+  mkdir "$out_dir"
   if ! command -v "$cc" >/dev/null 2>&1; then
     echo "missing C compiler for ${goos}/${goarch}${goarm:+ v${goarm}}: ${cc}" >&2
     echo "install the required cross toolchain or set CC explicitly" >&2
@@ -63,22 +79,50 @@ build_target() {
     export GOARCH="$goarch"
     export CC="$cc"
     if [[ -n "$goarm" ]]; then export GOARM="$goarm"; fi
-    go build -o "${out_dir}/deploycp" ./main.go
+    go build -trimpath -ldflags="-s -w -X deploycp/internal/version.Release=$VERSION" -o "${out_dir}/deploycp" .
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X deploycp/internal/version.Release=$VERSION" -o "${out_dir}/deploycp-ingress" ./cmd/ingress
   )
   cp "${ROOT_DIR}/.env.example" "$out_dir/"
   mkdir -p "${out_dir}/scripts/linux" "${out_dir}/assets" "${out_dir}/docs" "${out_dir}/frontend"
-  cp "${ROOT_DIR}/scripts/linux/"*.sh "${out_dir}/scripts/linux/"
-  cp "${ROOT_DIR}/readme.md" "$out_dir/"
+  for script in backup harden-host install install-remote layout prepare-journals profiles reconcile recovery-repository check-backup runtime-manager self-update separated-panel sqlite-snapshot uninstall update verify-host; do
+    cp "$ROOT_DIR/scripts/linux/$script.sh" "$out_dir/scripts/linux/"
+  done
+  cp "$ROOT_DIR"/scripts/linux/{recovery-public.pem,deploycp-channel.json} "$out_dir/scripts/linux/"
+  # Keep the operator guides offline. Source-only reports and tests live at the release tag.
+  local repo source_url
+  repo=$(sed -n 's/^REPO="\(.*\)"$/\1/p' "$out_dir/scripts/linux/install-remote.sh")
+  source_url="https://github.com/$repo/blob/$VERSION"
+  sed -E "s@\\]\\((docs/(production-readiness|stabilization|v1\\.2-(systemd-readiness|validation))\\.md|tests/|\\.github/)@]($source_url/\\1@g" \
+    "$ROOT_DIR/readme.md" > "$out_dir/readme.md"
+  cp "$ROOT_DIR"/docs/{index,install,operations,troubleshooting}.html "$ROOT_DIR"/docs/{app.js,styles.css} "$out_dir/docs/"
   cp -R "${ROOT_DIR}/assets/." "${out_dir}/assets/"
-  cp -R "${ROOT_DIR}/docs/." "${out_dir}/docs/"
+  for doc in panel-security separated-panel upgrade-recovery; do
+    cp "$ROOT_DIR/docs/$doc.md" "$out_dir/docs/"
+  done
   cp -R "${ROOT_DIR}/frontend/." "${out_dir}/frontend/"
+  python3 "$ROOT_DIR/scripts/release-sbom.py" "$out_dir" "$VERSION" "${suffix#linux-}"
   (
-    cd "$DIST_DIR"
-    tar -czf "deploycp-${VERSION}-${suffix}.tar.gz" "deploycp-${VERSION}-${suffix}"
-    shasum -a 256 "deploycp-${VERSION}-${suffix}.tar.gz" > "deploycp-${VERSION}-${suffix}.tar.gz.sha256"
+    cd "$stage"
+    COPYFILE_DISABLE=1 tar -czf "$archive" "$name"
+    if [[ ${DEPLOYCP_TEST_RELEASE:-0} == 1 ]]; then
+      bash "$ROOT_DIR/tests/release-binaries.sh" "$archive" "${suffix#linux-}"
+    fi
+    shasum -a 256 "$archive" > "$sum"
+    if [[ -n "${DEPLOYCP_SIGNING_KEY_FILE:-}" ]]; then
+      openssl dgst -sha256 -sign "$DEPLOYCP_SIGNING_KEY_FILE" -out "$sum.sig" "$sum"
+    fi
+    mv "$archive" "$sum" "$DIST_DIR/"
+    if [[ -f "$sum.sig" ]]; then mv "$sum.sig" "$DIST_DIR/"; fi
   )
 }
 
-build_target linux amd64
-build_target linux arm64
-build_target linux arm 7
+case "${1:-all}" in
+  amd64) build_target linux amd64 ;;
+  arm64) build_target linux arm64 ;;
+  armv7) build_target linux arm 7 ;;
+  all)
+    build_target linux amd64
+    build_target linux arm64
+    build_target linux arm 7
+    ;;
+esac

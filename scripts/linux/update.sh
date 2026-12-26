@@ -1,151 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_USER="${APP_USER:-deploycp}"
-APP_HOME="${APP_HOME:-/home/${APP_USER}}"
-CORE_DIR="${CORE_DIR:-${APP_HOME}/core}"
-SERVICE_NAME="${SERVICE_NAME:-deploycp}"
-BIN_NAME="${BIN_NAME:-deploycp}"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/layout.sh"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACKAGE_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-
-detect_pkg_manager() {
-  if command -v apt-get >/dev/null 2>&1; then echo apt; return; fi
-  if command -v dnf >/dev/null 2>&1; then echo dnf; return; fi
-  if command -v yum >/dev/null 2>&1; then echo yum; return; fi
-  if command -v zypper >/dev/null 2>&1; then echo zypper; return; fi
-  if command -v pacman >/dev/null 2>&1; then echo pacman; return; fi
-  echo ""
-}
-
-package_available() {
-  local manager="$1"
-  local pkg="$2"
-  case "$manager" in
-    apt) apt-cache show "$pkg" >/dev/null 2>&1 ;;
-    dnf) dnf info "$pkg" >/dev/null 2>&1 ;;
-    yum) yum info "$pkg" >/dev/null 2>&1 ;;
-    zypper) zypper --non-interactive info "$pkg" >/dev/null 2>&1 ;;
-    pacman) pacman -Si "$pkg" >/dev/null 2>&1 ;;
-    *) return 1 ;;
-  esac
-}
-
-package_installed() {
-  local manager="$1"
-  local pkg="$2"
-  case "$manager" in
-    apt) dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed' ;;
-    dnf|yum|zypper) rpm -q "$pkg" >/dev/null 2>&1 ;;
-    pacman) pacman -Q "$pkg" >/dev/null 2>&1 ;;
-    *) return 1 ;;
-  esac
-}
-
-apt_get_install() {
-  DEBIAN_FRONTEND=noninteractive PYTHONWARNINGS=ignore::SyntaxWarning apt-get "$@"
-}
-
-install_named_packages() {
-  local manager="$1"
-  shift
-  [[ $# -gt 0 ]] || return 0
-  case "$manager" in
-    apt)
-      apt_get_install install -y "$@"
-      ;;
-    dnf) dnf install -y "$@" ;;
-    yum) yum install -y "$@" ;;
-    zypper) zypper --non-interactive install "$@" ;;
-    pacman) pacman -Sy --noconfirm "$@" ;;
-  esac
-}
-
-install_optional_packages() {
-  local manager="$1"
-  shift
-  local pkg available=()
-  for pkg in "$@"; do
-    if package_available "$manager" "$pkg" && ! package_installed "$manager" "$pkg"; then
-      available+=("$pkg")
-    fi
-  done
-  [[ ${#available[@]} -gt 0 ]] || return 0
-  install_named_packages "$manager" "${available[@]}"
-}
-
-install_first_available_package() {
-  local manager="$1"
-  shift
-  local pkg
-  for pkg in "$@"; do
-    if package_installed "$manager" "$pkg"; then
-      return 0
-    fi
-  done
-  for pkg in "$@"; do
-    if package_available "$manager" "$pkg"; then
-      install_named_packages "$manager" "$pkg"
-      return 0
-    fi
-  done
-  return 0
-}
-
-install_db_ui_helper_packages() {
-  local manager="$1"
-  case "$manager" in
-    apt)
-      install_first_available_package "$manager" php-cli php8.4-cli php8.3-cli php8.2-cli php8.1-cli php8-cli php
-      install_first_available_package "$manager" php-mysql php8.4-mysql php8.3-mysql php8.2-mysql php8.1-mysql
-      install_first_available_package "$manager" php-pgsql php8.4-pgsql php8.3-pgsql php8.2-pgsql php8.1-pgsql
-      install_first_available_package "$manager" php-sqlite3 php8.4-sqlite3 php8.3-sqlite3 php8.2-sqlite3 php8.1-sqlite3
-      ;;
-    dnf|yum)
-      install_first_available_package "$manager" php-cli php
-      install_first_available_package "$manager" php-mysqlnd php-mysql
-      install_first_available_package "$manager" php-pgsql
-      install_first_available_package "$manager" php-sqlite3 php-pdo
-      ;;
-    zypper)
-      install_first_available_package "$manager" php8-cli php-cli php8 php
-      install_first_available_package "$manager" php8-mysql php-mysql
-      install_first_available_package "$manager" php8-pgsql php-pgsql
-      install_first_available_package "$manager" php8-sqlite php-sqlite3
-      ;;
-    pacman)
-      install_first_available_package "$manager" php
-      install_optional_packages "$manager" php-pgsql php-sqlite
-      ;;
-    *)
-      install_first_available_package "$manager" php-cli php8-cli php php8
-      install_optional_packages "$manager" php-mysql php-pgsql php-sqlite3
-      ;;
-  esac
-}
-
-install_backup_tool_packages() {
-  local manager="$1"
-  case "$manager" in
-    apt)
-      install_first_available_package "$manager" mariadb-client default-mysql-client mysql-client
-      install_first_available_package "$manager" postgresql-client
-      ;;
-    dnf|yum)
-      install_first_available_package "$manager" mariadb postgresql
-      ;;
-    zypper)
-      install_first_available_package "$manager" mariadb-client mariadb
-      install_first_available_package "$manager" postgresql
-      ;;
-    pacman)
-      install_optional_packages "$manager" mariadb postgresql
-      ;;
-    *)
-      install_optional_packages "$manager" mariadb-client default-mysql-client mysql-client postgresql-client mariadb postgresql
-      ;;
-  esac
-}
 
 resolved_release_version() {
   local candidate="${DEPLOYCP_VERSION:-}"
@@ -169,32 +27,10 @@ set_env_value() {
     return
   fi
   if grep -q "^${key}=" "$file"; then
-    sed -i.bak "s|^${key}=.*|${key}=${value}|" "$file"
-    rm -f "${file}.bak"
+    sed -i "s|^${key}=.*|${key}=${value}|" "$file"
   else
     printf '%s=%s\n' "$key" "$value" >>"$file"
   fi
-}
-
-stage_release_binary() {
-  local candidate=""
-  local target="${CORE_DIR}/bin/${BIN_NAME}"
-  local tmp_target="${target}.new"
-  for candidate in "${PACKAGE_ROOT}/${BIN_NAME}" "$(pwd)/${BIN_NAME}"; do
-    if [[ -x "$candidate" && "$candidate" != "$target" ]]; then
-      mkdir -p "$(dirname "$target")"
-      cp "$candidate" "$tmp_target"
-      chmod 0755 "$tmp_target"
-      chown "${APP_USER}:${APP_USER}" "$tmp_target"
-      if ! "$tmp_target" --self-test >/dev/null 2>&1; then
-        rm -f "$tmp_target"
-        echo "release binary self-test failed" >&2
-        return 1
-      fi
-      return 0
-    fi
-  done
-  return 1
 }
 
 read_env_value() {
@@ -206,183 +42,97 @@ read_env_value() {
   awk -F= -v key="$key" '$1 == key { print substr($0, index($0, "=") + 1); exit }' "$file"
 }
 
-ROLLBACK_DIR=""
-ROLLBACK_DATABASE=""
-ROLLBACK_DATABASE_OWNER=""
-ROLLBACK_DATABASE_MODE=""
-PANEL_WAS_ACTIVE=0
-UPDATE_COMMITTED=0
-ROLLBACK_READY=0
-ROLLBACK_SYSTEM_PATHS=(
-  /etc/ssh/sshd_config
-  /etc/ssh/sshd_config.d/99-deploycp.conf
-  /etc/shells
-  /etc/sudoers.d/deploycp-transfer
-  /etc/deploycp/restricted-shell.json
-  /usr/local/bin/deploycp-rshell
-  /usr/local/bin/deploycp
-  /usr/local/libexec/deploycp-transfer
-  /usr/local/libexec/deploycp-shell.rc
-  /etc/fail2ban/jail.d/deploycp.local
-  /etc/logrotate.d/deploycp
-  /etc/cron.d/deploycp-backup
-)
-ROLLBACK_TREE_PATHS=()
+# Keep recovery independent of /tmp, the installed scripts and the live .env.
+# Only snapshot files this updater or prepare-update can change. In particular
+# nginx, customer applications, cron, logrotate and fail2ban are out of scope.
+source "$SCRIPT_DIR/sqlite-snapshot.sh"
 
-prepare_rollback_tree_paths() {
-  local nginx_available nginx_enabled core_root
-  nginx_available="$(read_env_value "${CORE_DIR}/.env" "NGINX_AVAILABLE_DIR")"
-  nginx_enabled="$(read_env_value "${CORE_DIR}/.env" "NGINX_ENABLED_DIR")"
-  nginx_available="${nginx_available%\"}"
-  nginx_available="${nginx_available#\"}"
-  nginx_enabled="${nginx_enabled%\"}"
-  nginx_enabled="${nginx_enabled#\"}"
-  [[ -n "$nginx_available" ]] || nginx_available="/etc/nginx/sites-available"
-  [[ -n "$nginx_enabled" ]] || nginx_enabled="/etc/nginx/sites-enabled"
-  core_root="$(realpath -m -- "$CORE_DIR")"
-  nginx_available="$(realpath -m -- "$nginx_available")"
-  nginx_enabled="$(realpath -m -- "$nginx_enabled")"
-  ROLLBACK_TREE_PATHS=(
-    "${core_root}/frontend"
-    "${core_root}/docs"
-    "${core_root}/assets"
-    "${core_root}/scripts"
-    "${core_root}/.env"
-    "$nginx_available"
-    "$nginx_enabled"
-  )
-}
-
-safe_rollback_tree_path() {
-  local tree_path="$1"
-  local core_root normalized
-  core_root="$(realpath -m -- "$CORE_DIR")"
-  normalized="$(realpath -m -- "$tree_path")"
-  [[ "$tree_path" == "$normalized" && "$normalized" == /* && "$normalized" != "/" && "$normalized" != "/etc" && "$normalized" != "$core_root" ]]
+record_stage() {
+  printf '%s\n' "$1" > "$ROLLBACK_DIR/stage.new"
+  mv -f "$ROLLBACK_DIR/stage.new" "$ROLLBACK_DIR/stage"
+  sync -f "$ROLLBACK_DIR"
+  if [[ "$1" == committed ]]; then rm -f -- "$DB.update-pending"; fi
 }
 
 prepare_update_rollback() {
-  local target="${CORE_DIR}/bin/${BIN_NAME}"
-  local configured_db=""
-  ROLLBACK_DIR="$(mktemp -d /tmp/deploycp-update.XXXXXX)"
-  if [[ -f "$target" ]]; then
-    cp -p "$target" "${ROLLBACK_DIR}/${BIN_NAME}"
+  local shell_path path
+  shell_path="$(read_env_value "$ENV_FILE" RESTRICTED_SHELL_PATH)"
+  shell_path="${shell_path%\"}"
+  shell_path="${shell_path#\"}"
+  shell_path="${shell_path:-/usr/local/bin/deploycp-rshell}"
+  [[ "$shell_path" == /* && ! -d "$shell_path" ]] || { echo "Invalid restricted shell path" >&2; return 1; }
+  printf '%s\n' "$DB" > "$ROLLBACK_DIR/database"
+  if systemctl is-active --quiet "$SERVICE_NAME"; then
+    touch "$ROLLBACK_DIR/active"
   fi
-  mkdir -p "${ROLLBACK_DIR}/system"
-  local system_path=""
-  for system_path in "${ROLLBACK_SYSTEM_PATHS[@]}"; do
-    if [[ -e "$system_path" || -L "$system_path" ]]; then
-      mkdir -p "${ROLLBACK_DIR}/system$(dirname "$system_path")"
-      cp -a "$system_path" "${ROLLBACK_DIR}/system${system_path}"
+  local files=(
+    "$ENV_FILE"
+    "${DATA_DIR}/generated/adminer-helper/adminer.php"
+    "${DATA_DIR}/generated/adminer-helper/index.php"
+    "${DATA_DIR}/generated/adminer-helper/adminer-source.txt"
+    /etc/ssh/sshd_config /etc/ssh/sshd_config.d/99-deploycp.conf
+    /etc/shells /etc/sudoers.d/deploycp-transfer /etc/deploycp/restricted-shell.json
+    "$shell_path" "/usr/local/bin/$BIN_NAME"
+    /usr/local/libexec/deploycp-transfer /usr/local/libexec/deploycp-shell.rc
+  )
+  for path in "${files[@]}"; do
+    if [[ -e "$path" || -L "$path" ]]; then
+      printf '%s\0' "${path#/}" >> "$ROLLBACK_DIR/present"
+    else
+      printf '%s\0' "$path" >> "$ROLLBACK_DIR/absent"
     fi
   done
-  prepare_rollback_tree_paths
-  mkdir -p "${ROLLBACK_DIR}/trees"
-  local tree_path tree_index=0
-  for tree_path in "${ROLLBACK_TREE_PATHS[@]}"; do
-    if ! safe_rollback_tree_path "$tree_path"; then
-      echo "refusing unsafe rollback path: $tree_path" >&2
-      return 1
-    fi
-    if [[ -e "$tree_path" || -L "$tree_path" ]]; then
-      mkdir -p "${ROLLBACK_DIR}/trees/${tree_index}"
-      cp -a "$tree_path" "${ROLLBACK_DIR}/trees/${tree_index}/item"
-    fi
-    tree_index=$((tree_index + 1))
-  done
-  configured_db="$(read_env_value "${CORE_DIR}/.env" "SQLITE_PATH")"
-  configured_db="${configured_db%\"}"
-  configured_db="${configured_db#\"}"
-  if [[ -z "$configured_db" ]]; then
-    configured_db="${CORE_DIR}/storage/db/deploycp.sqlite"
-  elif [[ "$configured_db" != /* ]]; then
-    configured_db="${CORE_DIR}/${configured_db#./}"
-  fi
-  if [[ -f "$configured_db" && "$configured_db" != *"'"* ]]; then
-    ROLLBACK_DATABASE="$configured_db"
-    ROLLBACK_DATABASE_OWNER="$(stat -c '%u:%g' "$configured_db")"
-    ROLLBACK_DATABASE_MODE="$(stat -c '%a' "$configured_db")"
-  fi
-  if systemctl is-active --quiet "${SERVICE_NAME}"; then
-    PANEL_WAS_ACTIVE=1
-  fi
-  ROLLBACK_READY=1
+  tar -C / --acls --xattrs --selinux -cf "$ROLLBACK_DIR/release.tar" --null -T "$ROLLBACK_DIR/present"
+  record_stage stopping
 }
 
-backup_rollback_database() {
-  [[ -n "$ROLLBACK_DATABASE" ]] || return 0
-  echo "Creating consistent SQLite rollback snapshot" >&2
-  local attempt
-  for attempt in 1 2 3; do
-    if sqlite3 -cmd ".timeout 10000" "$ROLLBACK_DATABASE" ".backup '${ROLLBACK_DIR}/deploycp.sqlite'"; then
-      return 0
-    fi
-    if [[ "$attempt" -lt 3 ]]; then
-      echo "SQLite rollback snapshot is busy; retrying (${attempt}/3)" >&2
-      sleep 1
-    fi
-  done
-  echo "unable to create a consistent SQLite rollback snapshot" >&2
-  return 1
+recover_update() {
+  local stage path
+  stage="$(cat "$ROLLBACK_DIR/stage")"
+  case "$stage" in
+    applying|verifying)
+      echo "Restoring previous DeployCP release" >&2
+      (cd "$ROLLBACK_DIR" && sha256sum -c checksums)
+      systemctl stop "$SERVICE_NAME"
+      # Stage the database on its own filesystem before replacing anything.
+      local restored
+      restored="$(mktemp "$DB.restore.XXXXXXXX")"
+      cp -p "$ROLLBACK_DIR/snapshot" "$restored"
+      rm -f -- "$DB-wal" "$DB-shm" "$DB-journal"
+      mv -f -- "$restored" "$DB"
+      restore_release
+      if [[ -f "$ROLLBACK_DIR/absent" ]]; then
+        while IFS= read -r -d '' path; do
+          [[ ! -d "$path" ]] || continue
+          rm -f -- "$path"
+        done < "$ROLLBACK_DIR/absent"
+      fi
+      tar -C / --acls --xattrs --selinux -xpf "$ROLLBACK_DIR/release.tar"
+      systemctl daemon-reload
+      systemctl reload ssh >/dev/null 2>&1 || systemctl reload sshd >/dev/null 2>&1 || true
+      record_stage restored
+      ;;
+    stopping|restored) ;; # No payload to restore. Only recover service state.
+    committed) rm -f -- "$DB.update-pending"; return 0 ;;
+    *) echo "Unknown update journal state, preserving $ROLLBACK_DIR" >&2; return 1 ;;
+  esac
+  if [[ -f "$ROLLBACK_DIR/active" ]]; then
+    systemctl start "$SERVICE_NAME"
+    systemctl is-active --quiet "$SERVICE_NAME"
+    # The ingress starts after the controller. Keep recovery pending until it serves HTTP.
+    verify_panel_http
+  fi
+  record_stage committed
 }
 
 finish_update() {
   local status=$?
   trap - EXIT
-  if [[ "$UPDATE_COMMITTED" -ne 1 && "$ROLLBACK_READY" -eq 1 ]]; then
-    echo "update failed; restoring previous DeployCP release" >&2
-    systemctl stop "${SERVICE_NAME}" >/dev/null 2>&1 || true
-    if [[ -n "$ROLLBACK_DIR" && -f "${ROLLBACK_DIR}/${BIN_NAME}" ]]; then
-      cp -p "${ROLLBACK_DIR}/${BIN_NAME}" "${CORE_DIR}/bin/${BIN_NAME}"
-    fi
-    if [[ -n "$ROLLBACK_DATABASE" && -f "${ROLLBACK_DIR}/deploycp.sqlite" ]]; then
-      rm -f "${ROLLBACK_DATABASE}-wal" "${ROLLBACK_DATABASE}-shm"
-      cp -p "${ROLLBACK_DIR}/deploycp.sqlite" "$ROLLBACK_DATABASE"
-      if [[ -n "$ROLLBACK_DATABASE_OWNER" ]]; then
-        chown "$ROLLBACK_DATABASE_OWNER" "$ROLLBACK_DATABASE"
-      fi
-      if [[ -n "$ROLLBACK_DATABASE_MODE" ]]; then
-        chmod "$ROLLBACK_DATABASE_MODE" "$ROLLBACK_DATABASE"
-      fi
-    fi
-    local tree_path tree_index=0
-    for tree_path in "${ROLLBACK_TREE_PATHS[@]}"; do
-      if safe_rollback_tree_path "$tree_path"; then
-        rm -rf -- "$tree_path"
-        if [[ -e "${ROLLBACK_DIR}/trees/${tree_index}/item" || -L "${ROLLBACK_DIR}/trees/${tree_index}/item" ]]; then
-          mkdir -p "$(dirname "$tree_path")"
-          cp -a "${ROLLBACK_DIR}/trees/${tree_index}/item" "$tree_path"
-        fi
-      fi
-      tree_index=$((tree_index + 1))
-    done
-    local system_path=""
-    for system_path in "${ROLLBACK_SYSTEM_PATHS[@]}"; do
-      rm -f "$system_path"
-      if [[ -e "${ROLLBACK_DIR}/system${system_path}" || -L "${ROLLBACK_DIR}/system${system_path}" ]]; then
-        mkdir -p "$(dirname "$system_path")"
-        cp -a "${ROLLBACK_DIR}/system${system_path}" "$system_path"
-      fi
-    done
-    local nginx_binary
-    nginx_binary="$(read_env_value "${CORE_DIR}/.env" "NGINX_BINARY")"
-    nginx_binary="${nginx_binary%\"}"
-    nginx_binary="${nginx_binary#\"}"
-    [[ -n "$nginx_binary" ]] || nginx_binary="/usr/sbin/nginx"
-    if [[ -x "$nginx_binary" ]] && "$nginx_binary" -t >/dev/null 2>&1; then
-      systemctl reload nginx >/dev/null 2>&1 || true
-    fi
-    systemctl reload ssh >/dev/null 2>&1 || systemctl reload sshd >/dev/null 2>&1 || true
-    systemctl daemon-reload >/dev/null 2>&1 || true
-    if [[ "$PANEL_WAS_ACTIVE" -eq 1 ]]; then
-      if ! systemctl start "${SERVICE_NAME}" >/dev/null 2>&1; then
-        echo "rollback warning: previous ${SERVICE_NAME} service could not be restarted" >&2
-      fi
-    fi
+  if [[ -f "$ROLLBACK_DIR/stage" ]]; then
+    recover_update
   fi
-  case "$ROLLBACK_DIR" in
-    /tmp/deploycp-update.*) rm -rf -- "$ROLLBACK_DIR" ;;
-  esac
+  cleanup_stage
+  rm -rf -- "$ROLLBACK_DIR"
   exit "$status"
 }
 
@@ -398,95 +148,82 @@ ensure_cli_wrapper() {
       return 0
     fi
   fi
+  if [[ -L "$wrapper" ]]; then unlink "$wrapper"; fi
   cat >"$wrapper" <<EOF
 #!/usr/bin/env bash
 # Managed by DeployCP CLI wrapper. Do not edit.
-export DEPLOYCP_ENV_FILE="${CORE_DIR}/.env"
+export DEPLOYCP_ENV_FILE="${ENV_FILE}"
 exec "${target}" "\$@"
 EOF
   chmod 0755 "$wrapper"
 }
 
-stage_release_assets() {
-  local candidate=""
+readonly SWAP=/opt/.deploycp-update
+readonly NEXT=$SWAP/release
 
-  for candidate in "${PACKAGE_ROOT}/frontend" "$(pwd)/frontend"; do
-    if [[ -d "$candidate" && "$candidate" != "${CORE_DIR}/frontend" ]]; then
-      replace_release_directory "$candidate" "${CORE_DIR}/frontend"
-      break
-    fi
+stage_release() {
+  local part
+  mkdir -m 0700 "$SWAP"
+  printf '%s\n' v1.2 >"$SWAP/managed"
+  stat -c '%d:%i' "$CORE_DIR" >"$SWAP/previous"
+  # Copy local additions without following symlinks. Replace all managed
+  # components in private staging while the previous release stays live.
+  cp -a -- "$CORE_DIR" "$NEXT"
+  for part in bin scripts; do
+    [[ -d $NEXT/$part && ! -L $NEXT/$part ]] || return 1
   done
-
-  for candidate in "${PACKAGE_ROOT}/docs" "$(pwd)/docs"; do
-    if [[ -d "$candidate" && "$candidate" != "${CORE_DIR}/docs" ]]; then
-      replace_release_directory "$candidate" "${CORE_DIR}/docs"
-      break
-    fi
+  for part in deploycp deploycp-ingress; do
+    [[ -x $PACKAGE_ROOT/$part && -f $PACKAGE_ROOT/$part && ! -L $PACKAGE_ROOT/$part ]] || return 1
+    install -m 0755 -o root -g root "$PACKAGE_ROOT/$part" "$NEXT/bin/$part"
   done
-
-  for candidate in "${PACKAGE_ROOT}/assets" "$(pwd)/assets"; do
-    if [[ -d "$candidate" && "$candidate" != "${CORE_DIR}/assets" ]]; then
-      replace_release_directory "$candidate" "${CORE_DIR}/assets"
-      break
-    fi
+  for part in frontend assets docs scripts/linux; do
+    [[ -d $PACKAGE_ROOT/$part && ! -L $PACKAGE_ROOT/$part ]] || return 1
+    rm -rf -- "$NEXT/$part"
+    cp -R -- "$PACKAGE_ROOT/$part" "$NEXT/$part"
+    chown -R root:root "$NEXT/$part"
+    chmod -R go-w,a+rX "$NEXT/$part"
   done
-
-  for candidate in "${PACKAGE_ROOT}/scripts/linux" "$(pwd)/scripts/linux"; do
-    if [[ -d "$candidate" && "$candidate" != "${CORE_DIR}/scripts/linux" ]]; then
-      replace_release_directory "$candidate" "${CORE_DIR}/scripts/linux"
-      find "${CORE_DIR}/scripts/linux" -type f -name '*.sh' -exec chmod 0755 {} +
-      break
-    fi
-  done
+  find "$NEXT/scripts/linux" -type f -name '*.sh' -exec chmod 0755 {} +
+  (cd "$NEXT" && bin/deploycp --self-test)
+  sync -f "$SWAP"
 }
 
-replace_release_directory() {
-  local source="$1"
-  local target="$2"
-  local staged="${target}.new"
-  rm -rf -- "$staged"
-  mkdir -p "$staged"
-  cp -R "${source}/." "$staged/"
-  chown -R "${APP_USER}:${APP_USER}" "$staged"
-  rm -rf -- "$target"
-  mv "$staged" "$target"
+restore_release() {
+  # A loss of power can occur on either side of the exchange. Identify
+  # the old tree by device and inode before attempting a second exchange.
+  local previous
+  previous=$(cat "$SWAP/previous")
+  if [[ $(stat -c '%d:%i' "$CORE_DIR") == "$previous" ]]; then return 0; fi
+  [[ $(stat -c '%d:%i' "$NEXT") == "$previous" ]] || { echo "Previous release not found" >&2; return 1; }
+  "$NEXT/bin/deploycp" exchange-release
+  sync -f "$CORE_DIR"
+}
+
+cleanup_stage() {
+  if [[ -d "$SWAP" && ! -L "$SWAP" && $(stat -c '%u:%a' "$SWAP") == 0:700 && -f "$SWAP/managed" && ! -L "$SWAP/managed" ]] && grep -Fqx v1.2 "$SWAP/managed"; then
+    rm -rf -- "$SWAP"
+  fi
 }
 
 ensure_bundled_adminer() {
   local target="${CORE_DIR}/assets/adminer/adminer.php"
-  local tmp="${target}.tmp"
-  if [[ -f "$target" ]] && grep -q 'VERSION="5\.4\.2"' "$target"; then
-    return 0
+  local expected=f8b1cdc676d72e88d2d470dd05f2dcb7212bf6cdcf78f1eadb7fc292f4cefd39
+  if [[ ! -f "$target" || "$(sha256sum < "$target" | cut -d' ' -f1)" != "$expected" ]]; then
+    echo "Missing or unexpected bundled Adminer 5.4.2. Check the release archive." >&2
+    return 1
   fi
-  mkdir -p "$(dirname "$target")"
-  if command -v curl >/dev/null 2>&1; then
-    if curl -fsSL https://www.adminer.org/latest-en.php -o "$tmp"; then
-      mv -f "$tmp" "$target"
-      chown "${APP_USER}:${APP_USER}" "$target"
-      return 0
-    fi
-  elif command -v wget >/dev/null 2>&1; then
-    if wget -q https://www.adminer.org/latest-en.php -O "$tmp"; then
-      mv -f "$tmp" "$target"
-      chown "${APP_USER}:${APP_USER}" "$target"
-      return 0
-    fi
-  fi
-  rm -f "$tmp"
-  echo "Bundled Adminer missing. Place Adminer 5.4.2 English-only PHP at ${target} and rerun." >&2
-  return 1
 }
 
 reset_adminer_helper() {
   rm -f \
-    "${CORE_DIR}/storage/generated/adminer-helper/adminer.php" \
-    "${CORE_DIR}/storage/generated/adminer-helper/index.php" \
-    "${CORE_DIR}/storage/generated/adminer-helper/adminer-source.txt"
+    "${DATA_DIR}/generated/adminer-helper/adminer.php" \
+    "${DATA_DIR}/generated/adminer-helper/index.php" \
+    "${DATA_DIR}/generated/adminer-helper/adminer-source.txt"
 }
 
 verify_panel_http() {
   local app_port
-  app_port="$(read_env_value "${CORE_DIR}/.env" "APP_PORT")"
+  app_port="$(read_env_value "${ENV_FILE}" "APP_PORT")"
   app_port="${app_port%\"}"
   app_port="${app_port#\"}"
   [[ "$app_port" =~ ^[0-9]+$ ]] || app_port=2024
@@ -506,25 +243,75 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 1
 fi
 
-if ! stage_release_binary; then
-  echo "release binary not found in update package" >&2
-  exit 1
+require_managed_install
+install -d -m 0700 /var/lib/deploycp/updates
+key="$(printf '%s' "$CORE_DIR" | sha256sum | cut -d' ' -f1)"
+ROLLBACK_DIR="/var/lib/deploycp/updates/$key"
+exec 8>>"$ROLLBACK_DIR.lock"
+flock -n 8 || { echo "An update is already running" >&2; exit 1; }
+if [[ -f "$ROLLBACK_DIR/stage" ]]; then
+  DB="$(cat "$ROLLBACK_DIR/database")"
+  [[ "$DB" == /* && "$DB" != / ]] || exit 1
+  lock_operations "$DB"
+  echo "Found a previous update journal, completing recovery first" >&2
+  recover_update
+  cleanup_stage
+  rm -rf -- "$ROLLBACK_DIR"
+  status=/var/lib/deploycp/updater/self-update.status
+  if [[ -f "$status" ]] && grep -q '^STATE=running$' "$status"; then
+    sed -i -e 's/^STATE=.*/STATE=failed/' -e 's/^MESSAGE=.*/MESSAGE=Recovered an interrupted update. Check the installed version before retrying./' "$status"
+  fi
+  if [[ "${1:-}" != --recover-only ]]; then
+    echo "Recovery complete. Retry the update separately." >&2
+    exit 1
+  fi
+  exit 0
 fi
+if [[ "${1:-}" == --recover-only ]]; then
+  echo "No pending update"
+  exit 0
+fi
+[[ -f "$ENV_FILE" && -x "$CORE_DIR/bin/$BIN_NAME" ]] || { echo "Existing installation required" >&2; exit 1; }
+DB="$(panel_database)"
+lock_operations "$DB"
+# Enroll a pre-channel v1.2 host once, while the original release key is trusted.
+if [[ ! -e $DATA_DIR/deploycp-channel.json && ! -e $CORE_DIR/scripts/linux/deploycp-channel.json ]]; then
+  "$PACKAGE_ROOT/deploycp" release-channel enroll "$SCRIPT_DIR"
+fi
+cmp -s "$DATA_DIR/recovery-public.pem" "$SCRIPT_DIR/recovery-public.pem" || { echo "Recovery root mismatch" >&2; exit 1; }
+cmp -s "$DATA_DIR/deploycp-channel.json" "$SCRIPT_DIR/deploycp-channel.json" || { echo "Package channel mismatch" >&2; exit 1; }
+approved_repo=$("$PACKAGE_ROOT/deploycp" release-channel target "$(read_env_value "$ENV_FILE" APP_VERSION)" "$(resolved_release_version)")
+check_ingress_binary "$PACKAGE_ROOT"
+umask 022
+# Reserve space for staging, a snapshot, its restore copy and the WAL.
+size=$(du -sk "$CORE_DIR" "$PACKAGE_ROOT" | awk '{s+=$1} END{print s}')
+reserve=$(( 2 * ($(stat -c %s "$DB") / 1024 + 1) + 65536 ))
+if [[ -f $DB-wal ]]; then reserve=$((reserve + 2 * $(stat -c %s "$DB-wal") / 1024)); fi
+require_space /opt "$((size + 65536))"
+require_space "$DATA_DIR" "$reserve"
+cleanup_stage
+[[ ! -e "$SWAP" && ! -L "$SWAP" ]] || { echo "Unexpected staging directory" >&2; exit 1; }
 
-pkg_manager="$(detect_pkg_manager)"
-install_optional_packages "$pkg_manager" sudo bubblewrap util-linux
-install_db_ui_helper_packages "$pkg_manager"
-install_backup_tool_packages "$pkg_manager"
-
+# An incomplete preflight without a stage marker cannot have changed the release.
+rm -rf -- "$ROLLBACK_DIR"
+mkdir -m 0700 "$ROLLBACK_DIR"
 trap finish_update EXIT
+stage_release
+require_space "$DATA_DIR" "$reserve"
 prepare_update_rollback
-if [[ "$PANEL_WAS_ACTIVE" -eq 1 ]]; then
+if [[ -f "$ROLLBACK_DIR/active" ]]; then
   echo "Stopping DeployCP panel for update" >&2
-  systemctl stop "${SERVICE_NAME}"
+  systemctl stop "$SERVICE_NAME"
 fi
-backup_rollback_database
-mv -f "${CORE_DIR}/bin/${BIN_NAME}.new" "${CORE_DIR}/bin/${BIN_NAME}"
-stage_release_assets
+echo "Creating consistent SQLite rollback snapshot" >&2
+snapshot_sqlite "$DB" "$ROLLBACK_DIR/snapshot"
+(cd "$ROLLBACK_DIR" && sha256sum release.tar snapshot > checksums)
+record_stage applying
+# The separated controller can create SQLite journal files in this directory.
+# Create the recovery marker exclusively, without following an existing link.
+(umask 077; set -C; : > "$DB.update-pending")
+"$NEXT/bin/deploycp" exchange-release
+sync -f "$CORE_DIR"
 ensure_bundled_adminer
 reset_adminer_helper
 
@@ -534,34 +321,26 @@ if [[ ! -x "${CORE_DIR}/bin/${BIN_NAME}" ]]; then
 fi
 ensure_cli_wrapper
 
-chown "${APP_USER}:${APP_USER}" "${CORE_DIR}/bin/${BIN_NAME}"
-for release_path in frontend docs assets scripts; do
-  if [[ -e "${CORE_DIR}/${release_path}" ]]; then
-    chown -R "${APP_USER}:${APP_USER}" "${CORE_DIR}/${release_path}"
-  fi
-done
-if [[ -f "${CORE_DIR}/.env" ]]; then
-  chown "${APP_USER}:${APP_USER}" "${CORE_DIR}/.env"
-fi
-set_env_value "${CORE_DIR}/.env" "APP_VERSION" "$(resolved_release_version)"
-set_env_value "${CORE_DIR}/.env" "DEPLOYCP_REPO" "${DEPLOYCP_REPO:-saiarlen/deployCP}"
-set_env_value "${CORE_DIR}/.env" "ADMINER_URL" "http://127.0.0.1:8081"
-if ! grep -q "^ALERT_WEBHOOK_URL=" "${CORE_DIR}/.env"; then
-  printf '%s\n' "ALERT_WEBHOOK_URL=" >>"${CORE_DIR}/.env"
+version="$(resolved_release_version)"
+if [[ -n "$version" ]]; then set_env_value "$ENV_FILE" APP_VERSION "$version"; fi
+set_env_value "$ENV_FILE" DEPLOYCP_REPO "$approved_repo"
+if ! grep -q "^ALERT_WEBHOOK_URL=" "${ENV_FILE}"; then
+  printf '%s\n' "ALERT_WEBHOOK_URL=" >>"${ENV_FILE}"
 fi
 systemctl daemon-reload
 (
   cd "${CORE_DIR}"
-  DEPLOYCP_ENV_FILE="${CORE_DIR}/.env" "${CORE_DIR}/bin/${BIN_NAME}" prepare-update
+  DEPLOYCP_ENV_FILE="${ENV_FILE}" "${CORE_DIR}/bin/${BIN_NAME}" prepare-update
 )
+record_stage verifying
 systemctl start "${SERVICE_NAME}"
 systemctl is-active --quiet "${SERVICE_NAME}"
 verify_panel_http
 (
   cd "${CORE_DIR}"
-  DEPLOYCP_ENV_FILE="${CORE_DIR}/.env" "${CORE_DIR}/bin/${BIN_NAME}" verify-host
+  DEPLOYCP_ENV_FILE="${ENV_FILE}" "${CORE_DIR}/bin/${BIN_NAME}" verify-host
 )
 systemctl is-active --quiet "${SERVICE_NAME}"
 verify_panel_http
 systemctl status "${SERVICE_NAME}" --no-pager
-UPDATE_COMMITTED=1
+record_stage committed

@@ -4,20 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Error</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: { extend: { fontFamily: { sans: ["Inter", "system-ui", "-apple-system", "sans-serif"] } } }
-    }
-  </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/vendor/utilities.css">
+
   <link rel="icon" type="image/svg+xml" href="{{ deployCPFaviconURL() }}">
   <link rel="shortcut icon" href="{{ deployCPFaviconURL() }}">
   <link rel="apple-touch-icon" href="{{ deployCPFaviconURL() }}">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
-  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="/assets/vendor/lucide.min.js"></script>
 </head>
 <body class="font-sans antialiased" style="background:var(--bg);color:var(--text)">
   <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:var(--space-8)">

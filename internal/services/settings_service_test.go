@@ -1,9 +1,11 @@
 package services
 
 import (
+	"deploycp/internal/utils"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"deploycp/internal/config"
 	"deploycp/internal/models"
@@ -30,7 +32,7 @@ func testSettingsService(t *testing.T) (*SettingsService, *repositories.Reposito
 	if err := db.AutoMigrate(&models.Setting{}, &models.UserPreference{}, &models.AuditLog{}, &models.ActivityLog{}); err != nil {
 		t.Fatalf("migrate db: %v", err)
 	}
-	repos := repositories.New(db)
+	repos := repositories.New(db, "isolated-test-secret")
 	audit := NewAuditService(repos.Audit, repos.Activity)
 	return NewSettingsService(cfg, repos.Settings, repos.UserPrefs, audit), repos
 }
@@ -199,5 +201,21 @@ func TestAptInstalledPHPFPMVersionFromDpkgLine(t *testing.T) {
 		if got := aptInstalledPHPFPMVersionFromDpkgLine(tc.line); got != tc.want {
 			t.Fatalf("aptInstalledPHPFPMVersionFromDpkgLine(%q) = %q, want %q", tc.line, got, tc.want)
 		}
+	}
+}
+
+func TestPanelTimezoneIsolatedFromServerClock(t *testing.T) {
+	s, _ := testSettingsService(t)
+	t.Setenv("TZ", "UTC")
+	old := time.Local
+	defer utils.SetPanelLocation(utils.PanelLocation())
+	if err := s.ApplyTimezone("Asia/Kolkata"); err != nil {
+		t.Fatal(err)
+	}
+	if time.Local != old || time.Unix(0, 0).In(utils.PanelLocation()).Format("15:04") != "05:30" {
+		t.Fatal("timezone preference changed server clock or failed to apply")
+	}
+	if err := s.ApplyTimezone("not/valid"); err == nil || utils.PanelLocation().String() != "Asia/Kolkata" {
+		t.Fatal("failed edit changed timezone")
 	}
 }

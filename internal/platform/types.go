@@ -12,6 +12,7 @@ type ServiceDefinition struct {
 	Environment   map[string]string
 	RestartPolicy string
 	MemoryMax     string
+	CPUQuota      int
 	StdoutPath    string
 	StderrPath    string
 }

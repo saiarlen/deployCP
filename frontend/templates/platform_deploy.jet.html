@@ -1,0 +1,75 @@
+  <div class="surface p-5 mb-5">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h3 class="text-sm font-semibold">Git Deploy</h3>
+        <p class="mt-1 text-sm opacity-70">SSH repo URLs use the deploy key. Save & Deploy always saves current values first.</p>
+      </div>
+      {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.LastDeployAt }}
+      <div class="flex items-center gap-2 text-xs opacity-70">
+        <span class="badge {{ if Ops.DeployConfig.LastDeployStatus == "success" }}badge-ok{{ else }}badge-danger{{ end }}">{{ Ops.DeployConfig.LastDeployStatus }}</span>
+        <span>{{ formatTimePtr(Ops.DeployConfig.LastDeployAt) }}</span>
+      </div>
+      {{ end }}{{ end }}
+    </div>
+    <form action="{{ OpsActionBase }}/deploy-config" method="post" class="space-y-4" data-runtime-loading>
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_140px]">
+        <label class="block text-sm font-medium">Repository URL
+          <input class="field mt-2" name="repo_url" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.RepoURL }}{{ end }}" placeholder="git@github.com:org/repo.git">
+        </label>
+        <label class="block text-sm font-medium">Branch
+          <input class="field mt-2" name="branch" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.Branch }}{{ else }}main{{ end }}">
+        </label>
+      </div>
+      {{ if ManagedRestore }}
+      <p class="text-sm opacity-70">Deployments sync a clean, fast-forward checkout in htdocs. Run builds before publishing the branch.</p>
+      {{ else }}
+      <label class="block text-sm font-medium">Work Directory
+        <input class="field mt-2 font-mono text-xs" name="work_dir" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.WorkDir }}{{ else }}{{ if PlatformKind == "app" }}{{ AppWorkingDir }}{{ else }}{{ DefaultHomeDir }}/htdocs{{ end }}{{ end }}">
+      </label>
+      <label class="block text-sm font-medium">Deploy Command
+        <textarea class="field mt-2 font-mono text-xs" name="deploy_command" rows="5" placeholder="npm ci && npm run build">{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.DeployCommand }}{{ end }}</textarea>
+      </label>
+      {{ end }}
+      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+        <div class="text-sm">
+          <span class="font-medium">Deploy Key</span>
+          {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.DeployKeyPublic }}<span class="badge badge-ok ml-2">configured</span>{{ else }}<span class="badge badge-neutral ml-2">not set</span>{{ end }}{{ else }}<span class="badge badge-neutral ml-2">not set</span>{{ end }}
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button class="btn" type="submit" name="deploy_key_action" value="generate"><i data-lucide="key-round"></i> Generate Key</button>
+          {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.DeployKeyPublic }}<button class="btn platform-copy-action" type="button" data-copy-value="{{ Ops.DeployConfig.DeployKeyPublic }}" data-copy-success="Public deploy key copied"><i data-lucide="copy"></i> Copy Public Key</button>{{ end }}{{ end }}
+        </div>
+      </div>
+      {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.DeployKeyPublic }}
+      <textarea class="field font-mono text-xs" rows="2" readonly>{{ Ops.DeployConfig.DeployKeyPublic }}</textarea>
+      {{ end }}{{ end }}
+      <details class="text-sm">
+        <summary class="cursor-pointer font-medium opacity-80">Rotate private key</summary>
+        <textarea class="field mt-2 font-mono text-xs" name="deploy_key_private" rows="4" placeholder="Paste a replacement private key only when rotating"></textarea>
+      </details>
+      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+        {{ if !ManagedRestore || PlatformKind == "app" || (isset(LinkedApp) && LinkedApp != nil && LinkedApp.ServiceName != "") }}
+        <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" name="restart_after_deploy" {{ if !Ops.DeployConfig || Ops.DeployConfig.RestartAfterDeploy }}checked{{ end }}> Restart runtime after deploy</label>
+        {{ end }}
+        <div class="flex flex-wrap gap-2">
+        {{ if !ManagedRestore || PlatformKind == "app" || (isset(LinkedApp) && LinkedApp != nil && LinkedApp.ServiceName != "") }}
+          <button class="btn" formaction="{{ OpsActionBase }}/runtime-restart" type="submit" data-loading-label="Restarting..."><i data-lucide="refresh-cw"></i> Restart Runtime</button>
+        {{ end }}
+          <button class="btn" type="submit" data-loading-label="Saving..."><i data-lucide="save"></i> Save Config</button>
+          <button class="btn btn-primary" type="submit" name="deploy_config_action" value="save_deploy" data-loading-label="Saving & deploying..."><i data-lucide="git-pull-request-arrow"></i> Save & Deploy</button>
+        </div>
+      </div>
+    </form>
+    {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.LastDeployAt }}
+    {{ if Ops.DeployConfig.LastDeployMessage }}
+    <div class="mt-3 rounded-md border border-[var(--border)] p-3">
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span class="font-semibold uppercase text-[var(--text-muted)]">Last Deploy Output</span>
+        <span class="opacity-70"><span class="badge {{ if Ops.DeployConfig.LastDeployStatus == "success" }}badge-ok{{ else }}badge-danger{{ end }}">{{ Ops.DeployConfig.LastDeployStatus }}</span> {{ formatTimePtr(Ops.DeployConfig.LastDeployAt) }}</span>
+      </div>
+      <pre class="max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">{{ Ops.DeployConfig.LastDeployMessage }}</pre>
+    </div>
+    {{ end }}
+    {{ end }}{{ end }}
+  </div>

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ if Approval }}Confirm identity{{ else }}Two-factor authentication{{ end }} · DeployCP</title>
+  <link rel="stylesheet" href="/assets/css/app.css">
+  <style>
+    body {margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--font)}
+    main {max-width:31rem;margin:clamp(1rem,7vh,5rem) auto;padding:1rem}
+    section {padding:clamp(1rem,5vw,2rem)}
+    h1 {font-size:1.25rem;margin:0}
+    p {color:var(--text-sec);margin:0.6rem 0 1rem}
+    code {display:block;overflow-wrap:anywhere;font-family:var(--mono);font-size:0.875rem}
+    img {display:block;max-width:100%;margin:1rem auto;border:12px solid white;border-radius:8px}
+    .keys {background:var(--bg-subtle);border-radius:8px;padding:1rem;margin-bottom:1rem;line-height:1.9}
+    .field {margin:0.4rem 0 1rem}
+    .actions {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+  </style>
+</head>
+<body class="{{ if Theme == "light" }}light-theme{{ end }}">
+  <main>
+    <section class="surface">
+      {{ if Approval }}
+      <h1>Confirm database access</h1>
+      <p>Verify your panel credentials to open permitted database tools on this device for 10 minutes.</p>
+      {{ if Message != "" }}<p role="alert">{{ Message }}</p>{{ end }}
+      <form method="post" action="/profile/database-approval">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <input type="hidden" name="target" value="{{ Target }}">
+        <label>Panel password
+          <input class="field" name="password" type="password" required autocomplete="current-password">
+        </label>
+        {{ if FactorEnabled }}
+        <label>Authenticator or recovery code
+          <input class="field" name="code" required maxlength="32" autocomplete="one-time-code">
+        </label>
+        {{ end }}
+        <div class="actions">
+          <button class="btn btn-primary" type="submit">Continue</button>
+          <a href="/platforms" class="btn">Cancel</a>
+        </div>
+      </form>
+      {{ else if len(Codes) > 0 }}
+      <h1>Save your recovery codes</h1>
+      <p>Two-factor authentication is on. Store these codes somewhere safe. Each works once and this list is shown only now.</p>
+      <div class="keys">{{ range _, code := Codes }}<code>{{ code }}</code>{{ end }}</div>
+      <a class="btn btn-primary" href="/profile">I saved my codes</a>
+      {{ else }}
+      <h1>Connect your authenticator</h1>
+      <p>Scan this QR code or enter the setup key in your authenticator app. Finish within 10 minutes.</p>
+      <img alt="Authenticator setup QR code" src="data:image/png;base64,{{ QR }}">
+      <code class="keys">{{ Secret }}</code>
+      <form action="/profile/factor/confirm" method="post">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <input type="hidden" name="ticket" value="{{ Ticket }}">
+        <label>Six-digit code
+          <input class="field" name="code" inputmode="numeric" required pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+        </label>
+        <div class="actions">
+          <button class="btn btn-primary" type="submit">Verify and enable</button>
+          <a href="/profile" class="btn">Cancel</a>
+        </div>
+      </form>
+      {{ end }}
+    </section>
+  </main>
+</body>
+</html>

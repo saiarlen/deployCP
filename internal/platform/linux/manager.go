@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/platform"
 	"deploycp/internal/restrictedtransfer"
 	"deploycp/internal/system"
@@ -62,6 +65,10 @@ func (m *serviceManager) Install(ctx context.Context, def platform.ServiceDefini
 }
 
 func (m *serviceManager) Start(ctx context.Context, name string) error {
+	if m.cfg.App.Separated {
+		_, err := hostops.Call(ctx, hostops.Request{Operation: "start", Unit: strings.TrimSuffix(name, ".service")}, nil)
+		return err
+	}
 	_, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"start", name}, Timeout: 15 * time.Second, AuditAction: "service.start"})
 	if err == nil {
 		return nil
@@ -74,22 +81,55 @@ func (m *serviceManager) Start(ctx context.Context, name string) error {
 	return fmt.Errorf("%w\n%s", err, detail)
 }
 func (m *serviceManager) Stop(ctx context.Context, name string) error {
+	if m.cfg.App.Separated {
+		_, err := hostops.Call(ctx, hostops.Request{Operation: "stop", Unit: strings.TrimSuffix(name, ".service")}, nil)
+		return err
+	}
 	_, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"stop", name}, Timeout: 15 * time.Second, AuditAction: "service.stop"})
 	return err
 }
 func (m *serviceManager) Restart(ctx context.Context, name string) error {
+	if m.cfg.App.Separated {
+		_, err := hostops.Call(ctx, hostops.Request{Operation: "restart", Unit: strings.TrimSuffix(name, ".service")}, nil)
+		return err
+	}
 	_, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"restart", name}, Timeout: 20 * time.Second, AuditAction: "service.restart"})
 	return err
 }
 func (m *serviceManager) Enable(ctx context.Context, name string) error {
+	if m.cfg.App.Separated {
+		_, err := hostops.Call(ctx, hostops.Request{Operation: "enable", Unit: strings.TrimSuffix(name, ".service")}, nil)
+		return err
+	}
 	_, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"enable", name}, Timeout: 10 * time.Second, AuditAction: "service.enable"})
 	return err
 }
 func (m *serviceManager) Disable(ctx context.Context, name string) error {
+	if m.cfg.App.Separated {
+		_, err := hostops.Call(ctx, hostops.Request{Operation: "disable", Unit: strings.TrimSuffix(name, ".service")}, nil)
+		return err
+	}
 	_, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"disable", name}, Timeout: 10 * time.Second, AuditAction: "service.disable"})
 	return err
 }
 func (m *serviceManager) Status(ctx context.Context, name string) (platform.ServiceStatus, error) {
+	if m.cfg.App.Separated {
+		data, err := hostops.Call(ctx, hostops.Request{Operation: "status", Unit: strings.TrimSuffix(name, ".service")}, nil)
+		result := platform.ServiceStatus{Name: name, RawOutput: data}
+		for _, line := range strings.Split(data, "\n") {
+			switch line {
+			case "ActiveState=active":
+				result.Active = true
+			case "UnitFileState=enabled":
+				result.Enabled = true
+			default:
+				if strings.HasPrefix(line, "SubState=") {
+					result.SubState = strings.TrimPrefix(line, "SubState=")
+				}
+			}
+		}
+		return result, err
+	}
 	res, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"is-active", name}, Timeout: 5 * time.Second})
 	if err != nil {
 		return platform.ServiceStatus{Name: name, Active: false, RawOutput: strings.TrimSpace(res.Stdout + res.Stderr)}, nil
@@ -104,6 +144,9 @@ func (m *serviceManager) Status(ctx context.Context, name string) (platform.Serv
 func (m *serviceManager) Logs(ctx context.Context, name string, lines int) (string, error) {
 	if lines <= 0 {
 		lines = 200
+	}
+	if m.cfg.App.Separated {
+		return hostops.Call(ctx, hostops.Request{Operation: "logs", Unit: strings.TrimSuffix(name, ".service"), Lines: lines}, nil)
 	}
 	res, err := m.runner.Run(ctx, system.CommandRequest{Binary: "/bin/journalctl", Args: []string{"-u", name, "-n", fmt.Sprintf("%d", lines), "--no-pager"}, Timeout: 8 * time.Second})
 	if err != nil {
@@ -166,6 +209,9 @@ func renderUnit(def platform.ServiceDefinition) string {
 	builder.WriteString("RestartSec=5\n")
 	builder.WriteString("KillMode=control-group\n")
 	builder.WriteString("LimitNOFILE=50000\n")
+	if def.CPUQuota > 0 {
+		builder.WriteString(fmt.Sprintf("CPUQuota=%d%%\n", def.CPUQuota))
+	}
 	if strings.TrimSpace(def.MemoryMax) != "" {
 		builder.WriteString(fmt.Sprintf("MemoryMax=%s\n", strings.TrimSpace(def.MemoryMax)))
 	}
@@ -671,18 +717,22 @@ func (u *userManager) Create(ctx context.Context, spec platform.SiteUserSpec) (i
 	// so SSH and the login shell can reach the home directory.
 	ensureParentTraversable(spec.HomeDir)
 	_, lookupErr := u.runner.Run(ctx, system.CommandRequest{
-		Binary:      "/usr/sbin/id",
+		Binary:      "/usr/bin/id",
 		Args:        []string{"-u", spec.Username},
 		Timeout:     5 * time.Second,
 		AuditAction: "site_user.lookup",
 	})
+	ownerMode := u.cfg.Security.SiteRunAsOwner
+	if lookupErr == nil && ownerMode {
+		return 0, 0, errors.New("site username is already an operating system account")
+	}
 	if lookupErr != nil {
 		if _, err := u.runner.Run(ctx, system.CommandRequest{
 			Binary:      "/usr/sbin/useradd",
 			Args:        []string{"-M", "-d", spec.HomeDir, "-s", spec.ShellPath, spec.Username},
 			Timeout:     20 * time.Second,
 			AuditAction: "site_user.create",
-		}); err != nil && !strings.Contains(strings.ToLower(err.Error()), "already exists") {
+		}); err != nil && (ownerMode || !strings.Contains(strings.ToLower(err.Error()), "already exists")) {
 			return 0, 0, err
 		}
 	}
@@ -694,6 +744,18 @@ func (u *userManager) Create(ctx context.Context, spec platform.SiteUserSpec) (i
 	}
 	if _, err := u.runner.Run(ctx, system.CommandRequest{Binary: "/bin/chmod", Args: []string{"755", spec.HomeDir}, Timeout: 5 * time.Second, AuditAction: "site_user.home.chmod"}); err != nil {
 		return 0, 0, err
+	}
+	if ownerMode {
+		account, err := user.Lookup(spec.Username)
+		if err != nil {
+			return 0, 0, err
+		}
+		uid, e1 := strconv.Atoi(account.Uid)
+		gid, e2 := strconv.Atoi(account.Gid)
+		if e1 != nil || e2 != nil || uid <= 0 || gid <= 0 {
+			return 0, 0, errors.New("invalid new site account")
+		}
+		return uid, gid, nil
 	}
 	return 0, 0, nil
 }

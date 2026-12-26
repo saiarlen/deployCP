@@ -1,0 +1,323 @@
+# Sourced by the fresh installer and embedded in the panel for additions.
+# Keep this file independent of the full host installer.
+profile_select() {
+  case "$1" in
+    minimal) components=() ;;
+    php|mariadb|postgres|redis|ftp|varnish) components=("$1") ;;
+    standard) components=(php mariadb) ;;
+    full) components=(php mariadb postgres redis ftp varnish) ;;
+    custom)
+      [[ "${2:-}" =~ ^(php|mariadb|postgres|redis|ftp|varnish)(,(php|mariadb|postgres|redis|ftp|varnish))*$ ]] || {
+        echo "Set DEPLOYCP_COMPONENTS to comma-separated component names" >&2
+        return 2
+      }
+      IFS=, read -ra components <<< "$2"
+      ;;
+    *) echo "Unknown installation profile" >&2; return 2 ;;
+  esac
+}
+
+profile_has() {
+  local item
+  for item in "${components[@]}"; do
+    [[ "$item" != "$1" ]] || return 0
+  done
+  return 1
+}
+
+profile_package() {
+  case "$1:$2" in
+    *:php) echo php-fpm ;;
+    zypper:mariadb|pacman:mariadb) echo mariadb ;;
+    *:mariadb) echo mariadb-server ;;
+    dnf:postgres|yum:postgres|zypper:postgres) echo postgresql-server ;;
+    *:postgres) echo postgresql ;;
+    apt:redis) echo redis-server ;;
+    *:redis) echo redis ;;
+    apt:ftp) echo proftpd-basic ;;
+    *:ftp) echo proftpd ;;
+    *:varnish) echo varnish ;;
+    *) return 2 ;;
+  esac
+}
+
+profile_unit() {
+  case "$1" in
+    php) echo 'php([0-9]+([.][0-9]+)?-php)?([0-9]+[.][0-9]+)?-fpm' ;;
+    mariadb) echo 'mariadb|mysql|mysqld' ;;
+    postgres) echo 'postgresql(-[0-9]+)?' ;;
+    redis) echo 'redis-server|redis' ;;
+    ftp) echo 'proftpd|proftpd-basic' ;;
+    varnish) echo 'varnish' ;;
+    *) return 2 ;;
+  esac
+}
+
+profile_present() {
+  local pattern
+  pattern="$(profile_unit "$1")"
+  grep -Eq "^($pattern)\.service[[:space:]]" <<< "$units"
+}
+
+profile_missing() {
+  local item
+  missing=()
+  for item in "${components[@]}"; do
+    profile_present "$item" || missing+=("$item")
+  done
+}
+
+# Disabled services are preserved. Refuse to treat a broken unit as healthy.
+profile_review() {
+  local item pattern unit state tool_missing
+  for item in "${components[@]}"; do
+    profile_present "$item" || continue
+    pattern="$(profile_unit "$item")"
+    read -r unit state _ < <(awk -v pattern="^($pattern)[.]service$" '$1 ~ pattern {print; exit}' <<< "$units")
+    case "$state" in
+      disabled|masked*) echo "$item is $state. Its current state will be preserved."; continue ;;
+    esac
+    if ! systemctl is-active --quiet "$unit"; then
+      echo "BLOCK $item has an inactive installed service. Review its status."
+    fi
+    tool_missing=false
+    case "$item" in
+      php) php -r 'exit(extension_loaded("mysqli") && extension_loaded("pdo_pgsql") ? 0 : 1);' >/dev/null 2>&1 || tool_missing=true ;;
+      mariadb) command -v mariadb-dump >/dev/null || command -v mysqldump >/dev/null || tool_missing=true ;;
+      postgres) command -v pg_dump >/dev/null || tool_missing=true ;;
+      ftp) grep -Fxq 'TLSRequired on' /etc/proftpd/conf.d/deploycp-tls.conf 2>/dev/null || tool_missing=true ;;
+      varnish) [[ -f /etc/varnish/deploycp.d/deploycp.vcl ]] || tool_missing=true ;;
+    esac
+    if [[ $tool_missing == true ]]; then echo "BLOCK $item needs attention. Check client tools, extensions or managed configuration."; fi
+  done
+}
+
+# For dashboards, the caller supplies only validated component identifiers.
+# Preserve installed services even when inactive or deliberately disabled.
+profile_expand() {
+  local target="$1" expected="$2" manager="" item pkg unit pattern
+  local units packages=() components=() missing=() added=()
+  local VARNISH_CONFIG_DIR=/etc/varnish/deploycp.d VARNISH_MAIN_VCL=/etc/varnish/default.vcl
+  local VARNISH_INCLUDE_VCL="$VARNISH_CONFIG_DIR/deploycp.vcl"
+  case "$target" in standard|full|php|mariadb|postgres|redis|ftp|varnish) ;; *) return 2 ;; esac
+  profile_select "$target"
+  units="$(systemctl list-unit-files --type=service --no-legend --no-pager)"
+  [[ -n "$units" ]] || { echo "Service inventory unavailable"; return 1; }
+  profile_missing
+  [[ "${missing[*]}" == "$expected" ]] || { echo "Inventory changed. Refresh the preview."; return 1; }
+  [[ ${#missing[@]} -gt 0 ]] || return 0
+  local review free
+  review="$(profile_review)"
+  if grep -q '^BLOCK ' <<< "$review"; then echo "$review"; return 1; fi
+  free=$(df -Pk /var | awk 'END {print $4}')
+  [[ "$free" =~ ^[0-9]+$ && "$free" -ge 262144 ]] || { echo "Insufficient package staging space"; return 1; }
+  for pkg in apt-get dnf yum zypper pacman; do
+    if command -v "$pkg" >/dev/null; then manager="${pkg%-get}"; break; fi
+  done
+  [[ -n "$manager" ]] || { echo "No supported package manager"; return 1; }
+  for item in "${missing[@]}"; do
+    case "$item" in
+      mariadb) [[ ! -d /var/lib/mysql/mysql ]] && ! command -v mysqld >/dev/null || { echo "Existing SQL data or service needs review"; return 1; } ;;
+      postgres) ! compgen -G '/var/lib/postgresql/*/main/PG_VERSION' >/dev/null && [[ ! -f /var/lib/pgsql/data/PG_VERSION ]] || { echo "Existing PostgreSQL data needs review"; return 1; } ;;
+      varnish)
+        if [[ -e "$VARNISH_MAIN_VCL" || -L "$VARNISH_MAIN_VCL" || -e "$VARNISH_INCLUDE_VCL" ]]; then
+          echo "Existing Varnish configuration needs review before installation"
+          return 1
+        fi ;;
+      php)
+        case "$manager" in
+          apt) packages+=(php-cli php-mysql php-pgsql) ;;
+          dnf|yum) packages+=(php-cli php-mysqlnd php-pgsql) ;;
+          zypper) packages+=(php8-cli php8-mysql php8-pgsql) ;;
+          pacman) packages+=(php php-pgsql) ;;
+        esac ;;
+    esac
+    packages+=("$(profile_package "$manager" "$item")")
+  done
+  case "$manager" in
+    apt)
+      if [[ " $expected " == *" ftp "* ]]; then packages+=(proftpd-mod-crypto); fi
+      apt-get update
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-upgrade "${packages[@]}" ;;
+    dnf|yum) "$manager" install -y "${packages[@]}" ;;
+    zypper) zypper --non-interactive install --no-force-resolution "${packages[@]}" ;;
+    pacman) pacman -S --needed --noconfirm "${packages[@]}" ;;
+  esac
+  systemctl daemon-reload
+  units="$(systemctl list-unit-files --type=service --no-legend --no-pager)"
+  for item in "${missing[@]}"; do
+    pattern="$(profile_unit "$item")"
+    unit="$(awk -v pattern="^($pattern)[.]service$" '$1 ~ pattern {print $1; exit}' <<< "$units")"
+    [[ -n "$unit" ]] || { echo "No service unit found for $item"; return 1; }
+    if [[ "$item" == postgres && ! -f /var/lib/pgsql/data/PG_VERSION ]] && command -v postgresql-setup >/dev/null; then
+      postgresql-setup --initdb
+    fi
+    if [[ "$item" == mariadb && ! -d /var/lib/mysql/mysql ]] && command -v mariadb-install-db >/dev/null; then
+      mariadb-install-db --user=mysql
+    fi
+    if [[ "$item" == varnish && -f "$VARNISH_MAIN_VCL" ]]; then
+      # Only the just-installed distribution configuration is eligible.
+      (umask 022; ensure_varnish_integration)
+      configure_new_varnish_shutdown "$manager"
+      varnishd -C -f "$VARNISH_MAIN_VCL" >/dev/null 2>&1 || {
+        echo "Varnish configuration failed validation"
+        cp -p "${VARNISH_MAIN_VCL}.deploycp.bak" "$VARNISH_MAIN_VCL"
+        return 1
+      }
+      systemctl restart "$unit"
+    fi
+    if [[ $item == ftp ]]; then configure_managed_ftps; fi
+    systemctl enable --now "$unit"
+    added+=("$unit")
+  done
+  # Type=simple can report active briefly even if the new daemon exits at startup.
+  sleep 2
+  for unit in "${added[@]}"; do
+    systemctl is-active --quiet "$unit" || { echo "$unit did not stay active"; return 1; }
+  done
+}
+
+# Debian's foreground manager reports status 64 if systemd signals its child
+# at the same time. Let the manager stop its own children. The final timeout
+# still covers the entire cgroup. Never replace an operator's unit or drop-ins.
+configure_new_varnish_shutdown() {
+  local dir=/etc/systemd/system/varnish.service.d unit=varnish.service fragment
+  [[ $1 == apt && ! -e $dir && ! -L $dir ]] || return 0
+  fragment=$(systemctl show "$unit" -p FragmentPath --value) || return 0
+  case "$fragment" in
+    /lib/systemd/system/varnish.service|/usr/lib/systemd/system/varnish.service) ;;
+    *) return 0 ;;
+  esac
+  [[ $(systemctl show "$unit" -p Type --value) == simple &&
+     $(systemctl show "$unit" -p KillMode --value) == control-group &&
+     -z $(systemctl show "$unit" -p DropInPaths --value) ]] || return 0
+  grep -q '^ExecStart=/usr/sbin/varnishd ' "$fragment" || return 0
+  (
+    umask 022
+    mkdir "$dir"
+    printf '[Service]\nKillMode=mixed\n' >"$dir/50-deploycp.conf"
+  )
+  systemctl daemon-reload
+}
+
+ensure_varnish_integration() {
+  mkdir -p "$VARNISH_CONFIG_DIR"
+  if [[ ! -f "$VARNISH_INCLUDE_VCL" ]]; then
+    cat >"$VARNISH_INCLUDE_VCL" <<'EOF'
+sub deploycp_recv {
+}
+
+sub deploycp_backend_response {
+}
+EOF
+  fi
+  if [[ ! -f "$VARNISH_MAIN_VCL" ]]; then
+    return
+  fi
+  if [[ ! -f "${VARNISH_MAIN_VCL}.deploycp.bak" ]]; then
+    cp "$VARNISH_MAIN_VCL" "${VARNISH_MAIN_VCL}.deploycp.bak"
+  fi
+  if ! grep -Fq "$VARNISH_INCLUDE_VCL" "$VARNISH_MAIN_VCL"; then
+    awk -v include_line="include \"${VARNISH_INCLUDE_VCL}\";" '
+      BEGIN { inserted=0 }
+      {
+        print
+        if (!inserted && $0 ~ /^vcl[[:space:]]+[0-9.]+;/) {
+          print include_line
+          inserted=1
+        }
+      }
+      END {
+        if (!inserted) print include_line
+      }
+    ' "$VARNISH_MAIN_VCL" >"${VARNISH_MAIN_VCL}.tmp"
+    mv "${VARNISH_MAIN_VCL}.tmp" "$VARNISH_MAIN_VCL"
+  fi
+  if ! grep -Fq "call deploycp_recv;" "$VARNISH_MAIN_VCL"; then
+    awk '
+      BEGIN { in_recv=0; injected=0 }
+      {
+        if ($0 ~ /^sub[[:space:]]+vcl_recv[[:space:]]*\{/) {
+          print
+          in_recv=1
+          next
+        }
+        if (in_recv && $0 ~ /^[[:space:]]*\}/) {
+          print "    call deploycp_recv;"
+          print
+          in_recv=0
+          injected=1
+          next
+        }
+        print
+      }
+      END {
+        if (!injected) {
+          print ""
+          print "sub vcl_recv {"
+          print "    call deploycp_recv;"
+          print "}"
+        }
+      }
+    ' "$VARNISH_MAIN_VCL" >"${VARNISH_MAIN_VCL}.tmp"
+    mv "${VARNISH_MAIN_VCL}.tmp" "$VARNISH_MAIN_VCL"
+  fi
+  if ! grep -Fq "call deploycp_backend_response;" "$VARNISH_MAIN_VCL"; then
+    awk '
+      BEGIN { in_backend=0; injected=0 }
+      {
+        if ($0 ~ /^sub[[:space:]]+vcl_backend_response[[:space:]]*\{/) {
+          print
+          in_backend=1
+          next
+        }
+        if (in_backend && $0 ~ /^[[:space:]]*\}/) {
+          print "    call deploycp_backend_response;"
+          print
+          in_backend=0
+          injected=1
+          next
+        }
+        print
+      }
+      END {
+        if (!injected) {
+          print ""
+          print "sub vcl_backend_response {"
+          print "    call deploycp_backend_response;"
+          print "}"
+        }
+      }
+    ' "$VARNISH_MAIN_VCL" >"${VARNISH_MAIN_VCL}.tmp"
+    mv "${VARNISH_MAIN_VCL}.tmp" "$VARNISH_MAIN_VCL"
+  fi
+}
+
+# A missing TLS module must never silently enable plaintext transfers.
+configure_managed_ftps() {
+  local dir=/etc/deploycp/ftps target=/etc/proftpd/conf.d/deploycp-tls.conf
+  [[ -d /etc/proftpd/conf.d && ! -L /etc/proftpd/conf.d && ! -L $dir ]] || return 1
+  install -d -m 0700 -o root -g root "$dir"
+  if [[ ! -e $dir/server.key && ! -e $dir/server.crt ]]; then
+    openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj '/CN=DeployCP FTPS' \
+      -keyout "$dir/server.key" -out "$dir/server.crt" 2>/dev/null
+  fi
+  [[ -s $dir/server.key && -s $dir/server.crt ]] || return 1
+  if [[ ! -e $target && ! -L $target ]]; then
+    (umask 022; set -C; cat >"$target" <<'FTPS'
+<IfModule !mod_tls.c>
+  LoadModule mod_tls.c
+</IfModule>
+TLSEngine on
+TLSRequired on
+TLSProtocol TLSv1.2 TLSv1.3
+TLSRSACertificateFile /etc/deploycp/ftps/server.crt
+TLSRSACertificateKeyFile /etc/deploycp/ftps/server.key
+FTPS
+    )
+  fi
+  if ! grep -Fxq 'TLSRequired on' "$target" || ! /usr/sbin/proftpd -t || ! systemctl reload-or-restart proftpd; then
+    systemctl stop proftpd
+    return 1
+  fi
+}

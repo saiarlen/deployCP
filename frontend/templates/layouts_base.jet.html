@@ -4,30 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ Title }} - {{ AppName }}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ["Inter", "Plus Jakarta Sans", "system-ui", "-apple-system", "sans-serif"],
-            mono: ["JetBrains Mono", "Fira Code", "Consolas", "monospace"]
-          }
-        }
-      }
-    }
-  </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/vendor/utilities.css">
+
   <link rel="icon" type="image/svg+xml" href="{{ deployCPFaviconURL() }}">
   <link rel="shortcut icon" href="{{ deployCPFaviconURL() }}">
   <link rel="apple-touch-icon" href="{{ deployCPFaviconURL() }}">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/notyf@3/notyf.min.css">
+  <link rel="stylesheet" href="/assets/vendor/notyf.min.css">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
-  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/notyf@3/notyf.min.js"></script>
-  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="/assets/vendor/jquery.min.js"></script>
+  <script src="/assets/vendor/notyf.min.js"></script>
+  <script src="/assets/vendor/lucide.min.js"></script>
 </head>
 <body class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}">
   <div id="ui-root" class="app-shell">
@@ -74,7 +60,7 @@
 
           {{ if AuthUser }}
           <div class="nav-user" id="nav-user">
-            <button id="user-toggle" type="button" class="nav-user-btn">
+            <button id="user-toggle" type="button" class="nav-user-btn" aria-expanded="false" aria-controls="user-dropdown">
               <span class="nav-user-avatar">
                 <i data-lucide="user"></i>
               </span>
@@ -100,8 +86,8 @@
           </div>
           {{ end }}
 
-          <button id="mobile-toggle" type="button" class="nav-icon-btn nav-mobile-btn" aria-label="Menu">
-            <i data-lucide="menu" style="width:16px;height:16px"></i>
+          <button id="mobile-toggle" type="button" class="nav-icon-btn nav-mobile-btn" aria-label="Menu" aria-expanded="false" aria-controls="mobile-menu">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
           </button>
         </div>
       </div>
@@ -186,23 +172,28 @@
   </div>
 
   <script>
-    $(function () {
-      if (typeof lucide !== 'undefined') lucide.createIcons();
-
-      $('#user-toggle').on('click', function (e) {
-        e.stopPropagation();
-        $('#user-dropdown').toggleClass('hidden');
+    document.querySelectorAll('.app-nav button[aria-controls]').forEach(function (button) {
+      var menu = document.getElementById(button.getAttribute('aria-controls'));
+      function show(open) {
+        menu.classList.toggle('hidden', !open);
+        button.setAttribute('aria-expanded', String(open));
+      }
+      button.addEventListener('click', function () {
+        show(menu.classList.contains('hidden'));
       });
-      $(document).on('click', function (e) {
-        if (!$(e.target).closest('#nav-user').length) {
-          $('#user-dropdown').addClass('hidden');
+      document.addEventListener('click', function (event) {
+        if (!button.contains(event.target) && !menu.contains(event.target)) show(false);
+      });
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && !menu.classList.contains('hidden')) {
+          show(false);
+          button.focus();
         }
       });
-      $('#mobile-toggle').on('click', function () {
-        $('#mobile-menu').toggleClass('hidden');
-        if (typeof lucide !== 'undefined') lucide.createIcons();
-      });
+    });
 
+    $(function () {
+      if (typeof lucide !== 'undefined') lucide.createIcons();
       var $flash = $('#app-flash');
       if ($flash.length) {
         var msg = String($flash.data('flash') || '').trim();
@@ -234,7 +225,8 @@
       var pendingInputExpected = '';
 
       function getSubmitterFromEvent(e) {
-        return e.originalEvent && e.originalEvent.submitter ? e.originalEvent.submitter : document.activeElement;
+        var button = e.originalEvent && e.originalEvent.submitter || document.activeElement;
+        return button && button.form === e.target && (button.type === 'submit' || button.type === 'image') ? button : null;
       }
 
       function isDangerAction(action) {

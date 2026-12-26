@@ -3,11 +3,13 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/joho/godotenv"
 )
@@ -23,6 +25,9 @@ type Config struct {
 }
 
 type AppConfig struct {
+	panelURL    *atomic.Pointer[string]
+	Separated   bool // Set only for the restricted HTTP controller and platform CLI worker.
+	PanelRunAs  string
 	Name        string
 	Env         string
 	Host        string
@@ -37,8 +42,15 @@ type DatabaseConfig struct {
 }
 
 type SecurityConfig struct {
+	SiteRunAsOwner       bool
 	SessionSecret        string
+	DataSecret           string
 	SessionCookieName    string
+	SessionHours         int
+	SetupTokenRequired   bool
+	RequireHTTPS         bool
+	TrustedProxies       []string
+	CheckProxy           bool
 	SessionSecureCookies string
 	CSRFEnabled          bool
 	LoginRateLimitPerMin int
@@ -72,6 +84,7 @@ type PathsConfig struct {
 
 type IntegrationConfig struct {
 	AdminerURL          string
+	AdminerRunAs        string
 	RedisInfoTimeoutSec int
 	AlertWebhookURL     string
 }
@@ -107,23 +120,65 @@ type ManagedConfig struct {
 }
 
 func Load() (*Config, error) {
-	loadEnvFiles()
+	cfg, err := Read()
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.prepareDirectories(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// Read resolves configuration without provisioning any directories.
+func Read() (*Config, error) {
+	if err := loadEnvFiles(); err != nil {
+		return nil, err
+	}
+	proxyList, configured := os.LookupEnv("PANEL_TRUSTED_PROXIES")
+	requireHTTPS := getEnvBool("PANEL_REQUIRE_HTTPS", false)
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("SITE_RUN_AS_OWNER"))) {
+	case "", "0", "1", "on", "off", "true", "false", "yes", "no":
+	default:
+		return nil, errors.New("invalid SITE_RUN_AS_OWNER setting")
+	}
+	var proxies []string
+	for _, raw := range strings.Split(proxyList, ",") {
+		addr := strings.TrimSpace(raw)
+		if addr == "" {
+			continue
+		}
+		if net.ParseIP(addr) == nil {
+			if _, _, err := net.ParseCIDR(addr); err != nil {
+				return nil, fmt.Errorf("invalid PANEL_TRUSTED_PROXIES entry %q", addr)
+			}
+		}
+		proxies = append(proxies, addr)
+	}
 
 	cfg := &Config{
 		App: AppConfig{
+			PanelRunAs:  os.Getenv("PANEL_RUN_AS"),
 			Name:        getEnv("APP_NAME", "DeployCP"),
 			Env:         getEnv("APP_ENV", "development"),
-			Host:        getEnv("APP_HOST", "0.0.0.0"),
+			Host:        getEnv("APP_HOST", "127.0.0.1"),
 			Port:        getEnvInt("APP_PORT", 2024),
 			BaseURL:     getEnv("APP_BASE_URL", "http://localhost:2024"),
-			Version:     getEnv("APP_VERSION", ""),
+			Version:     getEnv("APP_VERSION", "v1.2.0"),
 			ReleaseRepo: getEnv("DEPLOYCP_REPO", "saiarlen/deployCP"),
 		},
 		Database: DatabaseConfig{
 			SQLitePath: getEnv("SQLITE_PATH", "./storage/db/deploycp.sqlite"),
 		},
 		Security: SecurityConfig{
+			SiteRunAsOwner:       getEnvBool("SITE_RUN_AS_OWNER", false),
+			DataSecret:           os.Getenv("DATA_SECRET"),
 			SessionSecret:        getEnv("SESSION_SECRET", "change-me-in-production-now"),
+			SetupTokenRequired:   getEnvBool("SETUP_TOKEN_REQUIRED", false),
+			RequireHTTPS:         requireHTTPS,
+			CheckProxy:           configured || requireHTTPS,
+			TrustedProxies:       proxies,
+			SessionHours:         getEnvInt("SESSION_HOURS", 24),
 			SessionCookieName:    getEnv("SESSION_COOKIE_NAME", "deploycp_session"),
 			SessionSecureCookies: normalizeSecureCookieMode(getEnv("SESSION_SECURE_COOKIES", "auto")),
 			CSRFEnabled:          getEnvBool("CSRF_ENABLED", true),
@@ -134,6 +189,7 @@ func Load() (*Config, error) {
 		},
 		Paths: defaultPaths(),
 		Integrations: IntegrationConfig{
+			AdminerRunAs:        getEnv("ADMINER_RUN_AS", ""),
 			AdminerURL:          getEnv("ADMINER_URL", "http://127.0.0.1:8081"),
 			RedisInfoTimeoutSec: getEnvInt("REDIS_INFO_TIMEOUT_SEC", 3),
 			AlertWebhookURL:     getEnv("ALERT_WEBHOOK_URL", ""),
@@ -196,13 +252,24 @@ func Load() (*Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	if err := cfg.prepareDirectories(); err != nil {
-		return nil, err
-	}
 	return cfg, nil
 }
 
-func loadEnvFiles() {
+func loadEnvFiles() error {
+	// Installed root commands never inherit a working directory's .env.
+	// systemd supplies configuration to the unprivileged controller.
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if exe == "/opt/deploycp/bin/deploycp" {
+		if os.Geteuid() == 0 {
+			if godotenv.Overload("/etc/deploycp/config.env") != nil {
+				return errors.New("cannot load /etc/deploycp/config.env")
+			}
+		}
+		return nil
+	}
 	candidates := make([]string, 0, 4)
 	if explicit := strings.TrimSpace(os.Getenv("DEPLOYCP_ENV_FILE")); explicit != "" {
 		candidates = append(candidates, explicit)
@@ -229,6 +296,7 @@ func loadEnvFiles() {
 			_ = godotenv.Overload(candidate)
 		}
 	}
+	return nil
 }
 
 // applyDryrunPaths redirects system paths to local storage so dryrun mode
@@ -277,10 +345,40 @@ func normalizeSecureCookieMode(raw string) string {
 	}
 }
 
+// StorageKey preserves existing ciphertext on upgrades that predate DATA_SECRET.
+// Rotating the login key is safe after the original key has been pinned here.
+func (s SecurityConfig) StorageKey() string {
+	if s.DataSecret != "" {
+		return s.DataSecret
+	}
+	return s.SessionSecret
+}
+
 func (c *Config) Validate() error {
 	var errs []string
+	if key := c.Security.DataSecret; key != "" && (len(strings.TrimSpace(key)) < 32 || strings.HasPrefix(strings.TrimSpace(key), "change-") || key == c.Security.SessionSecret) {
+		errs = append(errs, "DATA_SECRET must be a separate key of at least 32 characters")
+	}
 	if c.Security.SessionSecret == "" || len(c.Security.SessionSecret) < 16 {
 		errs = append(errs, "SESSION_SECRET must be at least 16 characters")
+	}
+	if strings.EqualFold(c.App.Env, "production") {
+		secret := strings.TrimSpace(c.Security.SessionSecret)
+		if len(secret) < 32 || strings.HasPrefix(secret, "change-") {
+			errs = append(errs, "production requires a unique SESSION_SECRET of at least 32 characters")
+		}
+		if !c.Security.SetupTokenRequired && c.Security.BootstrapAdminPass == "" {
+			errs = append(errs, "production requires protected administrator setup")
+		}
+		if !c.Security.CSRFEnabled {
+			errs = append(errs, "production requires CSRF protection")
+		}
+		if !c.Security.RequireHTTPS && c.App.Host != "127.0.0.1" && c.App.Host != "localhost" && c.App.Host != "::1" {
+			errs = append(errs, "public panel listeners require HTTPS")
+		}
+	}
+	if c.Security.SessionHours < 1 || c.Security.SessionHours > 720 {
+		errs = append(errs, "SESSION_HOURS must be between 1 and 720")
 	}
 	if c.App.Port < 1 || c.App.Port > 65535 {
 		errs = append(errs, "APP_PORT must be a valid TCP port")
@@ -380,11 +478,11 @@ func defaultPaths() PathsConfig {
 
 	return PathsConfig{
 		StorageRoot:         "./storage",
-		DefaultSiteRoot:     "/home/deploycp/platforms/sites",
+		DefaultSiteRoot:     "/home/deploycp-sites",
 		LogRoot:             "./storage/logs",
 		RuntimeRoot:         "./storage/runtimes",
 		HTPasswdRoot:        "./storage/generated/htpasswd",
-		BackupRoot:          "/home/deploycp/platforms/backups",
+		BackupRoot:          "/var/lib/deploycp/backups",
 		CronDir:             "/etc/cron.d",
 		NginxBinary:         "/usr/sbin/nginx",
 		NginxConfigDir:      "/etc/nginx",
@@ -404,6 +502,9 @@ func defaultPaths() PathsConfig {
 
 func defaultBackupRoot(defaultSiteRoot, storageRoot string) string {
 	defaultSiteRoot = filepath.Clean(strings.TrimSpace(defaultSiteRoot))
+	if defaultSiteRoot == "/home/deploycp-sites" {
+		return filepath.Join(storageRoot, "backups")
+	}
 	if defaultSiteRoot != "" && defaultSiteRoot != "." {
 		parent := filepath.Dir(defaultSiteRoot)
 		if parent != "." && parent != string(filepath.Separator) {
@@ -442,4 +543,30 @@ func getEnvBool(key string, fallback bool) bool {
 		return fallback
 	}
 	return v == "1" || v == "true" || v == "yes" || v == "on"
+}
+
+// The separated controller reads the installer URL once. A hostname change
+// only overrides the effective URL, leaving the root-owned environment alone.
+func (a *AppConfig) InitPanelDomain(name string) {
+	a.panelURL = new(atomic.Pointer[string])
+	a.SetPanelDomain(name)
+}
+func (a *AppConfig) SetPanelDomain(name string) {
+	if a.panelURL == nil {
+		return
+	}
+	if name == "" {
+		a.panelURL.Store(nil)
+		return
+	}
+	url := "https://" + name
+	a.panelURL.Store(&url)
+}
+func (a *AppConfig) EffectiveURL() string {
+	if a.panelURL != nil {
+		if value := a.panelURL.Load(); value != nil {
+			return *value
+		}
+	}
+	return a.BaseURL
 }

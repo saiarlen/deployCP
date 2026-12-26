@@ -2,12 +2,16 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"deploycp/internal/services"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -65,6 +69,14 @@ func isAdminerAssetRequest(c *fiber.Ctx) bool {
 	return false
 }
 
+func trackDatabaseProxy(c *fiber.Ctx, db *services.DatabaseService) func() {
+	done, dial := db.BeginAdminerRequest()
+	if dial != nil {
+		c.Locals("adminer_dial", dial)
+	}
+	return done
+}
+
 func proxyToolRequest(c *fiber.Ctx, baseURL string, fallbackQuery url.Values) error {
 	return proxyToolRequestWithHeaders(c, baseURL, fallbackQuery, nil)
 }
@@ -94,12 +106,19 @@ func proxyToolRequestWithHeaders(c *fiber.Ctx, baseURL string, fallbackQuery url
 			req.Header.Add(key, value)
 		}
 	}
+	if sign, ok := c.Locals("adminer_sign").(func(string, string) string); ok {
+		engine, _ := c.Locals("database_tool").(string)
+		req.Header.Set("X-Deploycp-Engine", engine)
+		req.Header.Set("X-Deploycp-Proof", sign(engine, req.Header.Get("X-Deploycp-Adminer-Token")))
+	}
 	req.Close = true
 	req.Host = target.Host
 
+	dial, _ := c.Locals("adminer_dial").(func(context.Context, string, string) (net.Conn, error))
 	client := &http.Client{
 		Timeout: 90 * time.Second,
 		Transport: &http.Transport{
+			DialContext:        dial,
 			DisableKeepAlives:  true,
 			DisableCompression: true,
 		},
@@ -203,7 +222,15 @@ func copyRequestHeaders(c *fiber.Ctx, req *http.Request) {
 		if _, skip := hopByHopHeaders[header]; skip {
 			return
 		}
-		if header == "x-deploycp-adminer-token" {
+		if strings.HasPrefix(strings.ReplaceAll(header, "_", "-"), "x-deploycp-") || header == "authorization" || header == "x-csrf-token" {
+			return
+		}
+		if header == "cookie" {
+			for _, cookie := range (&http.Request{Header: http.Header{"Cookie": {string(value)}}}).Cookies() {
+				if strings.HasPrefix(cookie.Name, "adminer_") || cookie.Name == "PHPSESSID" || cookie.Name == "deploycp_db_key" {
+					req.AddCookie(cookie)
+				}
+			}
 			return
 		}
 		if strings.HasPrefix(header, "x-forwarded-") {

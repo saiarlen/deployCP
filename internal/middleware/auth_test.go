@@ -21,7 +21,7 @@ func TestAuthRequiredPreservesSessionWhenUserLookupIsTemporarilyUnavailable(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	repos := repositories.New(db)
+	repos := repositories.New(db, "isolated-test-secret")
 
 	store := session.New(session.Config{
 		Storage:    storage.New(storage.Config{Database: dbPath, Table: "fiber_sessions"}),

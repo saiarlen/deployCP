@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_USER="${APP_USER:-deploycp}"
-APP_HOME="${APP_HOME:-/home/${APP_USER}}"
-CORE_DIR="${CORE_DIR:-${APP_HOME}/core}"
-BIN_NAME="${BIN_NAME:-deploycp}"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/layout.sh"
+require_managed_install
 
-exec "${CORE_DIR}/bin/${BIN_NAME}" reconcile-managed
+cd "$CORE_DIR"
+export DEPLOYCP_ENV_FILE="${ENV_FILE}"
+exec "${CORE_DIR}/bin/${BIN_NAME}" reconcile-managed "$@"

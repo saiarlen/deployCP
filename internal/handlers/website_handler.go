@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -163,7 +164,11 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 
 	// Vhost config content
 	vhostContent := ""
-	if nginxCfg, err := h.nginxSites.FindByWebsite(id); err == nil && nginxCfg.ConfigPath != "" {
+	if h.base.Config.App.Separated {
+		if data, err := os.ReadFile(fmt.Sprintf("/etc/nginx/sites-enabled/dcp-%d.conf", id)); err == nil {
+			vhostContent = string(data)
+		}
+	} else if nginxCfg, err := h.nginxSites.FindByWebsite(id); err == nil && nginxCfg.ConfigPath != "" {
 		if data, err := os.ReadFile(nginxCfg.ConfigPath); err == nil {
 			vhostContent = string(data)
 		}
@@ -230,6 +235,11 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		opsView = h.ops.View(c.Context(), id)
 	}
 
+	publicRoot, suffix := item.RootPath, rootPathSuffix(item.RootPath)
+	if h.base.Config.App.Separated {
+		suffix = item.PublicSubpath
+		publicRoot = filepath.Join(item.RootPath, suffix)
+	}
 	return h.base.Render(c, "platforms_show", fiber.Map{
 		"Title":                item.Name,
 		"PlatformKind":         "website",
@@ -251,7 +261,9 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		"PostgresItems":        filterDBByEngine(scopedDB, "postgres"),
 		"RedisItems":           scopedRedis,
 		"SSLItems":             scopedSSL,
+		"DBTools":              databaseToolVisibility(c, h.settings),
 		"AdminerURL":           h.databaseService.AdminerURL(),
+		"ManagedVhost":         h.base.Config.App.Separated,
 		"VhostContent":         vhostContent,
 		"CronJobs":             cronJobs,
 		"VarnishCfg":           varnishCfg,
@@ -264,15 +276,18 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		"DefaultHomeDir":       platformHomeFromRoot(item.RootPath),
 		"FileManagerRoot":      platformHomeFromRoot(item.RootPath),
 		"RootPathBase":         filepath.Join(platformHomeFromRoot(item.RootPath), "htdocs"),
-		"RootPathSuffix":       rootPathSuffix(item.RootPath),
+		"RootPathSuffix":       suffix,
+		"PublicRoot":           publicRoot,
 		"SSHUsers":             sshUsers,
 		"PrimarySSHUserID":     primarySSHUserID,
 		"RuntimeSetupRuntime":  runtimeSetupRuntime,
 		"RuntimeSetupLabel":    runtimeDisplayLabel(runtimeSetupRuntime),
 		"RuntimeSetupLocked":   runtimeSetupRuntime != "",
 		"Ops":                  opsView,
-		"OpsActionBase":        platformURL("website", id) + "/manage/ops",
-		"IsAdmin":              authUserRole(c) == "admin",
+		"AliasDomains":         item.Domains, "AliasBase": fmt.Sprintf("/websites/%d/manage/domain", id),
+		"ManagedRestore": h.base.Config.App.Separated,
+		"OpsActionBase":  platformURL("website", id) + "/manage/ops",
+		"IsAdmin":        authUserRole(c) == "admin",
 	})
 }
 
@@ -284,6 +299,28 @@ func (h *WebsiteHandler) Update(c *fiber.Ctx) error {
 	current, err := h.service.Find(id)
 	if err != nil {
 		return c.Status(404).SendString("website not found")
+	}
+	if h.base.Config.App.Separated {
+		root := strings.TrimSpace(c.FormValue("root_path"))
+		if root != "" && root != current.RootPath || current.ManagedDomain() == "" {
+			h.base.Sessions.SetFlash(c, "Keep the managed document root and domain")
+			return c.Redirect(platformURL("website", id))
+		}
+		for _, key := range []string{"domains", "application_domain", "primary_domain"} {
+			domains := utils.SplitLinesComma(c.FormValue(key))
+			if key == "domains" && len(domains) > 1 {
+				expected := domainsFromWebsite(current.Domains)
+				slices.Sort(expected)
+				slices.Sort(domains)
+				if slices.Equal(expected, domains) {
+					continue
+				}
+			}
+			if len(domains) > 1 || len(domains) == 1 && !strings.EqualFold(domains[0], current.ManagedDomain()) {
+				h.base.Sessions.SetFlash(c, "Keep the managed domain")
+				return c.Redirect(platformURL("website", id))
+			}
+		}
 	}
 	form, err := h.payload(c, current)
 	if err != nil {
@@ -389,6 +426,13 @@ func (h *WebsiteHandler) ManageOpsDeploy(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
+	if prefersJob(c) {
+		branch := strings.Clone(strings.TrimSpace(c.FormValue("branch")))
+		return submitJob(c, "git.deploy", func(ctx context.Context, t backgroundTask) error {
+			_, e := h.ops.Deploy(ctx, id, branch, t.actor, t.ip)
+			return e
+		})
+	}
 	result, err := h.ops.Deploy(c.Context(), id, strings.TrimSpace(c.FormValue("branch")), currentUserID(c), c.IP())
 	if err != nil {
 		message := err.Error()
@@ -443,7 +487,17 @@ func (h *WebsiteHandler) ManageOpsBackup(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
-	backup, err := h.ops.CreateBackup(c.Context(), id, "manual", currentUserID(c), c.IP())
+	mode := "manual"
+	if c.FormValue("scope") == "files" && h.base.Config.App.Separated {
+		mode = "files"
+	}
+	if prefersJob(c) {
+		return submitJob(c, "site.backup", func(ctx context.Context, t backgroundTask) error {
+			_, e := h.ops.CreateBackup(ctx, id, mode, t.actor, t.ip)
+			return e
+		})
+	}
+	backup, err := h.ops.CreateBackup(c.Context(), id, mode, currentUserID(c), c.IP())
 	if err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	} else {
@@ -461,10 +515,39 @@ func (h *WebsiteHandler) ManageOpsRestore(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
-	if err := h.ops.RestoreBackup(c.Context(), id, backupID, currentUserID(c), c.IP()); err != nil {
+	restore := h.ops.RestoreBackup
+	scope := strings.Clone(c.FormValue("scope"))
+	switch scope {
+	case "data", "full":
+		if !h.base.Config.App.Separated || c.FormValue("confirm_data") != "replace" {
+			return c.Status(400).SendString("Confirm replacement of platform data before restoring")
+		}
+		restore = func(ctx context.Context, siteID, backupID uint, actor *uint, ip string) error {
+			return h.ops.RestoreData(ctx, siteID, backupID, actor, ip, scope)
+		}
+	case "files":
+		restore = h.ops.RestoreFiles
+	case "":
+	default:
+		return c.Status(400).SendString("Unknown restore scope")
+	}
+	if prefersJob(c) {
+		return submitJob(c, "site.restore", func(ctx context.Context, t backgroundTask) error {
+			return restore(ctx, id, backupID, t.actor, t.ip)
+		})
+	}
+	if err := restore(c.Context(), id, backupID, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	} else {
-		h.base.Sessions.SetFlash(c, "Backup restored and platform repaired")
+		if scope == "data" {
+			h.base.Sessions.SetFlash(c, "Platform data restored. Files were left unchanged.")
+		} else if scope == "full" {
+			h.base.Sessions.SetFlash(c, "Files and platform data restored. Verify the app before resuming writes.")
+		} else if h.base.Config.App.Separated {
+			h.base.Sessions.SetFlash(c, "Files restored. Database and Redis data were left unchanged.")
+		} else {
+			h.base.Sessions.SetFlash(c, "Backup restored and platform repaired")
+		}
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "operations"))
 }
@@ -480,11 +563,6 @@ func (h *WebsiteHandler) ManageOpsRepair(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, "Platform repair completed")
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "operations"))
-}
-
-func (h *WebsiteHandler) platformIDFromRef(c *fiber.Ctx) (uint, error) {
-	_, id, err := h.platformKindIDFromRef(c)
-	return id, err
 }
 
 func (h *WebsiteHandler) platformKindIDFromRef(c *fiber.Ctx) (string, uint, error) {
@@ -579,6 +657,9 @@ func (h *WebsiteHandler) createDatabaseFromScopedForm(c *fiber.Ctx, fallbackLabe
 }
 
 func (h *WebsiteHandler) ManageCreateSiteUser(c *fiber.Ctx) error {
+	if h.base.Config.App.Separated {
+		return h.base.manageSSH(c, h.service, h.siteUserService, h.appService, "website", "ssh-create")
+	}
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
@@ -640,10 +721,23 @@ func (h *WebsiteHandler) ManageResetSiteUserPassword(c *fiber.Ctx) error {
 }
 
 func (h *WebsiteHandler) ManageResetSiteUserPasswordByUID(c *fiber.Ctx) error {
+	if h.base.Config.App.Separated {
+		return h.base.manageSSH(c, h.service, h.siteUserService, h.appService, "website", "ssh-password")
+	}
 	id, _ := repositories.ParseID(c.Params("id"))
 	uid, err := repositories.ParseID(c.Params("uid"))
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
+	}
+	site, err := h.service.Find(id)
+	if err != nil || id == 0 || uid == 0 {
+		return fiber.ErrNotFound
+	}
+	if site.SiteUserID == nil || *site.SiteUserID != uid {
+		account, err := h.siteUserService.Find(uid)
+		if err != nil || account.WebsiteID == nil || *account.WebsiteID != id {
+			return fiber.ErrNotFound
+		}
 	}
 	password := c.FormValue("password")
 	generated, err := h.siteUserService.ResetPassword(c.Context(), uid, password, currentUserID(c), c.IP())
@@ -663,6 +757,13 @@ func (h *WebsiteHandler) ManageResetFTPPassword(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
+	if h.base.Config.App.Separated {
+		item, err := h.ftpUsers.Find(fid)
+		if err != nil || item.WebsiteID != id {
+			return c.Status(404).SendString("FTP user not found")
+		}
+	}
+
 	password := c.FormValue("password")
 	if h.ftpService != nil {
 		generated, resetErr := h.ftpService.ResetPassword(c.Context(), fid, password, currentUserID(c), c.IP())
@@ -680,6 +781,9 @@ func (h *WebsiteHandler) ManageResetFTPPassword(c *fiber.Ctx) error {
 }
 
 func (h *WebsiteHandler) ManageDeleteSiteUser(c *fiber.Ctx) error {
+	if h.base.Config.App.Separated {
+		return h.base.manageSSH(c, h.service, h.siteUserService, h.appService, "website", "ssh-delete")
+	}
 	id, _ := repositories.ParseID(c.Params("id"))
 	uid, err := repositories.ParseID(c.Params("uid"))
 	if err != nil {
@@ -700,6 +804,36 @@ func (h *WebsiteHandler) ManageDeleteSiteUser(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, "SSH user deleted")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssh"))
+}
+
+func (h *WebsiteHandler) ManageAlias(c *fiber.Ctx) error {
+	id, err := repositories.ParseID(c.Params("id"))
+	if err != nil || id == 0 {
+		return fiber.ErrBadRequest
+	}
+	kind := "website"
+	if strings.HasPrefix(strings.ToLower(c.Path()), "/apps/") {
+		kind = "app"
+		if _, err = h.appService.FindByWebsiteID(id); err != nil {
+			return fiber.ErrNotFound
+		}
+	}
+	var removeID uint
+	if raw := c.Params("domainid"); raw != "" {
+		removeID, err = repositories.ParseID(raw)
+		if err != nil || removeID == 0 {
+			return fiber.ErrBadRequest
+		}
+	}
+	msg := "Alias added. HTTPS requires a certificate covering the alias."
+	if removeID != 0 {
+		msg = "Alias removed"
+	}
+	if err = h.service.ChangeAlias(c.Context(), id, removeID, c.FormValue("domain"), currentUserID(c), c.IP()); err != nil {
+		msg = err.Error()
+	}
+	h.base.Sessions.SetFlash(c, msg)
+	return c.Redirect(platformURLWithTab(kind, id, "domains"))
 }
 
 func (h *WebsiteHandler) ManageAddDomain(c *fiber.Ctx) error {
@@ -744,6 +878,9 @@ func (h *WebsiteHandler) ManageSSLLetsEncrypt(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
+	if h.base.Config.App.Separated {
+		return h.base.siteCertificate(c, h.service, h.sslService, "website", "tls-issue", id, 0)
+	}
 	site, err := h.service.Find(id)
 	if err != nil {
 		return c.Status(404).SendString("website not found")
@@ -786,6 +923,9 @@ func (h *WebsiteHandler) ManageSSLImport(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
+	if h.base.Config.App.Separated {
+		return h.base.siteCertificate(c, h.service, h.sslService, "website", "tls-import", id, 0)
+	}
 	site, err := h.service.Find(id)
 	if err != nil {
 		return c.Status(404).SendString("website not found")
@@ -814,6 +954,9 @@ func (h *WebsiteHandler) ManageSSLSelfSigned(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
+	}
+	if h.base.Config.App.Separated {
+		return h.base.siteCertificate(c, h.service, h.sslService, "website", "tls-self", id, 0)
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
@@ -937,15 +1080,20 @@ func (h *WebsiteHandler) ManageAdminerDB(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
-	if _, _, err := h.websiteDatabaseItem(id, dbid); err != nil {
+	_, item, err := h.websiteDatabaseItem(id, dbid)
+	if err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
+	if !strings.EqualFold(strings.TrimSpace(item.Engine), "mariadb") {
+		return fiber.ErrNotFound
+	}
+	defer trackDatabaseProxy(c, h.databaseService)()
 	if err := h.databaseService.EnsureAdminerReady(); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
-	if shouldInjectAdminerLogin(c) {
+	if c.Locals("database_auto_login") == true && shouldInjectAdminerLogin(c) {
 		query, token, err := h.databaseService.AdminerProxyLogin(dbid)
 		if err != nil {
 			h.base.Sessions.SetFlash(c, err.Error())
@@ -979,11 +1127,15 @@ func (h *WebsiteHandler) ManageOpenPostgresGUI(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
+	if !strings.EqualFold(strings.TrimSpace(item.Engine), "postgres") {
+		return fiber.ErrNotFound
+	}
+	defer trackDatabaseProxy(c, h.databaseService)()
 	if err := h.databaseService.EnsureAdminerReady(); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
-	if shouldInjectAdminerLogin(c) {
+	if c.Locals("database_auto_login") == true && shouldInjectAdminerLogin(c) {
 		query, token, err := h.databaseService.PostgresAdminerProxyLogin(item.ID)
 		if err != nil {
 			h.base.Sessions.SetFlash(c, err.Error())
@@ -1074,6 +1226,9 @@ func (h *WebsiteHandler) ManageRenewSSL(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
+	if h.base.Config.App.Separated {
+		return h.base.siteCertificate(c, h.service, h.sslService, "website", "tls-renew", id, cid)
+	}
 	_, cert, err := h.websiteCertificateItem(id, cid)
 	if err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
@@ -1095,6 +1250,9 @@ func (h *WebsiteHandler) ManageDeleteSSL(c *fiber.Ctx) error {
 	cid, err := repositories.ParseID(c.Params("cid"))
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
+	}
+	if h.base.Config.App.Separated {
+		return h.base.siteCertificate(c, h.service, h.sslService, "website", "tls-delete", id, cid)
 	}
 	_, cert, err := h.websiteCertificateItem(id, cid)
 	if err != nil {
@@ -1153,8 +1311,11 @@ func (h *WebsiteHandler) ManageDeleteCronJob(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
+	if _, err := h.cronJobs.FindForWebsite(id, cid); err != nil || id == 0 || cid == 0 {
+		return fiber.ErrNotFound
+	}
 	if h.cronService != nil {
-		if err := h.cronService.DeleteJob(c.Context(), cid, currentUserID(c), c.IP()); err != nil {
+		if err := h.cronService.DeleteJob(c.Context(), id, cid, currentUserID(c), c.IP()); err != nil {
 			h.base.Sessions.SetFlash(c, err.Error())
 			return c.Redirect(platformURLWithTab("website", id, "cron-jobs"))
 		}
@@ -1188,6 +1349,14 @@ func (h *WebsiteHandler) ManageUpdateVarnish(c *fiber.Ctx) error {
 	if findErr != nil {
 		return c.Status(404).SendString("website not found")
 	}
+	if h.base.Config.App.Separated {
+		msg := "Varnish config saved"
+		if err := h.service.ManagedCache(c.Context(), site, item, currentUserID(c), c.IP()); err != nil {
+			msg = err.Error()
+		}
+		h.base.Sessions.SetFlash(c, msg)
+		return c.Redirect(platformURLWithTab("website", id, "varnish"))
+	}
 	if err := h.varnish.Upsert(item); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	} else {
@@ -1212,6 +1381,14 @@ func (h *WebsiteHandler) ManageAddIPBlock(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, "IP address is required")
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
+	if h.base.Config.App.Separated {
+		if err := h.service.ManagedRule(c.Context(), id, 0, "web-ip-add", ip, nil, nil, currentUserID(c), c.IP()); err != nil {
+			h.base.Sessions.SetFlash(c, err.Error())
+		} else {
+			h.base.Sessions.SetFlash(c, "Security settings saved")
+		}
+		return c.Redirect(platformURLWithTab("website", id, "security"))
+	}
 	if err := h.ipBlocks.Create(&models.IPBlock{WebsiteID: id, IP: ip}); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	} else {
@@ -1226,6 +1403,14 @@ func (h *WebsiteHandler) ManageDeleteIPBlock(c *fiber.Ctx) error {
 	bid, err := repositories.ParseID(c.Params("bid"))
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
+	}
+	if h.base.Config.App.Separated {
+		if err := h.service.ManagedRule(c.Context(), id, bid, "web-ip-delete", "", nil, nil, currentUserID(c), c.IP()); err != nil {
+			h.base.Sessions.SetFlash(c, err.Error())
+		} else {
+			h.base.Sessions.SetFlash(c, "Security settings saved")
+		}
+		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
 	_ = h.ipBlocks.Delete(bid)
 	_ = h.service.RefreshConfig(c.Context(), id)
@@ -1244,6 +1429,14 @@ func (h *WebsiteHandler) ManageAddBotBlock(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, "Bot name is required")
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
+	if h.base.Config.App.Separated {
+		if err := h.service.ManagedRule(c.Context(), id, 0, "web-bot-add", name, nil, nil, currentUserID(c), c.IP()); err != nil {
+			h.base.Sessions.SetFlash(c, err.Error())
+		} else {
+			h.base.Sessions.SetFlash(c, "Security settings saved")
+		}
+		return c.Redirect(platformURLWithTab("website", id, "security"))
+	}
 	if err := h.botBlocks.Create(&models.BotBlock{WebsiteID: id, BotName: name}); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	} else {
@@ -1258,6 +1451,14 @@ func (h *WebsiteHandler) ManageDeleteBotBlock(c *fiber.Ctx) error {
 	bid, err := repositories.ParseID(c.Params("bid"))
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
+	}
+	if h.base.Config.App.Separated {
+		if err := h.service.ManagedRule(c.Context(), id, bid, "web-bot-delete", "", nil, nil, currentUserID(c), c.IP()); err != nil {
+			h.base.Sessions.SetFlash(c, err.Error())
+		} else {
+			h.base.Sessions.SetFlash(c, "Security settings saved")
+		}
+		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
 	_ = h.botBlocks.Delete(bid)
 	_ = h.service.RefreshConfig(c.Context(), id)
@@ -1282,7 +1483,7 @@ func (h *WebsiteHandler) ManageUpdateBasicAuth(c *fiber.Ctx) error {
 	if strings.TrimSpace(password) == "" && existing != nil {
 		item.PasswordEnc = existing.PasswordEnc
 	} else if strings.TrimSpace(password) != "" {
-		enc, encErr := utils.EncryptString(h.base.Config.Security.SessionSecret, password)
+		enc, encErr := utils.EncryptString(h.base.Config.Security.StorageKey(), password)
 		if encErr != nil {
 			h.base.Sessions.SetFlash(c, encErr.Error())
 			return c.Redirect(platformURLWithTab("website", id, "security"))
@@ -1290,6 +1491,14 @@ func (h *WebsiteHandler) ManageUpdateBasicAuth(c *fiber.Ctx) error {
 		item.PasswordEnc = enc
 	} else if item.Enabled {
 		h.base.Sessions.SetFlash(c, "basic auth password is required")
+		return c.Redirect(platformURLWithTab("website", id, "security"))
+	}
+	if h.base.Config.App.Separated {
+		if err := h.service.ManagedRule(c.Context(), id, 0, "web-auth", "", item, nil, currentUserID(c), c.IP()); err != nil {
+			h.base.Sessions.SetFlash(c, err.Error())
+		} else {
+			h.base.Sessions.SetFlash(c, "Security settings saved")
+		}
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
 	if err := h.basicAuths.Upsert(item); err != nil {
@@ -1311,6 +1520,14 @@ func (h *WebsiteHandler) ManageUpdateCloudflare(c *fiber.Ctx) error {
 	item := &models.CloudflareConfig{
 		WebsiteID: id,
 		Enabled:   boolFromForm(c, "enabled"),
+	}
+	if h.base.Config.App.Separated {
+		if err := h.service.ManagedRule(c.Context(), id, 0, "web-cloudflare", "", nil, item, currentUserID(c), c.IP()); err != nil {
+			h.base.Sessions.SetFlash(c, err.Error())
+		} else {
+			h.base.Sessions.SetFlash(c, "Security settings saved")
+		}
+		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
 	if err := h.cloudflareCfgs.Upsert(item); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
@@ -1362,10 +1579,14 @@ func (h *WebsiteHandler) ManageCreateFTPUser(c *fiber.Ctx) error {
 		return c.Redirect(platformURLWithTab("website", id, "ssh"))
 	}
 	if generated {
-		_ = h.service.RefreshConfig(c.Context(), id)
+		if !h.base.Config.App.Separated {
+			_ = h.service.RefreshConfig(c.Context(), id)
+		}
 		h.base.Sessions.SetFlash(c, "FTP user created. Generated password: "+password)
 	} else {
-		_ = h.service.RefreshConfig(c.Context(), id)
+		if !h.base.Config.App.Separated {
+			_ = h.service.RefreshConfig(c.Context(), id)
+		}
 		h.base.Sessions.SetFlash(c, "FTP user created")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssh"))
@@ -1377,12 +1598,23 @@ func (h *WebsiteHandler) ManageDeleteFTPUser(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
+	if h.base.Config.App.Separated {
+		item, err := h.ftpUsers.Find(fid)
+		if err != nil || item.WebsiteID != id {
+			return c.Status(404).SendString("FTP user not found")
+		}
+	}
+
 	if h.ftpService != nil {
-		_ = h.ftpService.DeleteByID(c.Context(), fid, currentUserID(c), c.IP())
+		if err := h.ftpService.DeleteByID(c.Context(), fid, currentUserID(c), c.IP()); err != nil {
+			h.base.Sessions.SetFlash(c, err.Error())
+		}
 	} else {
 		_ = h.ftpUsers.Delete(fid)
 	}
-	_ = h.service.RefreshConfig(c.Context(), id)
+	if !h.base.Config.App.Separated {
+		_ = h.service.RefreshConfig(c.Context(), id)
+	}
 	return c.Redirect(platformURLWithTab("website", id, "ssh"))
 }
 
@@ -1412,7 +1644,7 @@ func (h *WebsiteHandler) ManageUpdatePlatformRuntime(c *fiber.Ctx) error {
 		}
 	}
 	if linkedApp != nil {
-		if err := h.appService.UpdateRuntimeSettings(c.Context(), linkedApp.ID, linkedApp.ProcessManager, linkedApp.Workers, linkedApp.WorkerClass, linkedApp.MaxMemory, linkedApp.Timeout, linkedApp.ExecMode, linkedApp.RestartPolicy, linkedApp.HealthPath, linkedApp.Port, version, "reconfigure", currentUserID(c), c.IP()); err != nil {
+		if err := h.appService.UpdateRuntimeSettings(c.Context(), linkedApp.ID, linkedApp.ProcessManager, linkedApp.Workers, linkedApp.WorkerClass, linkedApp.MaxMemory, nil, linkedApp.Timeout, linkedApp.ExecMode, linkedApp.RestartPolicy, linkedApp.HealthPath, linkedApp.Port, version, "reconfigure", currentUserID(c), c.IP()); err != nil {
 			h.base.Sessions.SetFlash(c, err.Error())
 			return c.Redirect(platformURLWithTab("website", id, "settings"))
 		}
@@ -1437,6 +1669,17 @@ func (h *WebsiteHandler) ManageSaveVhost(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
+	}
+	if h.base.Config.App.Separated {
+		if !submittedField(c, "directives") {
+			return fiber.ErrBadRequest
+		}
+		if err := h.service.UpdateVhost(c.Context(), id, c.FormValue("directives"), currentUserID(c), c.IP()); err != nil {
+			h.base.Sessions.SetFlash(c, err.Error())
+		} else {
+			h.base.Sessions.SetFlash(c, "Nginx configuration saved")
+		}
+		return c.Redirect(platformURLWithTab("website", id, "vhost"))
 	}
 	content := c.FormValue("vhost_content")
 	nginxCfg, err := h.nginxSites.FindByWebsite(id)
@@ -1675,6 +1918,7 @@ func websiteRuntimeApp(item *models.Website) *models.GoApp {
 		Workers:             item.Workers,
 		WorkerClass:         item.WorkerClass,
 		MaxMemory:           item.MaxMemory,
+		CPUQuota:            item.CPUQuota,
 		Timeout:             item.Timeout,
 		ExecMode:            item.ExecMode,
 		StdoutLogPath:       item.StdoutLogPath,
@@ -1694,6 +1938,9 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 	domains := utils.SplitLinesComma(c.FormValue("domains"))
 	if existing != nil {
 		domains = domainsFromWebsite(existing.Domains)
+		if h.base.Config.App.Separated && !submittedField(c, "type") {
+			siteType = existing.Type
+		}
 	}
 	if len(domains) == 0 {
 		applicationDomain := strings.TrimSpace(strings.ToLower(c.FormValue("application_domain")))
@@ -1709,6 +1956,9 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 	}
 
 	name := strings.TrimSpace(c.FormValue("name"))
+	if existing != nil && h.base.Config.App.Separated && !submittedField(c, "name") {
+		name = existing.Name
+	}
 	if name == "" && len(domains) > 0 {
 		name = websiteNameFromDomain(domains[0])
 	}
@@ -1717,7 +1967,18 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 	}
 
 	root := strings.TrimSpace(c.FormValue("root_path"))
-	if existing != nil {
+	bypass := c.FormValue("maintenance_bypass_ips")
+	if existing != nil && !submittedField(c, "maintenance_bypass_ips") {
+		bypass = existing.MaintenanceBypassIPs
+	}
+	var publicSubpath *string
+	if existing != nil && h.base.Config.App.Separated {
+		root = existing.RootPath
+		if submittedField(c, "root_subpath") {
+			value := strings.TrimSpace(c.FormValue("root_subpath"))
+			publicSubpath = &value
+		}
+	} else if existing != nil {
 		if submittedSuffix, ok, suffixErr := websiteRootSubpathValue(c.FormValue("root_subpath")); ok {
 			if suffixErr != nil {
 				return websiteFormInput{}, suffixErr
@@ -1752,6 +2013,14 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 	if existing != nil {
 		shellRuntime = existing.ShellRuntime
 		shellRuntimeVersion = existing.ShellRuntimeVersion
+		if h.base.Config.App.Separated {
+			if !submittedField(c, "php_version") {
+				phpVersion = existing.PHPVersion
+			}
+			if !submittedField(c, "proxy_target") {
+				proxyTarget = existing.ProxyTarget
+			}
+		}
 	}
 	if siteType != "php" {
 		phpVersion = ""
@@ -1761,12 +2030,16 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 	}
 
 	enabled := true
+	if existing != nil && h.base.Config.App.Separated {
+		enabled = existing.Enabled
+	}
 	if c.FormValue("enabled") != "" {
 		enabled = boolFromForm(c, "enabled")
 	}
 
 	return websiteFormInput{
 		Website: services.WebsiteInput{
+			PublicSubpath:        publicSubpath,
 			Name:                 name,
 			RootPath:             root,
 			Type:                 siteType,
@@ -1776,7 +2049,7 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 			ProxyTarget:          proxyTarget,
 			Domains:              domains,
 			CustomDirectives:     c.FormValue("custom_directives"),
-			MaintenanceBypassIPs: c.FormValue("maintenance_bypass_ips"),
+			MaintenanceBypassIPs: bypass,
 			SiteUserID:           siteUserID,
 			Enabled:              enabled,
 		},
@@ -2162,7 +2435,13 @@ func (h *WebsiteHandler) ManageCreateLinkedApp(c *fiber.Ctx) error {
 		appName = domain
 	}
 
+	quota, err := cpuQuotaFromForm(c)
+	if err != nil {
+		h.base.Sessions.SetFlash(c, err.Error())
+		return c.Redirect(platformURLWithTab("website", id, "settings"))
+	}
 	_, err = h.appService.Create(c.Context(), services.AppInput{
+		CPUQuota:         quota,
 		Name:             appName,
 		Runtime:          runtime,
 		ExecutionMode:    execMode,

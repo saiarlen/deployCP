@@ -106,7 +106,7 @@ func platformIDFromPath(path string) (uint, bool) {
 		return 0, false
 	}
 
-	switch parts[0] {
+	switch strings.ToLower(parts[0]) {
 	case "platforms":
 		_, id, err := utils.DecodePlatformRef(parts[1])
 		if err != nil || id == 0 {
@@ -114,11 +114,11 @@ func platformIDFromPath(path string) (uint, bool) {
 		}
 		return id, true
 	case "websites", "apps":
-		n, err := strconv.ParseUint(parts[1], 10, 64)
+		n, err := repositories.ParseID(parts[1])
 		if err != nil || n == 0 {
 			return 0, false
 		}
-		return uint(n), true
+		return n, true
 	default:
 		return 0, false
 	}

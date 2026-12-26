@@ -396,7 +396,9 @@ func buildBubblewrapArgs(account *user.User, uid, gid int, groupIDs []string, ho
 	}
 	args = append(args,
 		"--bind", home, home,
-		"--chdir", home,
+		// With DAC override dropped, the launcher cannot enter a private
+		// site home. Change directory only after setpriv assumes the login.
+		"--chdir", "/",
 		// setpriv uses these two capabilities only long enough to assume the
 		// site account. Keep them in the bounding set so the setuid sudo binary
 		// can later honor DeployCP's exact, per-runtime systemctl allow-list.
@@ -415,6 +417,7 @@ func buildBubblewrapArgs(account *user.User, uid, gid int, groupIDs []string, ho
 	args = append(args,
 		"--inh-caps=-all",
 		"--ambient-caps=-all",
+		"/usr/bin/env", "--chdir="+home,
 		"/bin/bash", "--noprofile", "--rcfile", ShellRCPath, "-i",
 	)
 	return args

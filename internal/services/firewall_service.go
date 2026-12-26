@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/system"
 )
@@ -40,6 +41,9 @@ func (s *FirewallService) ApplyRule(ctx context.Context, rule *models.PanelFirew
 	if !rule.Enabled {
 		return nil
 	}
+	if s.cfg != nil && s.cfg.App.Separated {
+		return separatedFirewall(ctx, "ufw-add", rule)
+	}
 	if s.ruleDeniesActiveSSH(ctx, rule, ip) {
 		return fmt.Errorf("refusing to add firewall rule that blocks the active SSH port")
 	}
@@ -58,6 +62,9 @@ func (s *FirewallService) ApplyRule(ctx context.Context, rule *models.PanelFirew
 func (s *FirewallService) DeleteRule(ctx context.Context, rule *models.PanelFirewallRule, actor *uint, ip string) error {
 	if rule == nil {
 		return fmt.Errorf("firewall rule is required")
+	}
+	if s.cfg != nil && s.cfg.App.Separated {
+		return separatedFirewall(ctx, "ufw-delete", rule)
 	}
 	if s.ruleAllowsActiveSSH(ctx, rule, ip) {
 		return fmt.Errorf("refusing to delete firewall rule that allows the active SSH port")
@@ -83,6 +90,21 @@ func (s *FirewallService) ReplaceRule(ctx context.Context, existing, next *model
 	}
 	if err := validateFirewallRule(next); err != nil {
 		return err
+	}
+	if s.cfg != nil && s.cfg.App.Separated {
+		if sameFirewallHostEffect(existing, next) {
+			return nil
+		}
+		if err := separatedFirewall(ctx, "ufw-delete", existing); err != nil {
+			return err
+		}
+		if err := separatedFirewall(ctx, "ufw-add", next); err != nil {
+			if restore := separatedFirewall(context.Background(), "ufw-add", existing); restore != nil {
+				return fmt.Errorf("firewall change and restoration failed: %w", restore)
+			}
+			return err
+		}
+		return nil
 	}
 	if s.ruleAllowsActiveSSH(ctx, existing, ip) {
 		if !sameFirewallHostEffect(existing, next) {
@@ -256,6 +278,9 @@ func (s *FirewallService) HostStatus(ctx context.Context) (string, bool, []model
 	if s == nil || s.cfg == nil || s.cfg.Features.PlatformMode == "dryrun" {
 		return "", false, nil, nil
 	}
+	if s.cfg.App.Separated {
+		return s.ufwStatus(ctx)
+	}
 	switch backend := s.detectBackend(); backend {
 	case "ufw":
 		return s.ufwStatus(ctx)
@@ -269,12 +294,15 @@ func (s *FirewallService) HostStatus(ctx context.Context) (string, bool, []model
 }
 
 func (s *FirewallService) ufwStatus(ctx context.Context) (string, bool, []models.PanelFirewallRule, error) {
-	res, err := s.runner.Run(ctx, system.CommandRequest{
-		Binary:  s.cfg.Paths.UFWBinary,
-		Args:    []string{"status"},
-		Timeout: 8 * time.Second,
-	})
-	combined := strings.TrimSpace(res.Stdout + "\n" + res.Stderr)
+	var combined string
+	var err error
+	if s.cfg.App.Separated {
+		combined, err = hostops.Call(ctx, hostops.Request{Operation: "ufw-status", Firewall: &hostops.FirewallRule{}}, nil)
+	} else {
+		res, runErr := s.runner.Run(ctx, system.CommandRequest{Binary: s.cfg.Paths.UFWBinary, Args: []string{"status"}, Timeout: 8 * time.Second})
+		combined = strings.TrimSpace(res.Stdout + "\n" + res.Stderr)
+		err = runErr
+	}
 	if err != nil && !strings.Contains(strings.ToLower(combined), "inactive") {
 		return "ufw", false, nil, err
 	}
@@ -283,7 +311,7 @@ func (s *FirewallService) ufwStatus(ctx context.Context) (string, bool, []models
 		return "ufw", false, nil, nil
 	}
 	rules := make([]models.PanelFirewallRule, 0)
-	scanner := bufio.NewScanner(strings.NewReader(res.Stdout))
+	scanner := bufio.NewScanner(strings.NewReader(combined))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(strings.ToLower(line), "status:") || strings.HasPrefix(line, "To") || strings.HasPrefix(line, "--") {
@@ -782,4 +810,12 @@ func addPort(ports map[string]struct{}, value string) {
 		return
 	}
 	ports[strconv.Itoa(port)] = struct{}{}
+}
+
+func separatedFirewall(ctx context.Context, op string, rule *models.PanelFirewallRule) error {
+	if !rule.Enabled {
+		return nil
+	}
+	_, err := hostops.Call(ctx, hostops.Request{Operation: op, Firewall: &hostops.FirewallRule{Action: rule.Action, Protocol: rule.Protocol, Port: rule.Port, Source: rule.Source}}, nil)
+	return err
 }

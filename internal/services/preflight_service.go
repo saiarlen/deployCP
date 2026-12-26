@@ -14,6 +14,7 @@ import (
 	"github.com/pkg/sftp"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
 	"deploycp/internal/repositories"
@@ -66,9 +67,9 @@ func (s *PreflightService) Run(ctx context.Context) PreflightReport {
 	}
 
 	if os.Geteuid() == 0 {
-		add("effective_user", "ok", "running with root privileges")
+		add("effective_user", "ok", "privileged host verification")
 	} else {
-		add("effective_user", "fail", "service should run as root to manage users, /etc, firewall, certbot, and cron")
+		add("effective_user", "fail", "run host verification as root")
 	}
 
 	requiredBinaries := []struct {
@@ -292,14 +293,22 @@ func commandFailureDetail(err error, output []byte) string {
 }
 
 func (s *PreflightService) restrictedShellSmokeTest(ctx context.Context) (string, error) {
-	if s.repos == nil || s.repos.SiteUsers == nil {
-		return "", nil
+	var users []models.SiteUser
+	if s.cfg.App.Separated {
+		accounts, err := hostops.RestrictedAccounts()
+		if err != nil {
+			return "", fmt.Errorf("verify installed SSH accounts: %w", err)
+		}
+		for _, account := range accounts {
+			users = append(users, models.SiteUser{Username: account.User, HomeDirectory: account.Home()})
+		}
+	} else if s.repos != nil && s.repos.SiteUsers != nil {
+		items, err := s.repos.SiteUsers.List()
+		if err != nil {
+			return "", fmt.Errorf("list SSH users: %w", err)
+		}
+		users = activeSSHUsers(items)
 	}
-	users, err := s.repos.SiteUsers.List()
-	if err != nil {
-		return "", fmt.Errorf("list SSH users: %w", err)
-	}
-	users = activeSSHUsers(users)
 	if len(users) == 0 {
 		return "", nil
 	}

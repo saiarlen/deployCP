@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Run only in a fresh, disposable, network-isolated Linux container. The real
+# updater writes host paths. The service controller simulates systemd only.
+set -euo pipefail
+[[ -f /.dockerenv && "${DEPLOYCP_DISPOSABLE_TEST:-}" == 1 && $EUID == 0 && ! -e /usr/local/bin/deploycp ]] || exit 2
+# Start from a real v1.2 install. The harness provides isolated service
+# identities and the test-only restart failure injection points.
+if [[ -x ./prior-controller ]]; then
+  if cmp -s ./prior-controller ./deploycp; then exit 1; fi
+  prior_build=true
+  mv ./deploycp ./candidate
+  mv ./prior-controller ./deploycp
+fi
+source tests/install-linux.sh minimal
+if [[ -x "$release/candidate" ]]; then
+  mv "$release/candidate" "$release/deploycp"
+  echo "Testing upgrade between different controller builds"
+fi
+export DEPLOYCP_VERSION=v1.2.1
+sqlite3() { command sqlite3 -cmd '.timeout 10000' "$@"; }
+scratch=$(mktemp -d)
+old_tree=$(stat -c '%d:%i' "$CORE_DIR")
+cp "$ENV_FILE" "$scratch/original"
+cp bin/deploycp "$scratch/previous"
+cp bin/deploycp-ingress "$scratch/previous-ingress"
+echo 'customer content' > "$SITES_DIR/index.html"
+echo '# unmanaged nginx' > /etc/nginx/sites-available/customer.conf
+systemctl stop deploycp
+sqlite3 "$db" <<'SQL'
+INSERT INTO users(username,email,password_hash) VALUES('fixture','fixture@example.invalid','preserve-hash');
+INSERT INTO platforms(name,type,app_runtime,root_path,port,enabled) VALUES('client','proxy','go','/srv/custom/htdocs',3210,0);
+INSERT INTO settings(key,value) VALUES('CLIENT','preserve-setting');
+INSERT INTO database_connections(label,engine,host,port,database,username,password_enc,website_id)
+ VALUES('db','postgres','localhost',5432,'db','client','preserve-ciphertext',1);
+SQL
+check_data() {
+  [[ "$(sqlite3 "$db" 'PRAGMA integrity_check')" == ok ]]
+  [[ "$(sqlite3 "$db" "SELECT password_hash FROM users WHERE username='fixture'")" == preserve-hash ]]
+  [[ "$(sqlite3 "$db" 'SELECT port,enabled,root_path FROM platforms WHERE id=1')" == '3210|0|/srv/custom/htdocs' ]]
+  [[ "$(sqlite3 "$db" "SELECT value FROM settings WHERE key='CLIENT'")" == preserve-setting ]]
+  [[ "$(sqlite3 "$db" 'SELECT password_enc FROM database_connections WHERE website_id=1')" == preserve-ciphertext ]]
+  grep -qx 'customer content' "$SITES_DIR/index.html"
+  grep -qx '# unmanaged nginx' /etc/nginx/sites-available/customer.conf
+  [[ "$(stat -c %a "$ENV_FILE")" == 600 ]]
+  systemctl is-active --quiet deploycp
+}
+update() { bash "$release/scripts/linux/update.sh" "$@"; }
+check_previous() {
+  check_data
+  [[ $(stat -c '%d:%i' "$CORE_DIR") == "$old_tree" && ! -e /opt/.deploycp-update ]]
+  cmp "$scratch/previous" "$CORE_DIR/bin/deploycp"
+  cmp "$scratch/previous-ingress" "$CORE_DIR/bin/deploycp-ingress"
+  cmp "$scratch/original" "$ENV_FILE"
+  [[ "$(sqlite3 "$db" "SELECT count(*) FROM sqlite_master WHERE name='deploycp_schema'")" == 1 ]]
+}
+systemctl start deploycp
+check_previous
+# Model a pre-channel installation with only its original pinned key.
+mv /var/lib/deploycp/recovery-public.pem "$scratch/root"
+mv /var/lib/deploycp/deploycp-channel.json "$scratch/policy"
+mv "$CORE_DIR/scripts/linux/deploycp-channel.json" "$scratch/old-policy"
+# Disk preflight must fail before stopping the original services.
+cat >/tmp/install-tools/df <<'SH'
+#!/usr/bin/env bash
+echo "fixture 100 100 0 100% /"
+SH
+chmod +x /tmp/install-tools/df
+if update; then exit 1; fi
+unlink /tmp/install-tools/df
+cmp "$scratch/root" /var/lib/deploycp/recovery-public.pem
+cmp "$scratch/policy" /var/lib/deploycp/deploycp-channel.json
+echo "PASS enrollment with existing release pin survives failed update"
+check_previous
+echo 'PASS insufficient disk space refusal before release exchange'
+for fault in fail interrupt; do
+  touch "/tmp/$fault"
+  if update; then echo "injected $fault was ignored" >&2; exit 1; fi
+  [[ ! -f "/tmp/$fault" ]]
+  if [[ "$fault" == interrupt ]]; then
+    [[ -e "$db.update-pending" ]]
+    # A damaged recovery set must never be copied over a live database.
+    journal=(/var/lib/deploycp/updates/*/snapshot)
+    cp -p "${journal[0]}" "$scratch/saved"
+    printf 'bad' > "${journal[0]}"
+    if update --recover-only; then exit 1; fi
+    [[ -e "$db.update-pending" && -f "${journal[0]}" ]]
+    cp -p "$scratch/saved" "${journal[0]}"
+    update --recover-only
+    [[ ! -e "$db.update-pending" ]]
+  fi
+  check_previous
+  echo "PASS $fault rollback"
+done
+# The service manager can report active before the panel answers HTTP.
+# Force a rollback and fail just the updater's readiness probe.
+cat >/tmp/install-tools/curl <<'SH'
+#!/usr/bin/env bash
+if [[ "$*" == *"--max-time 3 http://127.0.0.1:2024/robots.txt"* ]]; then exit 7; fi
+exec /usr/bin/curl "$@"
+SH
+chmod +x /tmp/install-tools/curl
+touch /tmp/fail
+if update >"$scratch/readiness.log" 2>&1; then exit 1; fi
+grep -Fq 'DeployCP HTTP readiness check failed' "$scratch/readiness.log"
+[[ ! -e /tmp/fail && -e "$db.update-pending" ]]
+unlink /tmp/install-tools/curl
+systemctl is-active --quiet deploycp
+running_pair=$(cat /tmp/controller.pid /tmp/ingress.pid)
+update --recover-only
+[[ $(cat /tmp/controller.pid /tmp/ingress.pid) == "$running_pair" ]]
+[[ ! -e "$db.update-pending" ]]
+check_previous
+page /profile
+echo 'PASS rollback remains pending until HTTP is ready'
+update
+check_data
+[[ $(stat -c '%d:%i' "$CORE_DIR") != "$old_tree" && ! -e /opt/.deploycp-update ]]
+diff <(grep -v '^APP_VERSION=' "$scratch/original") <(grep -v '^APP_VERSION=' "$ENV_FILE")
+[[ "$(sqlite3 "$db" 'SELECT MAX(version) FROM deploycp_schema')" -ge 5 ]]
+[[ "$(sqlite3 "$db" 'SELECT cpu_quota FROM platforms WHERE id=1')" == 0 ]]
+if [[ ${prior_build:-false} == true ]]; then
+  # Earlier controller builds used unkeyed session fingerprints. Always
+  # verify a real login after changing builds.
+  auth
+else
+  page /profile
+fi
+grep -qx APP_VERSION=v1.2.1 "$ENV_FILE"
+echo 'PASS upgrade, login and version'
+cd "$CORE_DIR"
+bin/deploycp inventory > "$scratch/inventory"
+grep -q "references=1 platform=1" "$scratch/inventory"
+bin/deploycp reconcile-managed --preview --platform 1 | grep -q client
+if flock "$db.operations.lock" bin/deploycp reconcile-managed --platform 1; then exit 1; fi
+echo 'PASS preview and external lock'
+# The deliberately invalid password above must prevent a misleading complete archive.
+if bash "$release/scripts/linux/backup.sh" >"$scratch/invalid.log" 2>&1; then exit 1; fi
+grep -q 'connection 1 dump failed' "$scratch/invalid.log"
+sed -i 's/^BACKUP_INCLUDE_DATABASES=true$/BACKUP_INCLUDE_DATABASES=false/' "$ENV_FILE"
+# Keep a transaction open so the committed row must be recovered from the WAL.
+[[ $(sqlite3 "$db" "PRAGMA journal_mode") == wal ]]
+exec 4> >(sqlite3 "$db")
+writer=$!
+printf '%s\n' "INSERT INTO settings(key,value) VALUES('WAL','wal-snapshot'); BEGIN IMMEDIATE; UPDATE settings SET value='uncommitted' WHERE key='WAL';" >&4
+for i in {1..50}; do [[ -s "$db-wal" ]] && break; sleep .1; done
+[[ -s "$db-wal" ]]
+archive="$(bash "$release/scripts/linux/backup.sh")"
+echo 'ROLLBACK;' >&4
+exec 4>&-
+wait "$writer"
+tar -xOf "$archive" "${db#/}" > "$scratch/restored.sqlite"
+[[ "$(sqlite3 "$scratch/restored.sqlite" "SELECT value FROM settings WHERE key='WAL'")" == wal-snapshot ]]
+[[ "$(sqlite3 "$scratch/restored.sqlite" 'PRAGMA integrity_check')" == ok ]]
+[[ "$(stat -c %a "$archive")" == 600 ]]
+tar -tzf "$archive" > "$scratch/contents"
+if grep -E '(\.sqlite-(wal|shm|journal)|\.operations.lock)$' "$scratch/contents"; then exit 1; fi
+for file in /etc/deploycp/release-public.pem /var/lib/deploycp/{recovery-public.pem,deploycp-channel.json}; do
+  tar -xOf "$archive" "${file#/}" | cmp - "$file"
+done
+echo 'PASS live WAL backup and recovery trust files'
+systemctl stop deploycp
+mv "$db" "$db.moved"
+if bash "$release/scripts/linux/backup.sh"; then exit 1; fi
+[[ ! -e "$db" ]]
+mv "$db.moved" "$db"
+systemctl start deploycp
+grep -q '^failed ' "$LOG_DIR/system/backup.status"
+echo 'PASS missing database refusal'
+# Prepare a failed snapshot without modifying the panel database.
+ln -s /bin/false "/tmp/install-tools/sqlite3"
+if DEPLOYCP_VERSION=v1.2.2 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
+grep -i snapshot "$scratch/snapshot.log"
+mv "/tmp/install-tools/sqlite3" "$scratch/failed-snapshot"
+check_data
+echo 'PASS failed snapshot leaves service and data intact'

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
+	rc "deploycp/internal/releasechannel"
 	"deploycp/internal/repositories"
 	"deploycp/internal/utils"
 )
@@ -82,7 +84,7 @@ func (s *UpdateService) Start() {
 }
 
 func (s *UpdateService) CheckEnabled() bool {
-	return !s.isDevVersion() && strings.TrimSpace(s.cfg.App.ReleaseRepo) != ""
+	return !s.isDevVersion() && (s.cfg.App.Separated || strings.TrimSpace(s.cfg.App.ReleaseRepo) != "")
 }
 
 func (s *UpdateService) CurrentVersion() string {
@@ -107,6 +109,42 @@ func (s *UpdateService) FullView() UpdateView {
 	return s.readView(true)
 }
 
+// Only the root worker can persist a change. It verifies the signed bytes
+// again under the same lock used by the command-line updater.
+func refreshChannel(ctx context.Context, client *http.Client) (rc.Policy, error) {
+	current, err := rc.Current()
+	if err != nil {
+		return rc.Policy{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, current.URL(), nil)
+	if err != nil {
+		return rc.Policy{}, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return rc.Policy{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return rc.Policy{}, fmt.Errorf("release channel download: %s", resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, rc.MaxSize+1))
+	if err != nil {
+		return rc.Policy{}, err
+	}
+	next, err := rc.Candidate(data)
+	if err != nil {
+		return rc.Policy{}, err
+	}
+	if next != current {
+		req := hostops.Request{Operation: "panel-channel", Update: &hostops.Release{Channel: data}}
+		if _, err = hostops.Call(ctx, req, nil); err != nil {
+			return rc.Policy{}, fmt.Errorf("saving release channel: %w", err)
+		}
+	}
+	return next, nil
+}
+
 func (s *UpdateService) CheckNow(ctx context.Context) error {
 	if !s.CheckEnabled() {
 		return nil
@@ -114,14 +152,29 @@ func (s *UpdateService) CheckNow(ctx context.Context) error {
 	s.checkMu.Lock()
 	defer s.checkMu.Unlock()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", s.cfg.App.ReleaseRepo), nil)
+	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" || len(via) >= 8 {
+			return fmt.Errorf("unsafe release redirect")
+		}
+		return nil
+	}}
+	repo := s.cfg.App.ReleaseRepo
+	var policy rc.Policy
+	if s.cfg.App.Separated {
+		var err error
+		policy, err = refreshChannel(ctx, client)
+		if err != nil {
+			return err
+		}
+		repo = policy.Repository
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo), nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "deploycp/"+s.DisplayVersion())
 
-	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -132,12 +185,18 @@ func (s *UpdateService) CheckNow(ctx context.Context) error {
 		return fmt.Errorf("github latest release check failed: %s %s", resp.Status, strings.TrimSpace(string(body)))
 	}
 	var release githubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
 		return err
 	}
 	latest := strings.TrimSpace(release.TagName)
 	current := strings.TrimSpace(s.CurrentVersion())
-	available := latest != "" && current != "" && normalizeVersion(latest) != normalizeVersion(current)
+	available := rc.Newer(latest, current)
+	if s.cfg.App.Separated {
+		if !rc.Stable(latest) || rc.Newer(policy.Minimum, latest) {
+			return fmt.Errorf("release below the signed minimum or invalid tag")
+		}
+		release.HTMLURL = "https://github.com/" + repo + "/releases/tag/" + latest
+	}
 
 	_ = s.settings.Set(updateInstalledVersionKey, current, false)
 	_ = s.settings.Set(updateLatestVersionKey, latest, false)
@@ -170,10 +229,20 @@ func (s *UpdateService) StartInstall(actor *uint, ip string) error {
 	if target == "" {
 		return fmt.Errorf("unable to resolve latest release version")
 	}
-	if normalizeVersion(target) == normalizeVersion(s.CurrentVersion()) {
+	if !rc.Newer(target, s.CurrentVersion()) {
 		return fmt.Errorf("already on the latest version")
 	}
 
+	if s.cfg.App.Separated {
+		req := hostops.Request{Operation: "panel-update", Update: &hostops.Release{Version: target}}
+		if _, err := hostops.Call(context.Background(), req, nil); err != nil {
+			return fmt.Errorf("update refused. Check the pinned release key, stable version and installed files: %w", err)
+		}
+		if s.audit != nil {
+			s.audit.Record(actor, "system.update.start", "deploycp_update", target, ip, map[string]any{"current_version": s.CurrentVersion()})
+		}
+		return nil
+	}
 	systemdRun, err := exec.LookPath("systemd-run")
 	if err != nil {
 		return fmt.Errorf("systemd-run not available on this host")
@@ -242,7 +311,7 @@ func (s *UpdateService) readView(includeLog bool) UpdateView {
 	latest := s.getSetting(updateLatestVersionKey)
 	latestURL := s.getSetting(updateLatestURLKey)
 	checkedAt := formatUpdateTimestamp(s.getSetting(updateCheckedAtKey))
-	available := s.CheckEnabled() && current != "" && latest != "" && normalizeVersion(current) != normalizeVersion(latest)
+	available := s.CheckEnabled() && rc.Newer(latest, current)
 	state := s.readJobState()
 
 	view := UpdateView{
@@ -333,10 +402,16 @@ func (s *UpdateService) coreDir() string {
 }
 
 func (s *UpdateService) statusFilePath() string {
+	if s.cfg.App.Separated {
+		return filepath.Join(hostops.UpdateState, "self-update.status")
+	}
 	return filepath.Join(s.cfg.Paths.StorageRoot, "logs", "self-update.status")
 }
 
 func (s *UpdateService) logFilePath() string {
+	if s.cfg.App.Separated {
+		return filepath.Join(hostops.UpdateState, "self-update.log")
+	}
 	return filepath.Join(s.cfg.Paths.StorageRoot, "logs", "self-update.log")
 }
 
@@ -459,10 +534,6 @@ func (s *UpdateService) readLogTail(maxBytes int64) string {
 	return string(data)
 }
 
-func normalizeVersion(v string) string {
-	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(v)), "v")
-}
-
 func boolString(v bool) string {
 	if v {
 		return "true"
@@ -479,5 +550,5 @@ func formatUpdateTimestamp(value string) string {
 	if err != nil {
 		return value
 	}
-	return t.In(time.Local).Format("2006-01-02T15:04:05Z07:00")
+	return t.In(utils.PanelLocation()).Format("2006-01-02T15:04:05Z07:00")
 }

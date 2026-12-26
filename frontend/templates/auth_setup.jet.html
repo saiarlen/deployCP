@@ -4,15 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ Title }} - {{ AppName }}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/notyf@3/notyf.min.css">
+  <link rel="stylesheet" href="/assets/vendor/utilities.css">
+<link rel="stylesheet" href="/assets/vendor/notyf.min.css">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
-  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/notyf@3/notyf.min.js"></script>
-  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="/assets/vendor/jquery.min.js"></script>
+  <script src="/assets/vendor/notyf.min.js"></script>
+  <script src="/assets/vendor/lucide.min.js"></script>
 </head>
 <body class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}">
   <div class="auth-shell">
@@ -33,6 +30,12 @@
 
         <form action="/setup" method="post" class="auth-form" novalidate>
           <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+          {{ if TokenRequired }}
+          <label class="auth-label">
+            Setup token
+            <input class="field auth-input" type="password" name="setup_token" required autocomplete="off" placeholder="Token from the server installer">
+          </label>
+          {{ end }}
           <label class="auth-label">
             Full Name
             <input class="field auth-input" type="text" name="name" required autocomplete="name" placeholder="John Doe">

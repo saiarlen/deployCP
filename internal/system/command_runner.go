@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -74,14 +75,15 @@ func (r *Runner) Run(ctx context.Context, req CommandRequest) (CommandResult, er
 	start := time.Now()
 	err := cmd.Run()
 	duration := time.Since(start)
-	result := CommandResult{Stdout: outBuf.String(), Stderr: errBuf.String(), Duration: duration}
+	result := CommandResult{Stdout: outBuf.String(), Stderr: errBuf.String(), Duration: duration, ExitCode: -1}
 
 	if cmd.ProcessState != nil {
 		result.ExitCode = cmd.ProcessState.ExitCode()
 	}
 
 	if r.audit != nil && req.AuditAction != "" {
-		r.audit.RecordSystemAction(req.ActorUserID, req.AuditAction, fmt.Sprintf("%s %s", req.Binary, strings.Join(req.Args, " ")), req.IP)
+		// Arguments and standard streams may contain SQL, private keys or other secrets.
+		r.audit.RecordSystemAction(req.ActorUserID, req.AuditAction, fmt.Sprintf("%s exit=%d elapsed_ms=%d", filepath.Base(req.Binary), result.ExitCode, duration.Milliseconds()), req.IP)
 	}
 
 	if ctx.Err() == context.DeadlineExceeded {

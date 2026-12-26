@@ -73,13 +73,18 @@ type DashboardHistoryPoint struct {
 type DashboardService struct {
 	repos *repositories.Repositories
 	once  sync.Once
+	stop  chan struct{}
+	done  chan struct{}
 	mu    sync.Mutex
+
+	sampleMu  sync.Mutex
+	sampledAt time.Time
+	latest    DashboardLiveMetrics
 
 	lastNetAt time.Time
 	lastRx    uint64
 	lastTx    uint64
 
-	lastPersistAt time.Time
 	lastCleanupAt time.Time
 
 	lastPublicIP        string
@@ -87,7 +92,7 @@ type DashboardService struct {
 }
 
 func NewDashboardService(repos *repositories.Repositories) *DashboardService {
-	return &DashboardService{repos: repos}
+	return &DashboardService{repos: repos, stop: make(chan struct{}), done: make(chan struct{})}
 }
 
 func (s *DashboardService) StartCollector() {
@@ -104,10 +109,8 @@ func (s *DashboardService) Build() (DashboardMetrics, error) {
 	redis, _ := s.repos.Redis.Count()
 	siteUsers, _ := s.repos.SiteUsers.Count()
 
-	cpuUsage := 0.0
-	if c, err := cpu.Percent(300*time.Millisecond, false); err == nil && len(c) > 0 {
-		cpuUsage = c[0]
-	}
+	live, _ := s.Live()
+	cpuUsage := live.CPUUsage
 	memoryPct := 0.0
 	memoryTotal := uint64(0)
 	if m, err := mem.VirtualMemory(); err == nil {
@@ -174,12 +177,20 @@ func (s *DashboardService) Build() (DashboardMetrics, error) {
 }
 
 func (s *DashboardService) Live() (DashboardLiveMetrics, error) {
-	metrics, err := s.sampleLive(true)
-	if err != nil {
-		return DashboardLiveMetrics{}, err
+	// Multiple browsers and simultaneous chart requests share one CPU interval.
+	s.sampleMu.Lock()
+	defer s.sampleMu.Unlock()
+	if time.Since(s.sampledAt) >= time.Second {
+		metrics, err := s.sampleLive()
+		if err != nil {
+			return DashboardLiveMetrics{}, err
+		}
+		s.latest = metrics
+		s.sampledAt = time.Now()
 	}
-	_ = s.persistSnapshot(metrics, false)
-	return metrics, nil
+	result := s.latest
+	result.CPUCoreUsage = append([]float64{}, result.CPUCoreUsage...)
+	return result, nil
 }
 
 func (s *DashboardService) History(rangeKey string) ([]DashboardHistoryPoint, error) {
@@ -195,7 +206,7 @@ func (s *DashboardService) History(rangeKey string) ([]DashboardHistoryPoint, er
 	}
 	points := downsampleHistory(rows, maxPoints)
 	if len(points) == 0 {
-		live, liveErr := s.sampleLive(false)
+		live, liveErr := s.Live()
 		if liveErr == nil {
 			points = append(points, DashboardHistoryPoint{
 				Timestamp:    live.Timestamp,
@@ -213,36 +224,39 @@ func (s *DashboardService) History(rangeKey string) ([]DashboardHistoryPoint, er
 	return points, nil
 }
 
+func (s *DashboardService) StopCollector() { close(s.stop); <-s.done }
 func (s *DashboardService) collectorLoop() {
+	defer close(s.done)
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
 
-	initial, err := s.sampleLive(false)
+	initial, err := s.Live()
 	if err == nil {
-		_ = s.persistSnapshot(initial, true)
+		_ = s.persistSnapshot(initial)
 	}
 	_ = s.cleanupSnapshots(false)
 
-	for range ticker.C {
-		metrics, mErr := s.sampleLive(false)
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-ticker.C:
+		}
+		metrics, mErr := s.Live()
 		if mErr == nil {
-			_ = s.persistSnapshot(metrics, true)
+			_ = s.persistSnapshot(metrics)
 		}
 		_ = s.cleanupSnapshots(false)
 	}
 }
 
-func (s *DashboardService) sampleLive(withCore bool) (DashboardLiveMetrics, error) {
+func (s *DashboardService) sampleLive() (DashboardLiveMetrics, error) {
 	now := time.Now()
 	perCore := []float64{}
 	total := 0.0
-	if withCore {
-		if values, err := cpu.Percent(200*time.Millisecond, true); err == nil {
-			perCore = values
-			total = avg(values)
-		}
-	} else if values, err := cpu.Percent(200*time.Millisecond, false); err == nil && len(values) > 0 {
-		total = values[0]
+	if values, err := cpu.Percent(200*time.Millisecond, true); err == nil {
+		perCore = values
+		total = avg(values)
 	}
 	memoryPct := 0.0
 	if m, err := mem.VirtualMemory(); err == nil {
@@ -297,19 +311,10 @@ func (s *DashboardService) sampleLive(withCore bool) (DashboardLiveMetrics, erro
 	}, nil
 }
 
-func (s *DashboardService) persistSnapshot(metrics DashboardLiveMetrics, force bool) error {
+func (s *DashboardService) persistSnapshot(metrics DashboardLiveMetrics) error {
 	if s.repos.SystemData == nil {
 		return nil
 	}
-	now := time.Now()
-	s.mu.Lock()
-	if !force && !s.lastPersistAt.IsZero() && now.Sub(s.lastPersistAt) < time.Minute {
-		s.mu.Unlock()
-		return nil
-	}
-	s.lastPersistAt = now
-	s.mu.Unlock()
-
 	return s.repos.SystemData.Create(&models.SystemMetricSnapshot{
 		CPUUsage:     metrics.CPUUsage,
 		MemoryUsed:   metrics.MemoryUsed,
@@ -337,7 +342,10 @@ func (s *DashboardService) cleanupSnapshots(force bool) error {
 	s.mu.Unlock()
 
 	cutoff := now.Add(-90 * 24 * time.Hour)
-	return s.repos.SystemData.DeleteOlderThan(cutoff)
+	if err := s.repos.SystemData.DeleteOlderThan(cutoff); err != nil {
+		return err
+	}
+	return s.repos.SystemData.PruneHistory(now)
 }
 
 func (s *DashboardService) resolvePublicIPv4() string {

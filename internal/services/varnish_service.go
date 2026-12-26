@@ -229,7 +229,7 @@ func renderVarnishSiteConfig(site *models.Website, cfgItem *models.VarnishConfig
 	snippetID := fmt.Sprintf("website_%d", site.ID)
 	lines := []string{
 		fmt.Sprintf("# DeployCP managed varnish rules for website %d (%s)", site.ID, site.Name),
-		fmt.Sprintf("# Generated at %s", time.Now().Format(time.RFC3339)),
+		fmt.Sprintf("# Generated at %s", time.Now().In(utils.PanelLocation()).Format(time.RFC3339)),
 		fmt.Sprintf("# Desired varnish frontend/listen target: %s", cfgItem.Server),
 		fmt.Sprintf("sub deploycp_recv_%s {", snippetID),
 		fmt.Sprintf("    if (req.http.host ~ %q) {", hostPattern),

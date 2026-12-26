@@ -1,6 +1,6 @@
 # DeployCP Complete Application Audit
 
-Code-audited feature inventory for the DeployCP panel.
+Historical inventory from June 2026. The former live smoke test and standalone Adminer launcher described below have since been retired. For the current v1.2 controller, see [supported host operations](separated-panel.md) and [isolated validation](v1.2-systemd-readiness.md).
 
 Generated: 2026-06-05  
 Scope: Go/Fiber routes, handlers, services, models, templates, frontend assets, CLI entrypoints, and Linux scripts in this repository.
@@ -1169,7 +1169,7 @@ For Next.js standalone builds:
 
 Delete flows are intended to clean managed platform resources. After deleting a platform, a manual go-live check should confirm:
 
-- Site directory state under `/home/deploycp/platforms/sites/<domain>`.
+- Site directory state under `/home/deploycp-sites/<domain>`.
 - Backup directory entries.
 - systemd units.
 - Nginx sites-enabled entries.

@@ -1,13 +1,14 @@
 package services
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net/mail"
+	"os"
+	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"deploycp/internal/config"
@@ -55,7 +56,7 @@ func (s *AuthService) EnsureBootstrapAdmin() error {
 		IsAdmin:      true,
 		IsActive:     true,
 	}
-	return s.users.Create(admin)
+	return s.users.CreateFirstAdmin(admin)
 }
 
 func (s *AuthService) NeedsSetup() bool {
@@ -63,7 +64,18 @@ func (s *AuthService) NeedsSetup() bool {
 	return errors.Is(err, gorm.ErrRecordNotFound)
 }
 
-func (s *AuthService) CreateInitialAdmin(name, email, username, password string) error {
+func (s *AuthService) CreateInitialAdmin(name, email, username, password, token string) error {
+	tokenPath := filepath.Join(s.cfg.Paths.StorageRoot, "setup-token")
+	if s.cfg.App.Separated {
+		tokenPath = filepath.Join(filepath.Dir(s.cfg.Database.SQLitePath), "setup-token")
+	}
+	if s.cfg.Security.SetupTokenRequired {
+		data, err := os.ReadFile(tokenPath)
+		key := strings.TrimSpace(string(data))
+		if err != nil || len(key) < 32 || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(token)), []byte(key)) != 1 {
+			return errors.New("Invalid setup token. Check the token file on your server.")
+		}
+	}
 	if !s.NeedsSetup() {
 		return fmt.Errorf("admin already exists")
 	}
@@ -95,10 +107,17 @@ func (s *AuthService) CreateInitialAdmin(name, email, username, password string)
 		IsAdmin:      true,
 		IsActive:     true,
 	}
-	return s.users.Create(admin)
+	if err := s.users.CreateFirstAdmin(admin); err != nil {
+		return err
+	}
+	if s.cfg.Security.SetupTokenRequired {
+		_ = os.Remove(tokenPath)
+	}
+	s.audit.Record(&admin.ID, "auth.setup.complete", "user", "self", "", nil)
+	return nil
 }
 
-func (s *AuthService) Authenticate(username, password string) (*models.User, error) {
+func (s *AuthService) Authenticate(username, password, code string) (*models.User, error) {
 	identifier := strings.TrimSpace(username)
 	if identifier == "" || password == "" {
 		return nil, errors.New("invalid username or password")
@@ -118,23 +137,39 @@ func (s *AuthService) Authenticate(username, password string) (*models.User, err
 	if !u.IsActive || !utils.VerifyPassword(u.PasswordHash, password) {
 		return nil, errors.New("invalid username or password")
 	}
+	factor, err := s.users.Factor(u.ID)
+	if err != nil {
+		return nil, errors.New("Sign-in verification is temporarily unavailable.")
+	}
+	if factor != nil {
+		if err := s.verifyFactor(factor, code); err != nil {
+			return nil, err
+		}
+	}
 	_ = s.users.UpdateLastLogin(u.ID)
 	return u, nil
 }
 
-func (s *AuthService) StartUserSession(user *models.User, sid string, ip, ua string) error {
-	expiresAt := time.Now().Add(24 * time.Hour)
-	if sid == "" {
-		sid = uuid.NewString()
+func (s *AuthService) RecordLogin(uid *uint, ip string) {
+	action := "auth.login.failed"
+	if uid != nil {
+		action = "auth.login.success"
 	}
-	return s.sessions.Create(&models.AuthSession{SessionID: sid, UserID: user.ID, IP: ip, UserAgent: ua, ExpiresAt: expiresAt})
+	s.audit.Record(uid, action, "user", "self", ip, nil)
 }
 
-func (s *AuthService) EndUserSession(sid string) error {
-	if sid == "" {
-		return nil
+func (s *AuthService) ActiveSessions(uid uint) ([]models.AuthSession, error) {
+	return s.sessions.ListActive(uid)
+}
+func (s *AuthService) RevokeSessions(uid uint, current string, target uint, ip string) error {
+	if current == "" {
+		return errors.New("current login is unavailable")
 	}
-	return s.sessions.DeleteBySessionID(sid)
+	if err := s.sessions.RevokeOthers(uid, current, target); err != nil {
+		return err
+	}
+	s.audit.Record(&uid, "auth.session.revoke", "session", fmt.Sprint(target), ip, map[string]bool{"all_others": target == 0})
+	return nil
 }
 
 func (s *AuthService) ChangePassword(userID uint, current, next string) error {
@@ -149,7 +184,7 @@ func (s *AuthService) ChangePassword(userID uint, current, next string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.users.UpdatePassword(userID, hash); err != nil {
+	if err := s.users.UpdatePassword(userID, u.PasswordHash, hash); err != nil {
 		return err
 	}
 	s.audit.Record(&userID, "auth.password.update", "user", "self", "", nil)
@@ -176,7 +211,7 @@ func (s *AuthService) UpdateProfile(userID uint, name, email string) error {
 	}
 	u.Name = nextName
 	u.Email = nextEmail
-	if err := s.users.Update(u); err != nil {
+	if err := s.users.UpdateProfile(u); err != nil {
 		return err
 	}
 	s.audit.Record(&userID, "auth.profile.update", "user", "self", "", map[string]any{
@@ -184,4 +219,15 @@ func (s *AuthService) UpdateProfile(userID uint, name, email string) error {
 		"email": nextEmail,
 	})
 	return nil
+}
+
+func (s *AuthService) ConfirmIdentity(uid uint, password, code, ip string) bool {
+	user, err := s.users.FindByID(uid)
+	valid := err == nil && user.IsActive && utils.VerifyPassword(user.PasswordHash, password)
+	if valid {
+		factor, err := s.users.Factor(uid)
+		valid = err == nil && (factor == nil || s.verifyFactor(factor, code) == nil)
+	}
+	s.audit.Record(&uid, "auth.database.confirm", "user", "self", ip, map[string]bool{"verified": valid})
+	return valid
 }

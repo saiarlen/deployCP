@@ -17,9 +17,11 @@ type User struct {
 }
 
 type UserPlatformAccess struct {
-	ID         uint `gorm:"primaryKey"`
-	UserID     uint `gorm:"not null;index;uniqueIndex:idx_user_platform_access,priority:1"`
-	PlatformID uint `gorm:"not null;index;uniqueIndex:idx_user_platform_access,priority:2"`
+	User       User    `gorm:"constraint:OnDelete:CASCADE" json:"-"`
+	Platform   Website `gorm:"foreignKey:PlatformID;constraint:OnDelete:CASCADE" json:"-"`
+	ID         uint    `gorm:"primaryKey"`
+	UserID     uint    `gorm:"not null;index;uniqueIndex:idx_user_platform_access,priority:1"`
+	PlatformID uint    `gorm:"not null;index;uniqueIndex:idx_user_platform_access,priority:2"`
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
@@ -37,11 +39,13 @@ type AuthSession struct {
 }
 
 type Website struct {
+	WordPress            bool   `gorm:"not null;default:false"`
 	ID                   uint   `gorm:"primaryKey"`
 	Name                 string `gorm:"size:120;index;not null"`
 	RootPath             string `gorm:"size:255;not null"`
+	PublicSubpath        string `gorm:"size:255;not null;default:''"`
 	Type                 string `gorm:"size:30;not null;default:static"` // static|php|proxy
-	AppRuntime           string `gorm:"size:30"`                         // go|python|node|binary (only for proxy sites)
+	AppRuntime           string `gorm:"size:32;index"`                   // go|python|node|binary (only for proxy sites)
 	AppWorkingDirectory  string `gorm:"size:255"`                        // runtime service working directory for linked app platforms
 	ShellRuntime         string `gorm:"size:30"`                         // go|python|node|php for SSH/runtime PATH only
 	ShellRuntimeVersion  string `gorm:"size:32"`
@@ -57,6 +61,7 @@ type Website struct {
 	Workers              int
 	WorkerClass          string `gorm:"size:32"`
 	MaxMemory            string `gorm:"size:16"`
+	CPUQuota             int    `gorm:"column:cpu_quota;not null;default:0"`
 	Timeout              int
 	ExecMode             string `gorm:"size:16"`
 	StdoutLogPath        string `gorm:"size:255"`
@@ -75,18 +80,37 @@ type Website struct {
 	ErrorLogPath         string `gorm:"size:255"`
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
-	Domains              []WebsiteDomain
-	SiteUser             *SiteUser `gorm:"foreignKey:SiteUserID"`
+	Domains              []WebsiteDomain `gorm:"constraint:OnDelete:CASCADE"`
+	EnvVars              []AppEnvVar     `gorm:"foreignKey:GoAppID;constraint:OnDelete:CASCADE" json:"-"`
+	SiteUser             *SiteUser       `gorm:"foreignKey:SiteUserID"`
 }
 
 func (Website) TableName() string {
 	return "platforms"
 }
 
+// ManagedDomain never selects an alias based on database row order.
+func (site *Website) ManagedDomain() string {
+	if site == nil {
+		return ""
+	}
+	name := ""
+	for _, d := range site.Domains {
+		if !d.Primary {
+			continue
+		}
+		if name != "" || d.Domain == "" {
+			return ""
+		}
+		name = d.Domain
+	}
+	return name
+}
+
 type WebsiteDomain struct {
 	ID        uint   `gorm:"primaryKey"`
 	WebsiteID uint   `gorm:"index;not null"`
-	Domain    string `gorm:"size:190;index;not null"`
+	Domain    string `gorm:"size:190;uniqueIndex;not null"`
 	Primary   bool   `gorm:"not null;default:false"`
 	SSLReady  bool   `gorm:"-" json:"-"`
 	CreatedAt time.Time
@@ -130,6 +154,7 @@ type GoApp struct {
 	Workers             int
 	WorkerClass         string `gorm:"size:32"`
 	MaxMemory           string `gorm:"size:16"`
+	CPUQuota            int    `gorm:"column:cpu_quota;not null;default:0"`
 	Timeout             int
 	ExecMode            string `gorm:"size:16"`
 	StdoutLogPath       string `gorm:"size:255"`
@@ -139,8 +164,8 @@ type GoApp struct {
 	Enabled             bool   `gorm:"not null;default:true"`
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
-	EnvVars             []AppEnvVar
-	Website             *Website `gorm:"-"`
+	EnvVars             []AppEnvVar `json:"-"`
+	Website             *Website    `gorm:"-"`
 }
 
 func (GoApp) TableName() string {
@@ -149,8 +174,8 @@ func (GoApp) TableName() string {
 
 type AppEnvVar struct {
 	ID        uint   `gorm:"primaryKey"`
-	GoAppID   uint   `gorm:"index;not null"`
-	Key       string `gorm:"size:128;not null"`
+	GoAppID   uint   `gorm:"uniqueIndex:idx_env_platform_key,priority:1;not null"`
+	Key       string `gorm:"size:128;uniqueIndex:idx_env_platform_key,priority:2;not null"`
 	Value     string `gorm:"type:text"`
 	Masked    bool   `gorm:"not null;default:false"`
 	CreatedAt time.Time
@@ -265,6 +290,7 @@ type PlatformHealthCheck struct {
 }
 
 type PlatformBackup struct {
+	DataMAC     string     `gorm:"size:64" json:"-"`
 	ID          uint       `gorm:"primaryKey"`
 	WebsiteID   uint       `gorm:"index;not null"`
 	FilePath    string     `gorm:"size:255;not null"`
@@ -418,4 +444,13 @@ type FTPUser struct {
 	IsActive    bool   `gorm:"not null;default:true"`
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+// TwoFactor is deliberately separate from User, which is passed to templates.
+type TwoFactor struct {
+	User            User   `gorm:"constraint:OnDelete:CASCADE" json:"-"`
+	UserID          uint   `gorm:"primaryKey;autoIncrement:false"`
+	EncryptedSecret string `gorm:"not null"`
+	LastCounter     int64  `gorm:"not null"`
+	RecoveryHashes  string `gorm:"not null"`
 }

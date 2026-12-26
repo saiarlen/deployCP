@@ -38,7 +38,7 @@ func (h *BaseHandler) Render(c *fiber.Ctx, page string, data fiber.Map) error {
 	section := sectionFromPage(page)
 	data["Section"] = section
 	data["AppName"] = h.Config.App.Name
-	data["BaseURL"] = h.Config.App.BaseURL
+	data["BaseURL"] = h.Config.App.EffectiveURL()
 	data["Flash"] = h.Sessions.PullFlash(c)
 	data["AuthUser"] = c.Locals("auth_user")
 	data["AuthUserRole"] = authUserRole(c)
@@ -119,7 +119,7 @@ func displayServerAddress(cfg *config.Config, requestHost string) string {
 	candidates := make([]string, 0, 3)
 	if cfg != nil {
 		candidates = append(candidates, strings.TrimSpace(cfg.App.Host))
-		baseURL := strings.TrimSpace(cfg.App.BaseURL)
+		baseURL := strings.TrimSpace(cfg.App.EffectiveURL())
 		if baseURL != "" {
 			if u, err := url.Parse(baseURL); err == nil {
 				candidates = append(candidates, strings.TrimSpace(u.Hostname()))

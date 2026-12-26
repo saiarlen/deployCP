@@ -20,13 +20,13 @@ func NewEngine(cfg *config.Config) *jet.Engine {
 	_ = cfg
 	engine.Reload(true)
 	engine.AddFunc("formatTime", func(t time.Time) string {
-		return t.In(time.Local).Format("2006-01-02 15:04:05")
+		return t.In(utils.PanelLocation()).Format("2006-01-02 15:04:05")
 	})
 	engine.AddFunc("formatTimePtr", func(t *time.Time) string {
 		if t == nil {
 			return ""
 		}
-		return t.In(time.Local).Format("2006-01-02 15:04:05")
+		return t.In(utils.PanelLocation()).Format("2006-01-02 15:04:05")
 	})
 	engine.AddFunc("formatPct", func(v float64) string {
 		return fmt.Sprintf("%.1f%%", v)

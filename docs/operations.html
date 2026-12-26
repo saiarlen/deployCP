@@ -3,11 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DeployCP Operations</title>
+  <title>DeployCP v1.2 Operations</title>
   <meta name="description" content="Operational behavior for runtime management, nginx, SSL, cron, firewall, DB, FTP, Redis, Varnish, and logs in DeployCP.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body data-page="operations">
@@ -33,28 +30,28 @@
         <header class="hero hero-compact">
           <div class="hero-copy">
             <div class="eyebrow">Managed Operations</div>
-            <h1>What the panel writes, starts, reloads, and cleans up on Linux.</h1>
-            <p class="hero-lead">DeployCP keeps the existing panel flow, but the work behind it is real host behavior: scoped users, directories, runtime selection, config generation, service units, firewall rules, and lifecycle cleanup.</p>
+            <h1>Manage sites and services on Linux.</h1>
+            <p class="hero-lead">DeployCP v1.2 separates the web listener, panel controller and privileged host worker. The worker checks the target and its ownership before applying each change.</p>
           </div>
         </header>
 
         <section class="section anchor-section" id="platform-scope">
           <div class="section-head">
             <div class="section-label">Platform Scope</div>
-            <h2>Per-platform resources are host-backed.</h2>
+            <h2>Site ownership and files</h2>
           </div>
           <div class="feature-grid">
             <article class="feature-card">
               <h3>Site users</h3>
-              <p>Platform site users are real Linux users with scoped home and folder access. SSH and runtime defaults are applied through the platform environment.</p>
+              <p>Each platform has its own Linux account. Enable restricted SSH access only for trusted operators. Additional logins have separate identities.</p>
             </article>
             <article class="feature-card">
               <h3>Platform folders</h3>
-              <p>Each platform gets a real directory tree for web files, logs, temp state, runtime metadata, and generated process files.</p>
+              <p>Upload site files to <code>/home/deploycp-sites/&lt;domain&gt;/htdocs</code>. Keep private files outside the document root.</p>
             </article>
             <article class="feature-card">
               <h3>Cleanup</h3>
-              <p>Platform deletion removes scoped Linux resources in cleanup order rather than only deleting SQLite rows.</p>
+              <p>Detaching an application keeps the site and files. Requests return HTTP 503 until you attach a working service. Deleting a platform retires its home.</p>
             </article>
           </div>
         </section>
@@ -62,7 +59,7 @@
         <section class="section anchor-section" id="runtime">
           <div class="section-head">
             <div class="section-label">Runtime Strategy</div>
-            <h2>Runtime version selection is per platform, not global guesswork.</h2>
+            <h2>Choose a runtime for each platform.</h2>
           </div>
           <div class="timeline">
             <article class="timeline-item">
@@ -75,8 +72,8 @@
             <article class="timeline-item">
               <div class="timeline-index">02</div>
               <div>
-                <h3>Platform defaults are written into runtime env files</h3>
-                <p>Each platform gets <code>.deploycp/runtime.env</code>, which is then sourced by SSH shells, cron wrappers, and generated service units.</p>
+                <h3>Set the entry point and port</h3>
+                <p>Use Runtime Setup for the version, entry point and free loopback port. DeployCP manages the environment in its root-owned registry and checks that the site account owns the listener.</p>
               </div>
             </article>
             <article class="timeline-item">
@@ -92,24 +89,24 @@
         <section class="section anchor-section" id="web-edge">
           <div class="section-head">
             <div class="section-label">Web And Edge</div>
-            <h2>Nginx, SSL, firewall, and Varnish are all wired to the host.</h2>
+            <h2>Routing, certificates and access</h2>
           </div>
           <div class="feature-grid">
             <article class="feature-card">
               <h3>Nginx</h3>
-              <p>Writes real config, validates it before reload, supports redirects, ACME challenge paths, IP restrictions, auth, and managed platform log files.</p>
+              <p>DeployCP checks configuration before reloading Nginx. Review alias coverage, access rules and the document root after changes.</p>
             </article>
             <article class="feature-card">
               <h3>SSL</h3>
-              <p>Uses Let's Encrypt when Certbot is available and supports imported or self-signed certificates stored in managed SSL storage.</p>
+              <p>Certbot uses HTTP-01. Verify public DNS and port 80 for the primary name and every alias. The controller checks eligible active Let’s Encrypt certificates within 30 days of expiry. Replace imported and self-signed certificates manually.</p>
             </article>
             <article class="feature-card">
               <h3>Firewall</h3>
-              <p>Applies real host rules from the settings page using <code>ufw</code>, <code>firewall-cmd</code>, or <code>iptables</code>.</p>
+              <p>Administrators can manage UFW rules for individual high ports and specific IPv4 sources. SSH ports, the panel port and active TCP listeners are protected.</p>
             </article>
             <article class="feature-card">
               <h3>Varnish</h3>
-              <p>Generates per-site VCL fragments, validates them with <code>varnishd -C</code>, and reloads the configured Varnish service.</p>
+              <p>The worker validates a shared policy include and reloads Varnish. Route traffic through Varnish separately. Disable caching before changing aliases, access rules or maintenance mode.</p>
             </article>
           </div>
         </section>
@@ -117,7 +114,7 @@
         <section class="section anchor-section" id="services-data">
           <div class="section-head">
             <div class="section-label">Services And Data</div>
-            <h2>Panel actions map to service-backed resources.</h2>
+            <h2>Services and scheduled jobs</h2>
           </div>
           <div class="table-wrap">
             <table>
@@ -126,8 +123,8 @@
               </thead>
               <tbody>
                 <tr><td><code>system services</code></td><td>Detects installed state, installs packages when needed for supported services, and runs start/stop/restart/status via systemd.</td></tr>
-                <tr><td><code>MariaDB / PostgreSQL</code></td><td>Creates and drops managed local databases and users when admin credentials are configured.</td></tr>
-                <tr><td><code>FTP</code></td><td>Creates real Linux FTP users with a no-login shell and updates managed ProFTPD config snippets.</td></tr>
+                <tr><td><code>MariaDB / PostgreSQL</code></td><td>Provisions local databases and users through Unix sockets. The authenticated panel opens Adminer on demand.</td></tr>
+                <tr><td><code>FTP</code></td><td>New installations require explicit FTPS. Verify the server certificate before signing in. Virtual accounts share the site UID and stay inside <code>htdocs</code>.</td></tr>
                 <tr><td><code>Redis</code></td><td>Creates dedicated Redis instances as systemd units and keeps DB numbering and ports unique where applicable.</td></tr>
                 <tr><td><code>cron</code></td><td>Writes wrapper scripts plus <code>/etc/cron.d</code> entries and removes them during cleanup.</td></tr>
               </tbody>
@@ -138,16 +135,20 @@
         <section class="section anchor-section" id="logs-cleanup">
           <div class="section-head">
             <div class="section-label">Logs And Delete Flow</div>
-            <h2>Logs stay mapped to real files, and delete cleans real resources.</h2>
+            <h2>Logs and platform retirement</h2>
           </div>
           <div class="stack">
             <div class="info-strip">
-              <strong>Logs:</strong>
-              <span>Access, error, and app logs are read from actual platform log paths, not fake sample output.</span>
+              <strong>Logs</strong>
+              <span>Inspect Nginx access and error logs under <code>/var/log/deploycp/system/sites</code>. Application output goes to the systemd journal.</span>
             </div>
             <div class="info-strip">
-              <strong>Delete:</strong>
-              <span>Platform deletion removes scoped users, folders, nginx config, SSL assets, cron entries, FTP users, managed DB resources, Redis units, and generated runtime state.</span>
+              <strong>Backups</strong>
+              <span>Platform file restore replaces the document root. Data recovery is a separate action. For a replacement server, keep an independent host backup and plan to rebuild the OS, packages, accounts and database roles. Test recovery on a separate machine.</span>
+            </div>
+            <div class="info-strip">
+              <strong>Retirement</strong>
+              <span>Verify a backup and remove linked databases, Redis instances, FTP accounts, cron jobs and additional users separately. The worker retires the original login and moves its home under <code>/home/deploycp-sites/.retired/</code>. Protect retained files and logs.</span>
             </div>
           </div>
         </section>

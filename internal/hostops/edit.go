@@ -1,0 +1,277 @@
+package hostops
+
+import (
+	"context"
+	"deploycp/internal/webpolicy"
+	"fmt"
+	"net/netip"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+)
+
+func validMaintenanceList(list string) bool {
+	if list == "" {
+		return true
+	}
+	lines := strings.Split(list, "\n")
+	if len(lines) > 64 {
+		return false
+	}
+	for _, line := range lines {
+		if ip, e := netip.ParseAddr(line); e == nil && ip.Zone() == "" && ip.String() == line {
+			continue
+		}
+		if prefix, e := netip.ParsePrefix(line); e != nil || prefix.Masked().String() != line {
+			return false
+		}
+	}
+	return true
+}
+
+type SiteEdit struct {
+	MaintenanceIPs string
+	SiteRef
+	PublicSubpath                   string
+	Limit, Version, PHP, Directives string
+	Enabled                         bool
+	Settings                        *PHPOptions
+	PHPOverrides                    PHPOverrides
+}
+type PHPOptions struct {
+	Memory, Execution, Input, Variables, Post, Upload string
+}
+
+// The worker only receives typed options. Never copy submitted INI text into
+// a pool file, where it could also configure the FPM service itself.
+type PHPOverrides struct {
+	HideErrors bool
+	Timezone   string
+}
+
+var phpZone = regexp.MustCompile(`^(UTC|[A-Za-z_]+(/[A-Za-z0-9_+-]+)+)$`)
+
+func (p PHPOverrides) Valid() bool {
+	if p.Timezone == "" {
+		return true
+	}
+	if len(p.Timezone) > 100 || !phpZone.MatchString(p.Timezone) {
+		return false
+	}
+	_, err := time.LoadLocation(p.Timezone)
+	return err == nil
+}
+
+var sizeValue = regexp.MustCompile("^[1-9][0-9]{0,5}[KMG]?$")
+var numericValue = regexp.MustCompile("^[0-9]{1,7}$")
+
+func (p PHPOptions) valid() bool {
+	return sizeValue.MatchString(p.Memory) && sizeValue.MatchString(p.Post) && sizeValue.MatchString(p.Upload) && numericValue.MatchString(p.Execution) && numericValue.MatchString(p.Input) && numericValue.MatchString(p.Variables)
+}
+func (e SiteEdit) validate(op string) error {
+	if !e.valid() {
+		return denied
+	}
+	base := SiteEdit{SiteRef: e.SiteRef}
+	switch op {
+	case "site-edit":
+		if !webpolicy.ValidPublicSubpath(e.PublicSubpath) {
+			return denied
+		}
+		if !validMaintenanceList(e.MaintenanceIPs) {
+			return denied
+		}
+		base.MaintenanceIPs = e.MaintenanceIPs
+		base.PublicSubpath = e.PublicSubpath
+		base.Enabled = e.Enabled
+		base.PHP = e.PHP
+		if e.PHP != "" && !phpVersion.MatchString(e.PHP) {
+			return denied
+		}
+	case "site-vhost":
+		normalized, err := webpolicy.Directives(e.Directives)
+		if err != nil || normalized != e.Directives {
+			return denied
+		}
+		base.Directives = normalized
+	case "site-limit":
+		if !sizeValue.MatchString(e.Limit) {
+			return denied
+		}
+		base.Limit = e.Limit
+	case "site-php":
+		if !phpVersion.MatchString(e.PHP) || e.Settings == nil || !e.Settings.valid() || !e.PHPOverrides.Valid() {
+			return denied
+		}
+		base.PHP = e.PHP
+		base.Settings = e.Settings
+		base.PHPOverrides = e.PHPOverrides
+	case "site-version":
+		if !versionSelector.MatchString(e.Version) {
+			return denied
+		}
+		base.Version = e.Version
+	default:
+		return denied
+	}
+	if e != base {
+		return denied
+	}
+	return nil
+}
+
+var versionSelector = regexp.MustCompile("^(python|go|node)[0-9]{1,3}([.][0-9]{1,3}){0,2}$")
+
+func (s siteRecord) poolFile() string {
+	return "/etc/php/" + s.PHP + "/fpm/pool.d/" + s.name() + ".conf"
+}
+func (s siteRecord) socketName() string {
+	if s.VersionedPool {
+		return s.name() + "-" + s.PHP
+	}
+	return s.name()
+}
+func (s siteRecord) poolText() string {
+	text := fmt.Sprintf("[%s]\nuser = %s\ngroup = %s\nlisten = /run/php/%s.sock\nlisten.owner = www-data\nlisten.mode = 0600\npm = ondemand\npm.max_children = 4\npm.process_idle_timeout = 10s\n", s.name(), s.User, s.User, s.socketName())
+	if p := s.Settings; p != nil {
+		text += fmt.Sprintf("php_admin_value[memory_limit] = %s\nphp_admin_value[max_execution_time] = %s\nphp_admin_value[max_input_time] = %s\nphp_admin_value[max_input_vars] = %s\nphp_admin_value[post_max_size] = %s\nphp_admin_value[upload_max_filesize] = %s\n", p.Memory, p.Execution, p.Input, p.Variables, p.Post, p.Upload)
+	}
+	if s.PHPOverrides.HideErrors {
+		text += "php_admin_flag[display_errors] = off\n"
+	}
+	if s.PHPOverrides.Timezone != "" {
+		text += "php_admin_value[date.timezone] = " + s.PHPOverrides.Timezone + "\n"
+	}
+	return text
+}
+func (s siteRecord) reloadPool(ctx context.Context) error {
+	if command(ctx, "/usr/sbin/php-fpm"+s.PHP, "-t").Run() != nil {
+		return denied
+	}
+	return system(ctx, "reload", "php"+s.PHP+"-fpm")
+}
+func (s siteRecord) ownsPool() bool {
+	return s.Kind == "php" && phpVersion.MatchString(s.PHP) && trustedParent(s.poolFile()) == nil && matchesConfig(s.poolFile(), s.poolText(), false)
+}
+
+func (e SiteEdit) apply(ctx context.Context, op string) response {
+	err := withRegistry(func() error {
+		s, err := e.SiteRef.load()
+		if err != nil {
+			return err
+		}
+		next := s
+		switch op {
+		case "site-edit":
+			if s.Cache != nil && (!e.Enabled || s.PublicSubpath != e.PublicSubpath) {
+				return denied
+			}
+			if e.PublicSubpath != "" && s.Kind != "static" && s.Kind != "php" {
+				return denied
+			}
+			next.PublicSubpath = e.PublicSubpath
+			next.Disabled = !e.Enabled
+			next.MaintenanceIPs = e.MaintenanceIPs
+		case "site-vhost":
+			next.Directives = e.Directives
+		case "site-limit":
+			next.Limit = e.Limit
+		case "site-version":
+			if s.Runtime != nil || !installedSelector(s.Kind, e.Version) {
+				return denied
+			}
+			next.Version = e.Version
+		case "site-php":
+			next.Settings = e.Settings
+			next.PHPOverrides = e.PHPOverrides
+		}
+		if e.PHP != "" {
+			next.PHP = e.PHP
+		}
+		if s.PHP != next.PHP || s.Settings != next.Settings {
+			if !s.ownsPool() {
+				return denied
+			}
+			return s.switchPool(ctx, next)
+		}
+		return s.change(ctx, next)
+	})
+	return response{Failed: err != nil}
+}
+
+func installedSelector(kind, version string) bool {
+	plan, err := (Package{Kind: kind, Version: version}).plan()
+	if err != nil || kind == "php" {
+		return false
+	}
+	path := runtimeRoot + "/" + kind + "/" + version + "/bin/" + plan.command
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0 && trustedParent(path) == nil
+}
+
+// Publish and validate a new FPM listener before changing the live vhost.
+func (s siteRecord) switchPool(ctx context.Context, next siteRecord) (err error) {
+	migrate := s.PHP != next.PHP
+	if migrate {
+		next.VersionedPool = true
+		if trustedParent(next.poolFile()) != nil {
+			return denied
+		}
+		err = publish(next.poolFile(), next.poolText(), 0644, 0)
+	} else {
+		err = replaceFile(next.poolFile(), next.poolText(), 0644)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			rollback(func(c context.Context) {
+				if migrate {
+					_ = os.Remove(next.poolFile())
+				} else {
+					_ = replaceFile(s.poolFile(), s.poolText(), 0644)
+				}
+				_ = next.reloadPool(c)
+			})
+		}
+	}()
+	if err = next.reloadPool(ctx); err != nil {
+		return err
+	}
+	if migrate {
+		// A reload request can return before FPM has bound the new listener.
+		for attempt := 0; ; attempt++ {
+			info, e := os.Lstat("/run/php/" + next.socketName() + ".sock")
+			if e == nil && info.Mode()&os.ModeSocket != 0 {
+				break
+			}
+			if attempt >= 50 {
+				return denied
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+	if err = s.change(ctx, next); err != nil {
+		return err
+	}
+	if migrate {
+		if err = os.Remove(s.poolFile()); err == nil {
+			err = s.reloadPool(ctx)
+		}
+		if err != nil {
+			rollback(func(c context.Context) {
+				_ = publish(s.poolFile(), s.poolText(), 0644, 0)
+				_ = s.reloadPool(c)
+				_ = next.change(c, s)
+			})
+			return err
+		}
+	}
+	return nil
+}

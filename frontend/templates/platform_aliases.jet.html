@@ -1,0 +1,18 @@
+{{ if ManagedRestore && IsAdmin }}
+<section class="surface p-5 mb-5">
+  <h3 class="text-sm font-semibold">Domain aliases</h3>
+  <p class="text-sm mt-1 opacity-70">Aliases serve the same content as {{ PrimaryDomain }}. Update the certificate after adding a domain.</p>
+  {{ range _, alias := AliasDomains }}{{ if !alias.Primary && alias.Domain != PrimaryDomain }}
+  <form class="flex items-center justify-between gap-3 mt-3" action="{{ AliasBase }}/{{ alias.ID }}/delete" method="post" data-confirm-message="Remove this domain alias from the site?">
+    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+    <span class="break-all text-sm">{{ alias.Domain }}</span>
+    <button class="btn btn-sm btn-danger" type="submit">Remove alias</button>
+  </form>
+  {{ end }}{{ end }}
+  <form action="{{ AliasBase }}" class="flex flex-wrap items-end gap-3 mt-4" method="post">
+    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+    <label class="flex-1 text-sm font-medium">Domain name<input class="field mt-2" name="domain" placeholder="www.example.com" required></label>
+    <button class="btn" type="submit">Add alias</button>
+  </form>
+</section>
+{{ end }}

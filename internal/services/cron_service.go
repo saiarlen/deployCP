@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/system"
 	"deploycp/internal/utils"
@@ -42,6 +43,17 @@ func (s *CronService) UpsertWebsiteJob(ctx context.Context, site *models.Website
 	if siteUser != nil && strings.TrimSpace(siteUser.Username) != "" {
 		systemUser = strings.TrimSpace(siteUser.Username)
 	}
+	if s.cfg.App.Separated {
+		if siteUser == nil {
+			return fmt.Errorf("cron requires a dedicated site account")
+		}
+		jobSpec := &hostops.CronJob{Site: site.ID, ID: job.ID, User: systemUser, Home: platformHomeFromWebRoot(site.RootPath), Schedule: schedule, Command: command}
+		if _, err := hostops.Call(ctx, hostops.Request{Operation: "cron-create", Cron: jobSpec}, nil); err != nil {
+			return err
+		}
+		s.audit.Record(actor, "cron.upsert", "cron_job", fmt.Sprint(job.ID), ip, map[string]any{"website_id": site.ID, "schedule": schedule})
+		return nil
+	}
 	scriptPath := s.jobScriptPath(site.ID, job.ID)
 	scriptContent := s.renderJobScript(site, command)
 	if err := utils.WriteFileAtomic(scriptPath, []byte(scriptContent), 0o750); err != nil {
@@ -70,10 +82,17 @@ func (s *CronService) UpsertWebsiteJob(ctx context.Context, site *models.Website
 	return nil
 }
 
-func (s *CronService) DeleteJob(_ context.Context, jobID uint, actor *uint, ip string) error {
+func (s *CronService) DeleteJob(ctx context.Context, websiteID, jobID uint, actor *uint, ip string) error {
+	if s.cfg.App.Separated {
+		if _, err := hostops.Call(ctx, hostops.Request{Operation: "cron-delete", Cron: &hostops.CronJob{Site: websiteID, ID: jobID}}, nil); err != nil {
+			return err
+		}
+		s.audit.Record(actor, "cron.delete", "cron_job", fmt.Sprint(jobID), ip, nil)
+		return nil
+	}
 	matches := []string{
-		filepath.Join(s.cfg.Paths.CronDir, fmt.Sprintf("deploycp-website-*-%d.cron", jobID)),
-		filepath.Join(s.cfg.Paths.StorageRoot, "generated", "cron", fmt.Sprintf("website-*-%d.sh", jobID)),
+		filepath.Join(s.cfg.Paths.CronDir, fmt.Sprintf("deploycp-website-%d-%d.cron", websiteID, jobID)),
+		filepath.Join(s.cfg.Paths.StorageRoot, "generated", "cron", fmt.Sprintf("website-%d-%d.sh", websiteID, jobID)),
 	}
 	for _, pattern := range matches {
 		paths, err := filepath.Glob(pattern)

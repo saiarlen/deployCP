@@ -3,11 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DeployCP Troubleshooting</title>
+  <title>DeployCP v1.2 Troubleshooting</title>
   <meta name="description" content="Verification, reconciliation, and recovery steps for DeployCP production hosts.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body data-page="troubleshooting">
@@ -33,8 +30,8 @@
         <header class="hero hero-compact">
           <div class="hero-copy">
             <div class="eyebrow">Troubleshooting</div>
-            <h1>Verify first. Reconcile second. Repair from there.</h1>
-            <p class="hero-lead">Use the built-in verification and reconciliation commands first whenever the panel, nginx config, runtimes, or managed host resources drift away from expected state.</p>
+            <h1>Verify the host before making repairs.</h1>
+            <p class="hero-lead">Start with service status, the journal and a read-only preview. If an update was interrupted, recover the update before repairing individual resources.</p>
           </div>
           <div class="hero-side">
             <div class="command-spotlight">
@@ -42,8 +39,8 @@
                 <div class="dots"><span></span><span></span><span></span></div>
                 <span class="title">Core Recovery Commands</span>
               </div>
-              <pre><code>sudo /home/deploycp/core/bin/deploycp verify-host
-sudo /home/deploycp/core/bin/deploycp reconcile-managed</code></pre>
+              <pre><code>sudo deploycp verify-host
+sudo deploycp reconcile-managed --preview</code></pre>
             </div>
           </div>
         </header>
@@ -53,17 +50,17 @@ sudo /home/deploycp/core/bin/deploycp reconcile-managed</code></pre>
             <div class="section-label">Step 1</div>
             <h2>Run host verification.</h2>
           </div>
-          <div class="code-block"><pre><code>sudo /home/deploycp/core/bin/deploycp verify-host</code></pre></div>
+          <div class="code-block"><pre><code>sudo deploycp verify-host</code></pre></div>
           <p>The command validates root access, required binaries, service paths, configured directories, firewall backend support, and the configuration needed for local managed DB operations.</p>
         </section>
 
         <section class="section anchor-section" id="reconcile">
           <div class="section-head">
             <div class="section-label">Step 2</div>
-            <h2>Re-apply managed state.</h2>
+            <h2>Preview managed changes.</h2>
           </div>
-          <div class="code-block"><pre><code>sudo /home/deploycp/core/bin/deploycp reconcile-managed</code></pre></div>
-          <p>This re-renders and re-applies generated config, service units, cron entries, firewall rules, Redis instances, FTP configuration, and Varnish includes from the saved metadata.</p>
+          <div class="code-block"><pre><code>sudo deploycp reconcile-managed --preview</code></pre></div>
+          <p>Preview reads the inventory and identifies differences without applying changes. Add <code>--platform 42</code> to focus on one site. Replace 42 with the ID from <code>sudo deploycp inventory</code>.</p>
         </section>
 
         <section class="section anchor-section" id="service-health">
@@ -74,19 +71,19 @@ sudo /home/deploycp/core/bin/deploycp reconcile-managed</code></pre>
           <div class="feature-grid">
             <article class="feature-card">
               <h3>DeployCP service</h3>
-              <div class="code-block"><pre><code>sudo systemctl status deploycp --no-pager</code></pre></div>
+              <div class="code-block"><pre><code>sudo systemctl status deploycp deploycp-ingress deploycp-host.socket --no-pager</code></pre></div>
             </article>
             <article class="feature-card">
               <h3>Panel journal</h3>
-              <div class="code-block"><pre><code>sudo journalctl -u deploycp -n 200 --no-pager</code></pre></div>
+              <div class="code-block"><pre><code>sudo journalctl -u deploycp -u deploycp-ingress -n 100 --no-pager</code></pre></div>
             </article>
             <article class="feature-card">
               <h3>Nginx validation</h3>
               <div class="code-block"><pre><code>sudo nginx -t</code></pre></div>
             </article>
             <article class="feature-card">
-              <h3>Bootstrap host</h3>
-              <div class="code-block"><pre><code>sudo /home/deploycp/core/bin/deploycp bootstrap-host</code></pre></div>
+              <h3>Platform inventory</h3>
+              <div class="code-block"><pre><code>sudo deploycp inventory</code></pre></div>
             </article>
           </div>
         </section>
@@ -98,8 +95,16 @@ sudo /home/deploycp/core/bin/deploycp reconcile-managed</code></pre>
           </div>
           <div class="stack">
             <div class="callout warn">
+              <strong>Interrupted panel update</strong>
+              <p>Preserve the recovery journal. From the same verified replacement release outside the installed tree, run <code>sudo bash scripts/linux/update.sh --recover-only</code>. Check the restored version and services before retrying.</p>
+            </div>
+            <div class="callout warn">
+              <strong>Certificate issuance or renewal fails</strong>
+              <p>Check every requested DNS name, HTTP access on port 80 and the Certbot logs. Confirm the certificate Nginx actually serves. The isolated lab CA cannot verify public reachability.</p>
+            </div>
+            <div class="callout warn">
               <strong>Managed DB creation fails</strong>
-              <p>Check the admin credentials in <code>/home/deploycp/core/.env</code> for MariaDB and PostgreSQL before retrying the action.</p>
+              <p>Check whether the database service is running and accepts local socket connections. Review database tool access in Settings → Security.</p>
             </div>
             <div class="callout warn">
               <strong>Nginx updates do not go live</strong>
@@ -107,7 +112,7 @@ sudo /home/deploycp/core/bin/deploycp reconcile-managed</code></pre>
             </div>
             <div class="callout warn">
               <strong>Runtime installation fails</strong>
-              <p>Fix the host package or runtime availability issue first, then rerun reconciliation so generated platform state stays aligned.</p>
+              <p>Check the package source, requested version, free space and operation log. Retry the failed installation only after correcting the cause.</p>
             </div>
             <div class="callout warn">
               <strong>Varnish looks configured but traffic is unchanged</strong>
@@ -119,24 +124,24 @@ sudo /home/deploycp/core/bin/deploycp reconcile-managed</code></pre>
         <section class="section anchor-section" id="recovery-order">
           <div class="section-head">
             <div class="section-label">Recommended Order</div>
-            <h2>Use this recovery sequence on production hosts.</h2>
+            <h2>Repair an affected platform.</h2>
           </div>
           <div class="timeline">
             <article class="timeline-item">
               <div class="timeline-index">01</div>
-              <div><h3>Inspect service state</h3><p>Start with <code>systemctl status deploycp</code> and the journal.</p></div>
+              <div><h3>Inspect service state</h3><p>Check the controller, ingress and host socket. Review their journal entries.</p></div>
             </article>
             <article class="timeline-item">
               <div class="timeline-index">02</div>
-              <div><h3>Run verification</h3><p>Use <code>deploycp verify-host</code> to surface broken prerequisites and env issues.</p></div>
+              <div><h3>Run verification</h3><p>Run <code>sudo deploycp verify-host</code> and review the reported prerequisites.</p></div>
             </article>
             <article class="timeline-item">
               <div class="timeline-index">03</div>
-              <div><h3>Fix missing prerequisites</h3><p>Correct binary paths, admin passwords, service availability, or env values on the host.</p></div>
+              <div><h3>Fix missing prerequisites</h3><p>Correct missing packages and service issues. Preserve a backup and review manual edits before applying changes.</p></div>
             </article>
             <article class="timeline-item">
               <div class="timeline-index">04</div>
-              <div><h3>Reconcile managed state</h3><p>Run <code>deploycp reconcile-managed</code> and validate nginx plus the affected app or platform service unit.</p></div>
+              <div><h3>Apply a scoped repair</h3><p>After reviewing the preview for the same ID, run <code>sudo deploycp reconcile-managed --platform 42</code>. Validate Nginx and test the site. A bulk repair can leave earlier changes in place if it fails.</p></div>
             </article>
           </div>
         </section>

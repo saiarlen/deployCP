@@ -1,9 +1,11 @@
 package repositories
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,14 +45,14 @@ type Repositories struct {
 	Firewalls          *PanelFirewallRuleRepository
 }
 
-func New(db *gorm.DB) *Repositories {
+func New(db *gorm.DB, secret string) *Repositories {
 	return &Repositories{
 		Users:              &UserRepository{db},
 		Sessions:           &SessionRepository{db},
 		UserPlatformAccess: &UserPlatformAccessRepository{db},
 		Websites:           &WebsiteRepository{db},
 		SiteUsers:          &SiteUserRepository{db},
-		GoApps:             &GoAppRepository{db},
+		GoApps:             &GoAppRepository{db: db, secret: secret},
 		Services:           &ManagedServiceRepository{db},
 		Databases:          &DatabaseConnectionRepository{db},
 		Redis:              &RedisConnectionRepository{db},
@@ -112,10 +114,60 @@ func (r *UserRepository) FindByEmail(email string) (*models.User, error) {
 	}
 	return &u, nil
 }
-func (r *UserRepository) Update(u *models.User) error { return r.db.Save(u).Error }
-func (r *UserRepository) Delete(id uint) error        { return r.db.Delete(&models.User{}, id).Error }
-func (r *UserRepository) UpdatePassword(id uint, hash string) error {
-	return r.db.Model(&models.User{}).Where("id = ?", id).Update("password_hash", hash).Error
+func (r *UserRepository) UpdateProfile(u *models.User) error {
+	return r.db.Model(u).Select("Name", "Email").Updates(u).Error
+}
+
+// SaveAccount invalidates all outstanding authorizations in the same commit.
+func (r *UserRepository) SaveAccount(u *models.User, ids []uint) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.User{}).Where("id=?", u.ID).Select("username", "email", "name", "role", "is_admin", "is_active", "password_hash").Updates(u)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		if err := (&UserPlatformAccessRepository{tx}).ReplaceForUser(u.ID, ids); err != nil {
+			return err
+		}
+		return tx.Where("user_id=?", u.ID).Delete(&models.AuthSession{}).Error
+	})
+}
+func (r *UserRepository) CreateFirstAdmin(u *models.User) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var admins int64
+		if err := tx.Model(&models.User{}).Where("is_admin = ? OR role = ?", true, "admin").Count(&admins).Error; err != nil {
+			return err
+		}
+		if admins != 0 {
+			return errors.New("admin already exists")
+		}
+		return tx.Create(u).Error
+	})
+}
+func (r *UserRepository) Delete(id uint) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id=?", id).Delete(&models.TwoFactor{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id=?", id).Delete(&models.AuthSession{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.User{}, id).Error
+	})
+}
+func (r *UserRepository) UpdatePassword(id uint, previous, hash string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.User{}).Where("id = ? AND password_hash = ?", id, previous).Update("password_hash", hash)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Where("user_id=?", id).Delete(&models.AuthSession{}).Error
+	})
 }
 func (r *UserRepository) UpdateLastLogin(id uint) error {
 	return r.db.Exec("UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?", id).Error
@@ -126,6 +178,36 @@ type SessionRepository struct{ db *gorm.DB }
 func (r *SessionRepository) Create(s *models.AuthSession) error { return r.db.Create(s).Error }
 func (r *SessionRepository) DeleteBySessionID(sessionID string) error {
 	return r.db.Where("session_id = ?", sessionID).Delete(&models.AuthSession{}).Error
+}
+
+// SessionFingerprint identifies a login without exposing the browser cookie.
+func SessionFingerprint(sid string) string { return fmt.Sprintf("v1:%x", sha256.Sum256([]byte(sid))) }
+
+func (r *SessionRepository) Active(uid uint, key string) (bool, error) {
+	var n int64
+	err := r.db.Model(&models.AuthSession{}).Where("user_id=? AND session_id=? AND expires_at>?", uid, key, time.Now().UTC()).Count(&n).Error
+	return n != 0, err
+}
+
+func (r *SessionRepository) ListActive(uid uint) ([]models.AuthSession, error) {
+	var sessions []models.AuthSession
+	err := r.db.Where("user_id=? AND session_id LIKE 'v1:%' AND expires_at>?", uid, time.Now().UTC()).Order("id DESC").Find(&sessions).Error
+	return sessions, err
+}
+
+func (r *SessionRepository) RevokeOthers(uid uint, current string, target uint) error {
+	q := r.db.Where("user_id=? AND session_id LIKE 'v1:%' AND session_id<>?", uid, current)
+	if target != 0 {
+		q = q.Where("id=?", target)
+	}
+	res := q.Delete(&models.AuthSession{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if target != 0 && res.RowsAffected != 1 {
+		return fmt.Errorf("session not found or is the current session")
+	}
+	return nil
 }
 
 type UserPlatformAccessRepository struct{ db *gorm.DB }
@@ -368,13 +450,19 @@ func (r *SiteUserRepository) Delete(id uint) error {
 	})
 }
 
-type GoAppRepository struct{ db *gorm.DB }
+type GoAppRepository struct {
+	db     *gorm.DB
+	secret string
+}
 
 func (r *GoAppRepository) List() ([]models.GoApp, error) {
 	var items []models.GoApp
 	err := r.db.Preload("EnvVars").Where("app_runtime <> ''").Order("id desc").Find(&items).Error
 	if err == nil {
 		for i := range items {
+			if err := r.openEnvironment(&items[i]); err != nil {
+				return nil, err
+			}
 			if strings.TrimSpace(items[i].AppWorkingDirectory) != "" {
 				items[i].WorkingDirectory = items[i].AppWorkingDirectory
 			}
@@ -391,6 +479,9 @@ func (r *GoAppRepository) Count() (int64, error) {
 func (r *GoAppRepository) Find(id uint) (*models.GoApp, error) {
 	var item models.GoApp
 	if err := r.db.Preload("EnvVars").Where("id = ? AND app_runtime <> ''", id).First(&item).Error; err != nil {
+		return nil, err
+	}
+	if err := r.openEnvironment(&item); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(item.AppWorkingDirectory) != "" {
@@ -432,6 +523,7 @@ func (r *GoAppRepository) Create(item *models.GoApp, env map[string]string) erro
 				"workers":               item.Workers,
 				"worker_class":          item.WorkerClass,
 				"max_memory":            item.MaxMemory,
+				"cpu_quota":             item.CPUQuota,
 				"timeout":               item.Timeout,
 				"exec_mode":             item.ExecMode,
 				"stdout_log_path":       item.StdoutLogPath,
@@ -443,7 +535,7 @@ func (r *GoAppRepository) Create(item *models.GoApp, env map[string]string) erro
 				return err
 			}
 		} else {
-			if err := tx.Create(item).Error; err != nil {
+			if err := tx.Omit("EnvVars").Create(item).Error; err != nil {
 				return err
 			}
 			targetID = item.ID
@@ -452,15 +544,7 @@ func (r *GoAppRepository) Create(item *models.GoApp, env map[string]string) erro
 		wid := targetID
 		item.WebsiteID = &wid
 
-		if err := tx.Where("go_app_id = ?", targetID).Delete(&models.AppEnvVar{}).Error; err != nil {
-			return err
-		}
-		for k, v := range env {
-			if err := tx.Create(&models.AppEnvVar{GoAppID: targetID, Key: k, Value: v}).Error; err != nil {
-				return err
-			}
-		}
-		return nil
+		return r.replaceEnvironment(tx, targetID, env)
 	})
 }
 func (r *GoAppRepository) Update(item *models.GoApp, env map[string]string) error {
@@ -487,6 +571,7 @@ func (r *GoAppRepository) Update(item *models.GoApp, env map[string]string) erro
 			"workers":         item.Workers,
 			"worker_class":    item.WorkerClass,
 			"max_memory":      item.MaxMemory,
+			"cpu_quota":       item.CPUQuota,
 			"timeout":         item.Timeout,
 			"exec_mode":       item.ExecMode,
 			"stdout_log_path": item.StdoutLogPath,
@@ -503,15 +588,7 @@ func (r *GoAppRepository) Update(item *models.GoApp, env map[string]string) erro
 		if err := tx.Model(&models.GoApp{}).Where("id = ? AND app_runtime <> ''", item.ID).Updates(updates).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("go_app_id = ?", item.ID).Delete(&models.AppEnvVar{}).Error; err != nil {
-			return err
-		}
-		for k, v := range env {
-			if err := tx.Create(&models.AppEnvVar{GoAppID: item.ID, Key: k, Value: v}).Error; err != nil {
-				return err
-			}
-		}
-		return nil
+		return r.replaceEnvironment(tx, item.ID, env)
 	})
 }
 func (r *GoAppRepository) Delete(id uint) error {
@@ -547,6 +624,7 @@ func (r *GoAppRepository) ClearRuntime(id uint) error {
 			"workers":               0,
 			"worker_class":          "",
 			"max_memory":            "",
+			"cpu_quota":             0,
 			"timeout":               0,
 			"exec_mode":             "",
 			"stdout_log_path":       "",
@@ -573,6 +651,59 @@ func (r *GoAppRepository) ListByWebsiteID(websiteID uint) ([]models.GoApp, error
 }
 
 type ManagedServiceRepository struct{ db *gorm.DB }
+
+// Dependency checks the shared unit before a generic stop or disable. Dedicated
+// app and Redis units have their own lifecycle and do not use the shared daemon.
+func (r *ManagedServiceRepository) Dependency(unit string) (string, error) {
+	const local = "lower(trim(host)) IN ('', 'localhost', '127.0.0.1', '::1')"
+	var query *gorm.DB
+	var reason string
+	switch {
+	case unit == "nginx":
+		domain := r.db.Model(&models.Setting{}).Select("1").Where("key = ? AND trim(value) <> ''", "panel_custom_domain")
+		query = r.db.Model(&models.Website{}).Where("enabled = ?", true)
+		var inUse bool
+		err := r.db.Raw("SELECT EXISTS (?) OR EXISTS (?)", domain, query.Select("1")).Scan(&inUse).Error
+		if err != nil || !inUse {
+			return "", err
+		}
+		return "an enabled site or the panel hostname", nil
+	case strings.HasPrefix(unit, "php") && strings.HasSuffix(unit, "-fpm"):
+		reason = "an enabled PHP site"
+		query = r.db.Model(&models.Website{}).Where("enabled = ? AND type = ?", true, "php")
+		if unit != "php-fpm" {
+			version := strings.TrimSuffix(strings.TrimPrefix(unit, "php"), "-fpm")
+			query = query.Where("php_version = ? OR php_version = ''", version)
+		}
+	case unit == "mysql" || unit == "mariadb" || unit == "postgresql":
+		reason = "a local database connection"
+		engines := []string{"mysql", "mariadb"}
+		if unit == "postgresql" {
+			engines = []string{"postgres", "postgresql"}
+		}
+		query = r.db.Model(&models.DatabaseConnection{}).Where(local).Where("lower(trim(engine)) IN ?", engines)
+	case unit == "redis" || unit == "redis-server":
+		reason = "a local Redis connection"
+		query = r.db.Model(&models.RedisConnection{}).Where(local).Where("port = ?", 6379)
+	case unit == "varnish":
+		reason = "an enabled site cache"
+		query = r.db.Model(&models.VarnishConfig{}).Where("enabled = ?", true)
+	case unit == "proftpd":
+		reason = "an active FTP account"
+		query = r.db.Model(&models.FTPUser{}).Where("is_active = ?", true)
+	case unit == "cron":
+		reason = "a scheduled site job"
+		query = r.db.Model(&models.CronJob{})
+	default:
+		return "", nil
+	}
+	var inUse bool
+	err := r.db.Raw("SELECT EXISTS (?)", query.Select("1")).Scan(&inUse).Error
+	if err != nil || !inUse {
+		return "", err
+	}
+	return reason, nil
+}
 
 func (r *ManagedServiceRepository) List() ([]models.ManagedService, error) {
 	var items []models.ManagedService
@@ -930,11 +1061,32 @@ func (r *SettingRepository) Set(key, value string, secret bool) error {
 }
 func (r *SettingRepository) Get(key string) (string, error) {
 	var item models.Setting
-	if err := r.db.Where("key = ?", key).First(&item).Error; err != nil {
-		return "", err
+	// Optional settings are routinely absent on upgraded installations.
+	// Preserve the missing-key contract without logging a query error per request.
+	result := r.db.Where("key = ?", key).Order("id").Limit(1).Find(&item)
+	if result.Error != nil {
+		return "", result.Error
+	}
+	if result.RowsAffected == 0 {
+		return "", gorm.ErrRecordNotFound
 	}
 	return item.Value, nil
 }
+
+// Read all access restrictions from one SQLite snapshot. A failed query
+// must never be interpreted as a disabled policy.
+func (r *SettingRepository) PanelPolicy() (map[string]string, error) {
+	policy := map[string]string{"panel_basic_auth_enabled": "false", "panel_rate_limit_enabled": "true", "panel_rate_limit_per_min": "300", "panel_robots_block_enabled": "true"}
+	var items []models.Setting
+	if err := r.db.Select("key", "value").Where("key IN ?", []string{"panel_ip_allowlist", "panel_ip_denylist", "panel_user_agent_denylist", "panel_basic_auth_enabled", "panel_basic_auth_username", "panel_basic_auth_password_hash", "panel_rate_limit_enabled", "panel_rate_limit_per_min", "panel_robots_block_enabled"}).Find(&items).Error; err != nil {
+		return nil, err
+	}
+	for _, v := range items {
+		policy[v.Key] = strings.TrimSpace(v.Value)
+	}
+	return policy, nil
+}
+
 func (r *SettingRepository) List() ([]models.Setting, error) {
 	var items []models.Setting
 	err := r.db.Order("key asc").Find(&items).Error
@@ -962,8 +1114,12 @@ func (r *UserPreferenceRepository) Set(userID uint, key, value string) error {
 
 func (r *UserPreferenceRepository) Get(userID uint, key string) (string, error) {
 	var item models.UserPreference
-	if err := r.db.Where("user_id = ? AND key = ?", userID, key).First(&item).Error; err != nil {
-		return "", err
+	result := r.db.Where("user_id = ? AND key = ?", userID, key).Order("id").Limit(1).Find(&item)
+	if result.Error != nil {
+		return "", result.Error
+	}
+	if result.RowsAffected == 0 {
+		return "", gorm.ErrRecordNotFound
 	}
 	return item.Value, nil
 }
@@ -984,6 +1140,25 @@ func (r *SystemMetricRepository) ListSince(since time.Time, max int) ([]models.S
 	return items, err
 }
 
+// PruneHistory shares the hourly metrics sweep. Bound each write transaction
+// so an old backlog cannot monopolize the SQLite writer.
+func (r *SystemMetricRepository) PruneHistory(now time.Time) error {
+	for _, q := range []struct {
+		sql    string
+		before time.Time
+	}{
+		{"DELETE FROM auth_sessions WHERE id IN (SELECT id FROM auth_sessions WHERE expires_at <= ? ORDER BY expires_at LIMIT 5000)", now},
+		{"DELETE FROM operation_jobs WHERE id IN (SELECT id FROM operation_jobs WHERE created_at < ? AND state NOT IN ('queued','running') ORDER BY created_at LIMIT 5000)", now.AddDate(0, 0, -30)},
+		{"DELETE FROM activity_logs WHERE id IN (SELECT id FROM activity_logs WHERE created_at < ? ORDER BY created_at LIMIT 5000)", now.AddDate(0, 0, -30)},
+		{"DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE created_at < ? ORDER BY created_at LIMIT 5000)", now.AddDate(0, 0, -90)},
+	} {
+		if err := r.db.Exec(q.sql, q.before).Error; err != nil {
+			return err
+		}
+	}
+	return r.db.Exec("PRAGMA wal_checkpoint(PASSIVE)").Error
+}
+
 func (r *SystemMetricRepository) DeleteOlderThan(before time.Time) error {
 	return r.db.Where("created_at < ?", before).Delete(&models.SystemMetricSnapshot{}).Error
 }
@@ -998,6 +1173,14 @@ func (r *CronJobRepository) ListByWebsite(websiteID uint) ([]models.CronJob, err
 	return items, err
 }
 func (r *CronJobRepository) Create(item *models.CronJob) error { return r.db.Create(item).Error }
+func (r *CronJobRepository) FindForWebsite(siteID, id uint) (*models.CronJob, error) {
+	var job models.CronJob
+	if err := r.db.Where("website_id = ? AND id = ?", siteID, id).First(&job).Error; err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+
 func (r *CronJobRepository) Delete(id uint) error {
 	return r.db.Delete(&models.CronJob{}, id).Error
 }
@@ -1204,9 +1387,9 @@ func (r *PanelFirewallRuleRepository) Delete(id uint) error {
 }
 
 func ParseID(v string) (uint, error) {
-	var id uint
-	if _, err := fmt.Sscanf(v, "%d", &id); err != nil || id == 0 {
+	id, err := strconv.ParseUint(v, 10, strconv.IntSize)
+	if err != nil || id == 0 {
 		return 0, fmt.Errorf("invalid id")
 	}
-	return id, nil
+	return uint(id), nil
 }

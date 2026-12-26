@@ -13,6 +13,7 @@ import (
 	"deploycp/internal/config"
 	"deploycp/internal/middleware"
 	"deploycp/internal/services"
+	"deploycp/internal/utils"
 )
 
 const themeCookieName = "deploycp_theme"
@@ -45,12 +46,13 @@ func (h *AuthHandler) SetupPage(c *fiber.Ctx) error {
 		theme = "light"
 	}
 	return c.Render("auth_setup", fiber.Map{
-		"Title":        "Create Admin Account",
-		"AppName":      h.base.Config.App.Name,
-		"Flash":        h.base.Sessions.PullFlash(c),
-		"CSRFToken":    csrfTokenFromContext(c),
-		"Theme":        theme,
-		"AssetVersion": assetVersion(),
+		"Title":         "Create Admin Account",
+		"TokenRequired": h.base.Config.Security.SetupTokenRequired,
+		"AppName":       h.base.Config.App.Name,
+		"Flash":         h.base.Sessions.PullFlash(c),
+		"CSRFToken":     csrfTokenFromContext(c),
+		"Theme":         theme,
+		"AssetVersion":  assetVersion(),
 	})
 }
 
@@ -62,7 +64,7 @@ func (h *AuthHandler) SetupCreate(c *fiber.Ctx) error {
 	email := strings.TrimSpace(c.FormValue("email"))
 	username := strings.TrimSpace(c.FormValue("username"))
 	password := c.FormValue("password")
-	if err := h.auth.CreateInitialAdmin(name, email, username, password); err != nil {
+	if err := h.auth.CreateInitialAdmin(name, email, username, password, c.FormValue("setup_token")); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/setup")
 	}
@@ -77,8 +79,7 @@ func (h *AuthHandler) LoginPage(c *fiber.Ctx) error {
 	}
 	captchaExpr, captchaTok, err := h.issueLoginCaptcha(c)
 	if err != nil {
-		captchaExpr = "1 + 1 = ?"
-		captchaTok, _ = signLoginCaptchaToken(h.base.Config.Security.SessionSecret, captchaExpr, "2")
+		return fiber.NewError(503, "Cannot create the login challenge. Please try again.")
 	}
 	return c.Render("auth_login", fiber.Map{
 		"Title":             "Sign In",
@@ -141,8 +142,9 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 	}
 	username := strings.TrimSpace(c.FormValue("username"))
 	password := c.FormValue("password")
-	u, err := h.auth.Authenticate(username, password)
+	u, err := h.auth.Authenticate(username, password, c.FormValue("verification_code"))
 	if err != nil {
+		h.auth.RecordLogin(nil, c.IP())
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/login")
 	}
@@ -150,13 +152,14 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, "failed to create session")
 		return c.Redirect("/login")
 	}
-	_ = h.auth.StartUserSession(u, c.Cookies(h.base.Config.Security.SessionCookieName), c.IP(), c.Get("User-Agent"))
+	h.auth.RecordLogin(&u.ID, c.IP())
 	return c.Redirect("/")
 }
 
 func (h *AuthHandler) Logout(c *fiber.Ctx) error {
-	_ = h.auth.EndUserSession(c.Cookies(h.base.Config.Security.SessionCookieName))
-	_ = h.base.Sessions.Clear(c)
+	if err := h.base.Sessions.Clear(c); err != nil {
+		return fiber.NewError(503, "Unable to sign out. Try again.")
+	}
 	return c.Redirect("/login")
 }
 
@@ -165,7 +168,53 @@ func (h *AuthHandler) PasswordPage(c *fiber.Ctx) error {
 }
 
 func (h *AuthHandler) ProfilePage(c *fiber.Ctx) error {
-	return h.base.Render(c, "profile_index", fiber.Map{"Title": "Profile"})
+	uid := currentUserID(c)
+	if uid == nil {
+		return c.Redirect("/login")
+	}
+	items, err := h.auth.ActiveSessions(*uid)
+	if err != nil {
+		return fiber.NewError(503, "Cannot load active sessions. Try again.")
+	}
+	current, _ := c.Locals("verified_login").(string)
+	type login struct {
+		ID                  uint
+		IP, Device, Expires string
+		Current             bool
+	}
+	rows := make([]login, 0, len(items))
+	for _, item := range items {
+		device := sessionDevice(item.UserAgent)
+		rows = append(rows, login{item.ID, item.IP, device, item.ExpiresAt.In(utils.PanelLocation()).Format("02 Jan 2006 15:04 MST"), current == item.SessionID})
+	}
+	enabled, err := h.auth.FactorEnabled(*uid)
+	if err != nil {
+		return fiber.NewError(503, "Cannot load two-factor settings. Try again.")
+	}
+	return h.base.Render(c, "profile_index", fiber.Map{"Title": "Profile", "Logins": rows, "FactorRequired": c.Locals("factor_required") == true, "FactorEnabled": enabled})
+}
+
+func (h *AuthHandler) RevokeSession(c *fiber.Ctx) error {
+	uid := currentUserID(c)
+	if uid == nil {
+		return c.Redirect("/login")
+	}
+	raw := c.Params("session")
+	var target uint
+	if raw != "others" {
+		n, err := strconv.ParseUint(raw, 10, strconv.IntSize)
+		if err != nil || n == 0 {
+			return fiber.ErrBadRequest
+		}
+		target = uint(n)
+	}
+	current, _ := c.Locals("verified_login").(string)
+	if err := h.auth.RevokeSessions(*uid, current, target, c.IP()); err != nil {
+		h.base.Sessions.SetFlash(c, "Could not revoke the selected session. Refresh and try again.")
+	} else {
+		h.base.Sessions.SetFlash(c, "Session access revoked")
+	}
+	return c.Redirect("/profile")
 }
 
 func (h *AuthHandler) ProfileUpdate(c *fiber.Ctx) error {
@@ -203,8 +252,8 @@ func (h *AuthHandler) PasswordUpdate(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/profile")
 	}
-	h.base.Sessions.SetFlash(c, "password updated successfully")
-	return c.Redirect("/profile")
+	_ = h.base.Sessions.Clear(c)
+	return c.Redirect("/login")
 }
 
 func (h *AuthHandler) ThemeUpdate(c *fiber.Ctx) error {
@@ -262,4 +311,23 @@ func toString(raw any) string {
 	default:
 		return ""
 	}
+}
+
+func sessionDevice(ua string) string {
+	if ua == "" {
+		return "Existing session"
+	}
+	browser := "Browser"
+	for _, pair := range [][2]string{{"Edg/", "Edge"}, {"Firefox/", "Firefox"}, {"FxiOS/", "Firefox"}, {"Chrome/", "Chrome"}, {"CriOS/", "Chrome"}, {"Safari/", "Safari"}} {
+		if strings.Contains(ua, pair[0]) {
+			browser = pair[1]
+			break
+		}
+	}
+	for _, os := range []string{"Android", "iPhone", "iPad", "Macintosh", "Windows", "Linux"} {
+		if strings.Contains(ua, os) {
+			return browser + " on " + os
+		}
+	}
+	return browser
 }

@@ -134,6 +134,12 @@
           <span class="badge badge-neutral">Panel only</span>
         </div>
 
+        <dl id="security-overview" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 mt-5 text-sm">
+          <div><dt class="text-xs opacity-70">Two-factor authentication</dt><dd class="font-medium mt-1">{{ FactorCoverage }}</dd></div>
+          <div><dt class="text-xs opacity-70">HTTPS enforcement</dt><dd class="font-medium mt-1">{{ if HTTPSRequired }}Required{{ else }}Optional{{ end }}</dd></div>
+          <div><dt class="text-xs opacity-70">Proxy validation</dt><dd class="font-medium mt-1">{{ if ProxyValidation }}Enabled{{ else }}Legacy behavior{{ end }}</dd></div>
+          <div><dt class="text-xs opacity-70">Last server backup</dt><dd class="font-medium mt-1">{{ BackupResult }}</dd></div>
+        </dl>
         <div class="grid gap-4 xl:grid-cols-3 mt-5">
           <div class="rounded-lg border border-[var(--border)] p-4">
             <div class="flex flex-wrap items-start justify-between gap-3">
@@ -218,6 +224,66 @@
       <div class="flex justify-end">
         <button class="btn btn-primary" type="submit">Save Security Settings</button>
       </div>
+    </form>
+    <form id="sign-in-policy" class="surface p-5 sm:p-6 mt-5" action="/settings/security/factor-policy" method="post">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <h2 class="text-lg font-semibold">Two-factor authentication</h2>
+      <p class="text-sm opacity-70 mt-1">Anyone covered by this policy must set up an authenticator before continuing, including people already signed in.</p>
+      <div class="flex flex-wrap items-end gap-3 mt-4">
+        <label class="block text-sm font-medium grow">Require an authenticator for
+          <select class="field mt-2" name="policy">
+            <option value="optional" {{ if FactorPolicy == "optional" }}selected{{ end }}>No one (optional)</option>
+            <option value="admins" {{ if FactorPolicy == "admins" }}selected{{ end }}>Administrators only</option>
+            <option value="everyone" {{ if FactorPolicy == "everyone" }}selected{{ end }}>Everyone</option>
+          </select>
+        </label>
+        <button class="btn btn-primary" type="submit">Save sign-in policy</button>
+      </div>
+    </form>
+    <form id="database-access" class="surface p-5 sm:p-6 mt-5" action="/settings/security/database-access" method="post">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <h2 class="text-lg font-semibold">Database tools</h2>
+      <p class="text-sm opacity-70 mt-1">Choose who can open these tools in DeployCP. Applications keep their database connections.</p>
+      {{ if DBAccessUnavailable }}
+      <p role="alert" class="text-sm mt-4">Permissions could not be loaded. Tool access is blocked until the settings are available.</p>
+      {{ else }}
+      <div class="grid gap-4 lg:grid-cols-3 mt-4">
+        <label class="block text-sm font-medium">MariaDB · Adminer
+          <select name="mariadb" class="field mt-2">
+            <option value="platform" {{ if DBAccess.MariaDB == "platform" }}selected{{ end }}>Users with platform access</option>
+            <option value="admin" {{ if DBAccess.MariaDB == "admin" }}selected{{ end }}>Administrators only</option>
+            <option value="disabled" {{ if DBAccess.MariaDB == "disabled" }}selected{{ end }}>Disabled</option>
+          </select>
+        </label>
+        <label class="block text-sm font-medium">PostgreSQL · Adminer
+          <select name="postgres" class="field mt-2">
+            <option value="platform" {{ if DBAccess.Postgres == "platform" }}selected{{ end }}>Users with platform access</option>
+            <option value="admin" {{ if DBAccess.Postgres == "admin" }}selected{{ end }}>Administrators only</option>
+            <option value="disabled" {{ if DBAccess.Postgres == "disabled" }}selected{{ end }}>Disabled</option>
+          </select>
+        </label>
+        <label class="block text-sm font-medium">Redis info
+          <select name="redis" class="field mt-2">
+            <option value="platform" {{ if DBAccess.Redis == "platform" }}selected{{ end }}>Users with platform access</option>
+            <option value="admin" {{ if DBAccess.Redis == "admin" }}selected{{ end }}>Administrators only</option>
+            <option value="disabled" {{ if DBAccess.Redis == "disabled" }}selected{{ end }}>Disabled</option>
+          </select>
+        </label>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-4 mt-5">
+        <div class="grid gap-3">
+        <label class="inline-flex items-center gap-2 text-sm font-medium">
+          <input type="checkbox" name="reconfirm" value="on" {{ if DBAccess.Reconfirm }}checked{{ end }}>
+          Confirm panel credentials every 10 minutes while using database tools
+        </label>
+        <label class="inline-flex items-center gap-2 text-sm font-medium">
+          <input type="checkbox" name="auto_login" value="on" {{ if DBAccess.AutoLogin }}checked{{ end }}>
+          Sign in to Adminer with stored database credentials
+        </label>
+        </div>
+        <button class="btn btn-primary" type="submit">Save database access</button>
+      </div>
+      {{ end }}
     </form>
   </div>
 
@@ -435,6 +501,56 @@
 
   <div id="panel-services" class="settings-panel {{ if ActiveTab == "services" }}settings-panel-active{{ end }}">
     <section class="surface p-5 sm:p-6 mb-5">
+      <div id="installation" class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="text-lg font-semibold">Installation profile <span class="badge badge-neutral">{{ Install.Profile }}</span></h2>
+          <p class="text-sm opacity-70 mt-1">Add missing services while keeping installed services and application settings.</p>
+        </div>
+        {{ if Install.Available && !Install.Running }}
+        <form action="/settings#installation" method="get" class="flex flex-wrap items-center gap-2">
+          <input type="hidden" name="tab" value="services">
+          <select name="profile" class="field" style="width:auto" aria-label="Target profile">
+            <option value="standard" {{ if Install.Target == "standard" }}selected{{ end }}>Standard</option>
+            <option value="full" {{ if Install.Target == "full" }}selected{{ end }}>Full</option>
+            <optgroup label="Individual components">
+              <option value="php" {{ if Install.Target == "php" }}selected{{ end }}>PHP-FPM</option>
+              <option value="mariadb" {{ if Install.Target == "mariadb" }}selected{{ end }}>MariaDB</option>
+              <option value="postgres" {{ if Install.Target == "postgres" }}selected{{ end }}>PostgreSQL</option>
+              <option value="redis" {{ if Install.Target == "redis" }}selected{{ end }}>Redis</option>
+              <option value="ftp" {{ if Install.Target == "ftp" }}selected{{ end }}>FTPS</option>
+              <option value="varnish" {{ if Install.Target == "varnish" }}selected{{ end }}>Varnish</option>
+            </optgroup>
+          </select>
+          <button class="btn" type="submit">Preview additions</button>
+        </form>
+        {{ end }}
+      </div>
+      {{ if Install.Status != "" }}
+      <p class="mt-3 text-sm" role="status">{{ Install.Status }} {{ if Install.Running }}<a class="underline" href="/settings?tab=services#installation">Refresh</a>{{ end }}</p>
+      {{ else if !Install.Available }}
+      <p class="mt-3 text-sm opacity-70">Profile changes require a Linux host with service management enabled.</p>
+      {{ end }}
+      {{ if Install.Available && Install.Target != "" && !Install.Running }}
+      <div class="mt-4 border-t border-[var(--border)] pt-4">
+        {{ if Install.Review != "" }}<p class="text-sm mb-3" role="status">{{ Install.Review }}</p>{{ end }}
+        {{ if Install.Blocked }}<p class="text-sm">Resolve the reported issues and preview again.</p>
+        {{ else if Install.Missing == "" }}
+        <p class="text-sm">No additional packages selected.</p>
+        {{ else }}
+        <p class="font-medium text-sm">Services to add</p>
+        <p class="mt-1 text-sm">{{ Install.Labels }}</p>
+        <p class="text-sm opacity-70 mt-2">New services start automatically. Package dependencies can change and may restart services. Schedule a maintenance window and verify your backup first.</p>
+        <form method="post" action="/settings/services/expand" class="mt-4" data-confirm-message="Install and start the listed services?">
+          <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+          <input type="hidden" name="profile" value="{{ Install.Target }}">
+          <input type="hidden" name="components" value="{{ Install.Missing }}">
+          <button class="btn btn-primary" type="submit">Install missing services</button>
+        </form>
+        {{ end }}
+      </div>
+      {{ end }}
+    </section>
+    <section class="surface p-5 sm:p-6 mb-5">
       <h2 class="text-lg font-semibold">System Runtime Defaults</h2>
       <p class="text-sm opacity-70 mt-1">Choose which installed runtime should answer the generic system commands like <code>go</code>, <code>node</code>, and <code>php</code>. Python is shown as status-only because changing the system Python can break the host OS.</p>
       <div class="grid gap-4 lg:grid-cols-2 mt-4">
@@ -456,6 +572,7 @@
           <form action="/settings/runtime-versions/go/default" method="post" class="flex gap-2 runtime-version-action-form" data-runtime-action="set-default" data-runtime-kind="go">
             <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
             <select class="field flex-1" name="version" required>
+              <option value="system">Restore system default</option>
               <option value="" selected disabled>Select installed Go version</option>
               {{ range _, v := GoRuntimeEntries }}{{ if v.Verified }}<option value="{{ v.Version }}">{{ v.Version }}</option>{{ end }}{{ end }}
             </select>
@@ -480,6 +597,7 @@
           <form action="/settings/runtime-versions/node/default" method="post" class="flex gap-2 runtime-version-action-form" data-runtime-action="set-default" data-runtime-kind="node">
             <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
             <select class="field flex-1" name="version" required>
+              <option value="system">Restore system default</option>
               <option value="" selected disabled>Select installed Node version</option>
               {{ range _, v := NodeRuntimeEntries }}{{ if v.Verified }}<option value="{{ v.Version }}">{{ v.Version }}</option>{{ end }}{{ end }}
             </select>
@@ -525,6 +643,7 @@
           <form action="/settings/runtime-versions/php/default" method="post" class="flex gap-2 runtime-version-action-form" data-runtime-action="set-default" data-runtime-kind="php">
             <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
             <select class="field flex-1" name="version" required>
+              <option value="system">Restore system default</option>
               <option value="" selected disabled>Select installed PHP CLI version</option>
               {{ range _, v := PHPRuntimeEntries }}{{ if v.Verified }}<option value="{{ v.Version }}">{{ v.Version }}</option>{{ end }}{{ end }}
             </select>
@@ -790,13 +909,13 @@
 
   <div class="confirm-modal hidden" id="runtime-terminal-modal" aria-hidden="true">
     <div class="confirm-modal-backdrop" data-runtime-terminal-close></div>
-    <div class="confirm-modal-card runtime-terminal-card">
-      <div class="update-terminal-head">
+    <div class="confirm-modal-card runtime-terminal-card" role="dialog" aria-modal="true" aria-labelledby="runtime-terminal-title">
+      <div class="flex items-center justify-between gap-4 font-semibold">
         <span id="runtime-terminal-title">Runtime operation</span>
         <button type="button" class="btn btn-ghost" id="runtime-terminal-close" disabled>Close</button>
       </div>
-      <div id="runtime-terminal-progress" class="flex items-center gap-2 border-b border-[var(--border)] px-4 py-3 text-sm">
-        <span class="app-update-check-spinner" id="runtime-terminal-spinner" style="display:inline-block" aria-hidden="true"></span>
+      <div id="runtime-terminal-progress" role="status" class="flex items-center gap-2 text-sm">
+        <span class="app-update-check-spinner" id="runtime-terminal-spinner" aria-hidden="true"></span>
         <span id="runtime-terminal-progress-text">Preparing runtime operation...</span>
       </div>
       <div class="update-terminal-wrap runtime-terminal-wrap">
@@ -908,12 +1027,16 @@
           <p class="text-sm opacity-70 mt-1">Manage Linux firewall rules directly from DeployCP.</p>
         </div>
         <div class="flex flex-wrap gap-2">
+          {{ if FirewallUnavailable }}
+          <span class="badge badge-danger" role="alert">Firewall status unavailable</span>
+          {{ else }}
           {{ if FirewallBackend }}
           <span class="badge badge-neutral">{{ FirewallBackend }}</span>
           {{ else }}
           <span class="badge badge-neutral">no backend detected</span>
           {{ end }}
           <span class="badge {{ if FirewallHostActive }}badge-ok{{ else }}badge-danger{{ end }}">{{ if FirewallHostActive }}active{{ else }}inactive{{ end }}</span>
+          {{ end }}
         </div>
       </div>
       <form action="/settings/firewall" method="post" class="grid gap-4 md:grid-cols-2 mt-4">
@@ -1087,7 +1210,7 @@ $(function () {
 
     $rows.addClass('hidden');
     $matches.slice(start, end).removeClass('hidden');
-    $('#port-info-empty-filter').toggle($rows.length > 0 && total === 0);
+    $('#port-info-empty-filter').toggleClass('hidden', !$rows.length || total !== 0);
     $('#port-info-pagination').toggle($rows.length > portInfoPageSize || term !== '');
     $('#port-info-page-summary').text(total > 0 ? 'Showing ' + (start + 1) + '-' + Math.min(end, total) + ' of ' + total + ' platform runtimes' : 'No platform runtimes to show');
     $('#port-info-page-count').text('Page ' + portInfoPage + ' of ' + totalPages);
@@ -1323,32 +1446,28 @@ $(function () {
   var runtimeTerminalProgress = document.getElementById('runtime-terminal-progress');
   var runtimeTerminalProgressText = document.getElementById('runtime-terminal-progress-text');
   var runtimeTerminalSpinner = document.getElementById('runtime-terminal-spinner');
-  var runtimeTerminalTimer = null;
   var runtimeActionButtonState = null;
 
   function runtimeLine(text) {
     if (!runtimeTerminalOutput) return;
+    runtimeTerminalOutput.parentNode.hidden = false;
     runtimeTerminalOutput.textContent += text + '\n';
     runtimeTerminalOutput.scrollTop = runtimeTerminalOutput.scrollHeight;
   }
 
   function runtimeCloseReady() {
     if (!runtimeTerminalClose) return;
-    if (runtimeTerminalTimer) {
-      window.clearInterval(runtimeTerminalTimer);
-      runtimeTerminalTimer = null;
-    }
     runtimeTerminalClose.disabled = false;
-    if (runtimeTerminalProgressText) runtimeTerminalProgressText.textContent = 'Operation finished. Review the output below.';
-    if (runtimeTerminalSpinner) runtimeTerminalSpinner.classList.add('hidden');
+    if (runtimeTerminalSpinner) runtimeTerminalSpinner.style.display = "none";
   }
 
   function runtimeOpenModal(title) {
     if (!runtimeTerminalModal || !runtimeTerminalOutput) return;
     runtimeTerminalTitle.textContent = title;
     runtimeTerminalOutput.textContent = '';
+    runtimeTerminalOutput.parentNode.hidden = true;
     if (runtimeTerminalProgressText) runtimeTerminalProgressText.textContent = 'Starting runtime operation...';
-    if (runtimeTerminalSpinner) runtimeTerminalSpinner.classList.remove('hidden');
+    if (runtimeTerminalSpinner) runtimeTerminalSpinner.style.display = "inline-block";
     if (runtimeTerminalProgress) runtimeTerminalProgress.classList.remove('hidden');
     runtimeTerminalModal.classList.remove('hidden');
     runtimeTerminalModal.setAttribute('aria-hidden', 'false');
@@ -1361,51 +1480,33 @@ $(function () {
     runtimeTerminalModal.classList.add('hidden');
     runtimeTerminalModal.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('confirm-modal-active');
-    if (runtimeTerminalTimer) {
-      window.clearInterval(runtimeTerminalTimer);
-      runtimeTerminalTimer = null;
-    }
   }
 
-  function runtimeProgressScript(action, runtime, version) {
-    if (action === 'refresh-repo') {
-      return [
-        'Checking the host package manager...',
-        'Enabling or refreshing the PHP package repository when supported...',
-        'Refreshing apt metadata for PHP-FPM packages...',
-        'Reloading the discovered PHP version choices...'
-      ];
+  async function followRuntimeJob(payload) {
+    if (!payload || !payload.job) return payload;
+    var previous = '';
+    var deadline = Date.now() + 66 * 60 * 1000;
+    while (Date.now() < deadline) {
+      var response = await fetch('/settings/jobs', {credentials: 'same-origin', cache: 'no-store'});
+      if (!response.ok || response.redirected) throw new Error('Job status unavailable.');
+      var recent = await response.json();
+      var job = recent.find(function (row) { return row.id === payload.job && row.kind === 'runtime.install'; });
+      if (!job) throw new Error('Job is no longer in the recent history.');
+      if (job.state === 'complete') return {ok: true, message: 'Runtime installed.'};
+      if (job.state !== 'queued' && job.state !== 'running') {
+        var failure = job.state === 'failed' ? 'Installation failed. Check package availability and the requested version.' :
+          'Installation ' + job.state + '. Check the installed versions before retrying.';
+        return {ok: false, error: failure};
+      }
+      var stage = job.stage === 'catalog' ? 'Refreshing installed versions…' :
+        job.stage === 'install' ? 'Installing the runtime…' : 'Waiting for the installer…';
+      if (stage !== previous) {
+        runtimeSetProgress(stage);
+        previous = stage;
+      }
+      await new Promise(function (resolve) { window.setTimeout(resolve, document.hidden ? 8000 : 2000); });
     }
-    if (action === 'set-default') {
-      return [
-        'Preparing managed runtime wrappers...',
-        'Switching the system-wide ' + runtime + ' command to ' + version + '...',
-        'Validating the selected default command path...',
-        'Refreshing runtime defaults in the settings view...'
-      ];
-    }
-    if (action === 'remove') {
-      return [
-        'Checking whether any platform still uses ' + version + '...',
-        'Removing the managed runtime version from the host...',
-        'Cleaning the DeployCP runtime directory...',
-        'Refreshing the installed runtime catalog...'
-      ];
-    }
-    if (runtime === 'php') {
-      return [
-        'Checking discovered PHP-FPM and PHP CLI packages...',
-        'Installing PHP ' + version + ' FPM and CLI packages on this host...',
-        'Starting and verifying the matching PHP-FPM service...',
-        'Registering the DeployCP PHP CLI wrapper without compiling PHP from source...'
-      ];
-    }
-    return [
-      'Loading the managed remote runtime catalog...',
-      'Installing ' + runtime + ' ' + version + ' on this host...',
-      'This can take a few minutes on a fresh Linux host.',
-      'Verifying the installed wrapper and refreshing the runtime catalog...'
-    ];
+    throw new Error('Check the installed versions before retrying.');
   }
 
   function runtimeSetProgress(text) {
@@ -1450,23 +1551,14 @@ $(function () {
       return;
     }
     var title = action === 'refresh-repo' ? 'Refresh ' + runtime.toUpperCase() + ' Repository' : (action === 'remove' ? 'Remove ' : action === 'set-default' ? 'Set Default ' : 'Install ') + runtime.toUpperCase() + ' ' + version;
+    if (action === 'install') {
+      var label = {go: 'Go', node: 'Node.js', php: 'PHP', python: 'Python'}[runtime] || runtime;
+      title = 'Install ' + label + ' ' + version.replace(/^(go|node|python|php)(?=[0-9])/i, '');
+    }
     runtimeOpenModal(title);
-    var lines = runtimeProgressScript(action, runtime, version);
-    var idx = 0;
-    runtimeLine('$ ' + (action === 'remove' ? 'remove' : action === 'set-default' ? 'set-default' : action === 'refresh-repo' ? 'refresh-repo' : 'install') + ' ' + runtime + (version ? ' ' + version : ''));
-    runtimeLine(lines[idx]);
-    runtimeSetProgress(lines[idx]);
-    idx++;
-    runtimeTerminalTimer = window.setInterval(function () {
-      if (idx >= lines.length) {
-        window.clearInterval(runtimeTerminalTimer);
-        runtimeTerminalTimer = null;
-        return;
-      }
-      runtimeLine(lines[idx]);
-      runtimeSetProgress(lines[idx]);
-      idx++;
-    }, 1200);
+    runtimeSetProgress('Sending request…');
+    var headers = { 'Accept': 'application/json', 'X-DeployCP-Async': 'runtime' };
+    if (action === 'install') headers.Prefer = 'respond-async';
 
     var submitButton = form.querySelector('button[type="submit"]');
     if (submitButton) {
@@ -1481,13 +1573,13 @@ $(function () {
     fetch(form.action, {
       method: (form.method || 'POST').toUpperCase(),
       body: new FormData(form),
-      headers: { 'Accept': 'application/json', 'X-DeployCP-Async': 'runtime' },
+      headers: headers,
       credentials: 'same-origin'
     }).then(function (resp) {
       return resp.json().catch(function () {
         return { ok: false, error: 'invalid response from server', redirect: '/settings?tab=services' };
       });
-    }).then(function (payload) {
+    }).then(followRuntimeJob).then(function (payload) {
       if (payload && payload.stdout) runtimeLine(payload.stdout);
       if (payload && payload.stderr) runtimeLine(payload.stderr);
       if (payload && payload.ok) {
@@ -1499,20 +1591,17 @@ $(function () {
         }, 700);
       } else {
         runtimeSetProgress('Runtime operation failed.');
-        runtimeLine('Operation failed.');
         if (payload && payload.error) runtimeLine(payload.error);
-        if (runtime === 'php') runtimeLine('If PHP failed, review missing build libraries and retry after the host packages are installed.');
         if (runtimeActionButtonState && runtimeActionButtonState.button) {
           runtimeActionButtonState.button.disabled = false;
           runtimeActionButtonState.button.innerHTML = runtimeActionButtonState.html;
         }
-        runtimeLine('The terminal will stay open so you can read the error. Close it after reviewing the output.');
         runtimeCloseReady();
       }
     }).catch(function (err) {
       runtimeSetProgress('Runtime request failed.');
       runtimeLine('Request failed: ' + (err && err.message ? err.message : 'unknown error'));
-      runtimeLine('Close this window and retry once the server is reachable.');
+      runtimeLine('An installation may still be running. Check installed versions before retrying.');
       runtimeCloseReady();
       if (runtimeActionButtonState && runtimeActionButtonState.button) {
         runtimeActionButtonState.button.disabled = false;

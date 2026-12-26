@@ -6,9 +6,11 @@ import (
 	"strings"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
 	"deploycp/internal/repositories"
+	"deploycp/internal/system"
 )
 
 type HostLifecycleResult struct {
@@ -16,16 +18,30 @@ type HostLifecycleResult struct {
 }
 
 type HostLifecycleService struct {
-	cfg       *config.Config
-	repos     *repositories.Repositories
-	platform  platform.Adapter
-	websites  *WebsiteService
-	apps      *AppService
-	siteUsers *SiteUserService
-	database  *DatabaseService
-	firewall  *FirewallService
-	ftp       *FTPService
-	ssl       *SSLService
+	repairGroups bool
+	cfg          *config.Config
+	repos        *repositories.Repositories
+	platform     platform.Adapter
+	websites     *WebsiteService
+	apps         *AppService
+	siteUsers    *SiteUserService
+	database     *DatabaseService
+	firewall     *FirewallService
+	ftp          *FTPService
+	ssl          *SSLService
+}
+
+// NewHostTools prepares the SSH bridge and the fresh host defaults without
+// providing the privileged process any access to application repositories.
+func NewHostTools(cfg *config.Config, adapter platform.Adapter, runner *system.Runner, fresh bool) *HostLifecycleService {
+	s := &HostLifecycleService{
+		cfg: cfg, platform: adapter, repairGroups: !fresh,
+		websites: &WebsiteService{cfg: cfg, adapter: adapter},
+	}
+	if fresh {
+		s.ftp = &FTPService{cfg: cfg, runner: runner}
+	}
+	return s
 }
 
 func NewHostLifecycleService(
@@ -58,12 +74,20 @@ func (s *HostLifecycleService) Bootstrap(ctx context.Context, actor *uint, ip st
 	result := &HostLifecycleResult{}
 	add := func(msg string) { result.Steps = append(result.Steps, msg) }
 
-	add("database migrations and bootstrap admin were applied during startup")
+	if s.repos != nil {
+		add("database migrations and bootstrap admin were applied during startup")
+	}
 	if s.platform != nil && strings.TrimSpace(s.cfg.Paths.RestrictedShellPath) != "" {
 		if err := s.platform.Users().EnsureRestrictedShell(ctx, s.cfg.Paths.RestrictedShellPath); err != nil {
 			return result, err
 		}
 		add("restricted shell prepared")
+	}
+	if s.repairGroups {
+		if err := hostops.RepairTransferGroups(ctx); err != nil {
+			return result, err
+		}
+		add("registered SSH transfer groups checked")
 	}
 	if s.siteUsers != nil {
 		if err := s.siteUsers.ReconcileSystemAccess(ctx); err != nil {
@@ -105,13 +129,25 @@ func (s *HostLifecycleService) TeardownManaged(ctx context.Context, actor *uint,
 	result := &HostLifecycleResult{}
 	add := func(msg string) { result.Steps = append(result.Steps, msg) }
 
+	if s.cfg.App.Separated {
+		if s.repos == nil {
+			return result, fmt.Errorf("controller repositories required for teardown")
+		}
+		if err := s.checkRetirement(ctx); err != nil {
+			return result, err
+		}
+	}
 	if s.repos != nil && s.firewall != nil {
 		rules, err := s.repos.Firewalls.List()
 		if err != nil {
 			return result, err
 		}
 		for i := range rules {
-			_ = s.firewall.DeleteRule(ctx, &rules[i], actor, ip)
+			if !s.cfg.App.Separated || rules[i].Enabled {
+				if err := s.firewall.DeleteRule(ctx, &rules[i], actor, ip); err != nil {
+					return result, err
+				}
+			}
 			if err := s.repos.Firewalls.Delete(rules[i].ID); err != nil {
 				return result, err
 			}
@@ -132,7 +168,7 @@ func (s *HostLifecycleService) TeardownManaged(ctx context.Context, actor *uint,
 		add(fmt.Sprintf("deleted %d managed websites/platforms", len(items)))
 	}
 
-	if s.apps != nil {
+	if !s.cfg.App.Separated && s.apps != nil {
 		items, err := s.apps.List()
 		if err != nil {
 			return result, err
@@ -145,7 +181,7 @@ func (s *HostLifecycleService) TeardownManaged(ctx context.Context, actor *uint,
 		add(fmt.Sprintf("deleted %d remaining applications", len(items)))
 	}
 
-	if s.siteUsers != nil {
+	if !s.cfg.App.Separated && s.siteUsers != nil {
 		items, err := s.siteUsers.List()
 		if err != nil {
 			return result, err
@@ -182,6 +218,11 @@ func (s *HostLifecycleService) TeardownManaged(ctx context.Context, actor *uint,
 		add(fmt.Sprintf("deleted %d remaining managed redis connections", len(redisItems)))
 	}
 
+	if s.cfg.App.Separated {
+		// Site retirement already handled the linked runtime and managed
+		// certificate records. Never pass leftover paths to legacy cleanup.
+		return result, nil
+	}
 	if s.ssl != nil {
 		items, err := s.ssl.List()
 		if err != nil {
@@ -224,4 +265,36 @@ func (s *HostLifecycleService) TeardownManaged(ctx context.Context, actor *uint,
 func isDeployCPManagedService(item models.ManagedService) bool {
 	name := strings.ToLower(strings.TrimSpace(item.Name))
 	return strings.HasPrefix(name, "deploycp-app-") || strings.HasPrefix(name, "deploycp-redis-")
+}
+
+// Check all sites before the first removal. Each deletion repeats its own
+// checks under the registry lock. This is not a cross-resource transaction.
+func (s *HostLifecycleService) checkRetirement(ctx context.Context) error {
+	sites, err := s.repos.Websites.List()
+	if err != nil {
+		return err
+	}
+	for i := range sites {
+		site := &sites[i]
+		ref, err := managedRef(site)
+		if err != nil {
+			return err
+		}
+		if err = s.repos.Websites.CheckRetirement(site); err != nil {
+			return err
+		}
+		owner := site.SiteUser
+		req := hostops.Request{Operation: "site-delete-check", Retire: &hostops.Retire{SiteRef: ref, User: owner.Username, UID: *owner.UID, GID: *owner.GID}}
+		if _, err = hostops.Call(ctx, req, nil); err != nil {
+			return fmt.Errorf("platform %d cannot be retired, check ownership, configuration and linked resources: %w", site.ID, err)
+		}
+	}
+	users, err := s.repos.SiteUsers.List()
+	if err != nil {
+		return err
+	}
+	if len(users) != len(sites) {
+		return fmt.Errorf("review unattached site accounts before teardown")
+	}
+	return nil
 }

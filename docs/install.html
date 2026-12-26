@@ -3,11 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DeployCP Install</title>
-  <meta name="description" content="One-command install, version-pinned install, update, and uninstall for DeployCP on Linux.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <title>DeployCP v1.2 Install</title>
+  <meta name="description" content="Fresh v1.2 install, version-pinned install, update, and uninstall for DeployCP on Linux.">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body data-page="install">
@@ -33,16 +30,16 @@
         <header class="hero hero-compact">
           <div class="hero-copy">
             <div class="eyebrow">Install Guide</div>
-            <h1>Install or update DeployCP from one remote command.</h1>
-            <p class="hero-lead">The public path is the bootstrap installer. It picks the correct Linux release bundle, stages the binary, runs the packaged install or update script, and leaves the service ready for verification.</p>
+            <h1>Install DeployCP v1.2 on a fresh server.</h1>
+            <p class="hero-lead">Start on a fresh systemd host. The official installer includes the public key, verifies the release and saves the key for future updates. Use a disposable guest for development builds.</p>
           </div>
           <div class="hero-side">
             <div class="command-spotlight">
               <div class="terminal-head">
                 <div class="dots"><span></span><span></span><span></span></div>
-                <span class="title">Latest Release</span>
+                <span class="title">Verify the host after installation</span>
               </div>
-              <pre><code>curl -fsSL https://raw.githubusercontent.com/saiarlen/deployCP/main/scripts/linux/install-remote.sh | sudo bash</code></pre>
+              <pre><code>sudo deploycp verify-host</code></pre>
             </div>
           </div>
         </header>
@@ -50,12 +47,12 @@
         <section class="section anchor-section" id="latest-install">
           <div class="section-head">
             <div class="section-label">Fresh Install</div>
-            <h2>Install the latest release.</h2>
+            <h2>Prepare a fresh host.</h2>
           </div>
-          <div class="code-block"><pre><code>curl -fsSL https://raw.githubusercontent.com/saiarlen/deployCP/main/scripts/linux/install-remote.sh | sudo bash</code></pre></div>
+          <p>The v1.2 installer requires a new installation. Keep an existing v1 server separate. The installer needs Bash, curl, tar and OpenSSL. Obtain it from a trusted source. Anyone who can change this initial script could also change its embedded key.</p>
           <div class="callout ok">
-            <strong>This is the primary install flow.</strong>
-            <p>No manual binary download or extract step is required for the normal operator path.</p>
+            <strong>Choose an installation profile.</strong>
+            <p>Minimal includes the panel, Nginx and TLS tools. Standard adds PHP and MariaDB and is the default. Full also installs PostgreSQL, Redis, ProFTPD and Varnish. Preview additional components later in Settings → Services.</p>
           </div>
         </section>
 
@@ -64,17 +61,19 @@
             <div class="section-label">Pinned Version</div>
             <h2>Install a specific tagged release.</h2>
           </div>
-          <div class="code-block"><pre><code>curl -fsSL https://raw.githubusercontent.com/saiarlen/deployCP/main/scripts/linux/install-remote.sh | sudo DEPLOYCP_VERSION=v1.2.3 bash</code></pre></div>
-          <p>Use this when you want a controlled rollout instead of the latest published release.</p>
+          <div class="code-block"><pre><code>tag=v1.2.0
+curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/saiarlen/deployCP/releases/download/$tag/deploycp-install.sh" -o deploycp-install.sh &amp;&amp;
+sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal</code></pre></div>
+          <p>Use a new private directory and a published v1.2 tag that includes <code>deploycp-install.sh</code>. Omit <code>--profile minimal</code> for Standard. The installer saves the verified public key at <code>/etc/deploycp/release-public.pem</code> and preserves an existing trusted key.</p>
         </section>
 
         <section class="section anchor-section" id="update-flow">
           <div class="section-head">
             <div class="section-label">Update</div>
-            <h2>Update an existing host with the same bootstrap entrypoint.</h2>
+            <h2>Update a v1.2 installation.</h2>
           </div>
-          <div class="code-block"><pre><code>curl -fsSL https://raw.githubusercontent.com/saiarlen/deployCP/main/scripts/linux/install-remote.sh | sudo bash -s -- --update</code></pre></div>
-          <p>The updater downloads the selected release bundle, stages the new binary, runs the packaged update script, reconciles managed state, and verifies the host afterward.</p>
+          <div class="code-block"><pre><code>sudo DEPLOYCP_VERSION=v1.2.1 bash /opt/deploycp/scripts/linux/install-remote.sh --update</code></pre></div>
+          <p>Choose a newer signed v1.2 tag and test a separate backup first. Updates require the saved key. If it is missing, restore it from a trusted backup. The updater verifies the signature, stages both binaries and assets together, snapshots SQLite, switches releases and checks readiness. It leaves tenant configuration in place.</p>
         </section>
 
         <section class="section anchor-section" id="what-happens">
@@ -94,14 +93,14 @@
               <div class="timeline-index">02</div>
               <div>
                 <h3>Creates the managed DeployCP layout</h3>
-                <p>Creates the <code>deploycp</code> OS user, home directory, core layout, runtime state folders, generated config directories, logs, metadata, backups, temp paths, and helper script locations.</p>
+                <p>Creates dedicated service identities, a root-owned release tree, a separate directory for tenant homes and private storage for configuration and data.</p>
               </div>
             </article>
             <article class="timeline-item">
               <div class="timeline-index">03</div>
               <div>
                 <h3>Installs and starts DeployCP</h3>
-                <p>Writes the environment file, stages the release binary into <code>/home/deploycp/core/bin/deploycp</code>, installs <code>deploycp.service</code>, runs host bootstrap, and starts the service.</p>
+                <p>Installs both executables under <code>/opt/deploycp/bin</code>, writes the private configuration and starts the controller, ingress and host socket.</p>
               </div>
             </article>
             <article class="timeline-item">
@@ -117,20 +116,20 @@
         <section class="section anchor-section" id="post-install">
           <div class="section-head">
             <div class="section-label">After Install</div>
-            <h2>Immediate checks and values to set.</h2>
+            <h2>Verify services and sign in.</h2>
           </div>
           <div class="feature-grid">
             <article class="feature-card">
               <h3>Service health</h3>
-              <div class="code-block"><pre><code>sudo systemctl status deploycp --no-pager</code></pre></div>
+              <div class="code-block"><pre><code>sudo systemctl status deploycp deploycp-ingress deploycp-host.socket --no-pager</code></pre></div>
             </article>
             <article class="feature-card">
               <h3>Host verification</h3>
-              <div class="code-block"><pre><code>sudo /home/deploycp/core/bin/deploycp verify-host</code></pre></div>
+              <div class="code-block"><pre><code>sudo deploycp verify-host</code></pre></div>
             </article>
             <article class="feature-card">
-              <h3>Environment file</h3>
-              <p>Review <code>/home/deploycp/core/.env</code> and set the real <code>APP_BASE_URL</code>, bootstrap admin credentials, and local DB admin passwords if managed DB provisioning is required.</p>
+              <h3>First sign-in</h3>
+              <p>Read the token on the server with <code>sudo cat /var/lib/deploycp/db/setup-token</code>. On your workstation run <code>ssh -N -L 2024:127.0.0.1:2024 user@your-server</code>, open <code>http://127.0.0.1:2024/setup</code> locally and use the one-time token to create the administrator. Protect <code>/etc/deploycp/config.env</code> with your backups.</p>
             </article>
           </div>
         </section>
@@ -138,13 +137,13 @@
         <section class="section anchor-section" id="uninstall-flow">
           <div class="section-head">
             <div class="section-label">Uninstall</div>
-            <h2>Remove DeployCP from the host.</h2>
+            <h2>Remove the panel services.</h2>
           </div>
           <div class="callout danger">
-            <strong>This removes live managed resources.</strong>
-            <p>The uninstall flow stops the service, tears down DeployCP-managed host state, removes the <code>deploycp</code> user, and deletes the managed home directory.</p>
+            <strong>This stops panel access and scheduled panel backups.</strong>
+            <p>The uninstaller preserves tenant accounts, sites, app services, databases, configuration and release files. Protect the retained data and arrange separate backups.</p>
           </div>
-          <div class="code-block"><pre><code>sudo /home/deploycp/core/scripts/linux/uninstall.sh</code></pre></div>
+          <div class="code-block"><pre><code>sudo /opt/deploycp/scripts/linux/uninstall.sh</code></pre></div>
         </section>
 
         <section class="section anchor-section" id="manual-fallback">
@@ -152,17 +151,22 @@
             <div class="section-label">Fallback Only</div>
             <h2>Manual tarball install when remote bootstrap is not allowed.</h2>
           </div>
-          <p>This is a fallback path, not the primary public install recommendation.</p>
-          <div class="code-block"><pre><code>tar -xzf deploycp-v1.2.3-linux-amd64.tar.gz
-cd deploycp-v1.2.3-linux-amd64
-sudo ./scripts/linux/install.sh</code></pre></div>
+          <p>Start with an independently trusted copy of the installer and download the matching archive, checksum and signature. Replace the example tag and architecture. Run the following in a new directory. Stop if either verification fails.</p>
+          <div class="code-block"><pre><code>archive=deploycp-v1.2.0-linux-amd64.tar.gz
+bash deploycp-install.sh --print-public-key &gt; release-public.pem &amp;&amp;
+openssl dgst -sha256 -verify release-public.pem \
+  -signature "$archive.sha256.sig" "$archive.sha256" &amp;&amp;
+sha256sum -c "$archive.sha256" &amp;&amp;
+tar -xzf "$archive" &amp;&amp;
+cd "${archive%.tar.gz}" &amp;&amp;
+sudo bash scripts/linux/install.sh</code></pre></div>
         </section>
       </main>
 
       <aside class="toc">
         <div class="toc-title">Install Guide</div>
         <ul class="toc-list">
-          <li><a href="#latest-install">Latest Install</a></li>
+          <li><a href="#latest-install">Prerequisites</a></li>
           <li><a href="#pinned-install">Pinned Version</a></li>
           <li><a href="#update-flow">Update</a></li>
           <li><a href="#what-happens">Bootstrap Steps</a></li>

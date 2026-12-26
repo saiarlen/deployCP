@@ -4,15 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ Title }} - {{ AppName }}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="icon" type="image/svg+xml" href="{{ deployCPFaviconURL() }}">
   <link rel="shortcut icon" href="{{ deployCPFaviconURL() }}">
   <link rel="apple-touch-icon" href="{{ deployCPFaviconURL() }}">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/notyf@3/notyf.min.css">
+  <link rel="stylesheet" href="/assets/vendor/notyf.min.css">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
-  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="/assets/vendor/lucide.min.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; height: 100%; }
@@ -392,6 +389,12 @@
               </div>
               <span class="login-help">Solve the expression shown in the image.</span>
             </label>
+            <details id="verification-choice">
+              <summary class="login-help" style="cursor:pointer">Use an authenticator or recovery code</summary>
+              <label class="login-label" style="margin-top:0.65rem">Verification code
+                <input name="verification_code" class="login-field" type="text" autocomplete="one-time-code" maxlength="32" autocapitalize="off" spellcheck="false">
+              </label>
+            </details>
             <button id="login-submit-btn" type="submit" class="login-submit" data-default-label="Sign In">Sign In</button>
           </form>
         </div>
@@ -399,8 +402,8 @@
     </div>
   </main>
 
-  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/notyf@3/notyf.min.js"></script>
+  <script src="/assets/vendor/jquery.min.js"></script>
+  <script src="/assets/vendor/notyf.min.js"></script>
   <script>
     $(function () {
       function refreshIcons() {
@@ -495,6 +498,9 @@
       if ($flash.length) {
         var msg = String($flash.data('flash') || '').trim();
         if (msg) {
+          if (msg.indexOf('Verification required') === 0) {
+            $('#verification-choice').prop('open', true);
+          }
           if (typeof Notyf === 'function') {
             var notyf = new Notyf({ duration: 6000, dismissible: true, position: { x: 'center', y: 'top' }, ripple: false });
             var isErr = /(error|failed|invalid|required|unable|cannot|can't|denied|blocked|already|exists|duplicate|conflict|unavailable|expired|unsupported|missing|in\s+use|not\s+found|unauthorized)/i.test(msg);

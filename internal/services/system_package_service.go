@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"deploycp/internal/jobs"
 	"fmt"
 	"os"
 	"os/exec"
@@ -50,6 +51,10 @@ func (s *SystemPackageService) KnownService(name string) bool {
 }
 
 func (s *SystemPackageService) EnsureInstalled(ctx context.Context, serviceName string, actor *uint, ip string) error {
+	return jobs.Run(ctx, "package.install", func(ctx context.Context) error { return s.runEnsureInstalled(ctx, serviceName, actor, ip) })
+}
+
+func (s *SystemPackageService) runEnsureInstalled(ctx context.Context, serviceName string, actor *uint, ip string) error {
 	if s == nil || s.cfg == nil || s.cfg.Features.PlatformMode == "dryrun" {
 		return nil
 	}
@@ -117,6 +122,10 @@ func (s *SystemPackageService) EnsureInstalled(ctx context.Context, serviceName 
 }
 
 func (s *SystemPackageService) RemoveInstalled(ctx context.Context, serviceName string, actor *uint, ip string) error {
+	return jobs.Run(ctx, "package.remove", func(ctx context.Context) error { return s.runRemoveInstalled(ctx, serviceName, actor, ip) })
+}
+
+func (s *SystemPackageService) runRemoveInstalled(ctx context.Context, serviceName string, actor *uint, ip string) error {
 	if s == nil || s.cfg == nil || s.cfg.Features.PlatformMode == "dryrun" {
 		return nil
 	}

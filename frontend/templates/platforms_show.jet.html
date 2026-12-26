@@ -281,6 +281,11 @@
           <span class="text-xs opacity-50 mt-1">PM2: --max-memory-restart &middot; Systemd: MemoryMax</span>
         </label>
 
+        <label class="block text-sm font-medium">CPU limit (%)
+          <input class="field mt-2" type="number" name="cpu_quota" min="0" max="1000000" step="1" required value="{{ Status.App.CPUQuota }}">
+          <span class="text-xs opacity-60 mt-1">100% uses one core. Set 0 for no limit.</span>
+        </label>
+
         <label class="block text-sm font-medium">Restart Policy
           <select class="field mt-2" name="restart_policy">
             <option value="on-failure" {{ if Status.App.RestartPolicy == "on-failure" }}selected{{ end }}>on-failure</option>
@@ -344,7 +349,9 @@
             </div>
           </div>
           <div class="db-card-actions">
-            <a class="btn btn-sm" href="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/adminer" target="_blank" rel="noreferrer" title="Open in Adminer with credentials pre-filled"><i data-lucide="table-2"></i> Adminer</a>
+            {{ if DBTools.MariaDB }}
+            <a class="btn btn-sm" href="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/adminer" target="_blank" rel="noreferrer" title="Open in Adminer"><i data-lucide="table-2"></i> Adminer</a>
+            {{ end }}
             <form action="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/delete" method="post" data-confirm-message="Delete this database connection?">
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
@@ -428,7 +435,9 @@
             </div>
           </div>
           <div class="db-card-actions">
+            {{ if DBTools.Postgres }}
             <a class="btn btn-sm btn-ghost" href="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/postgres-adminer" target="_blank" title="Open this PostgreSQL connection directly in Adminer"><i data-lucide="layout-dashboard"></i> Adminer</a>
+            {{ end }}
             <form action="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/delete" method="post" data-confirm-message="Delete this database connection?">
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
@@ -511,7 +520,9 @@
             </div>
           </div>
           <div class="db-card-actions">
+            {{ if DBTools.Redis }}
             <a class="btn btn-sm btn-ghost" href="/apps/{{ Status.App.ID }}/manage/redis/{{ r.ID }}/info"><i data-lucide="activity"></i> Info</a>
+            {{ end }}
             <form action="/apps/{{ Status.App.ID }}/manage/redis/{{ r.ID }}/delete" method="post" data-confirm-message="Delete this Redis connection?">
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
@@ -574,6 +585,7 @@
 <!-- ═══════════ SSL/TLS ═══════════ -->
 <div class="manage-panel" data-panel="ssl">
 
+  {{ include "platform_aliases" }}
   <!-- Let's Encrypt -->
   <div class="surface p-5 mb-5">
     <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
@@ -859,104 +871,12 @@
   </div>
 
   {{ if IsAdmin }}
-  <div class="surface p-5 mb-5">
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h3 class="text-sm font-semibold">Git Deploy</h3>
-        <p class="mt-1 text-sm opacity-70">SSH repo URLs use the deploy key. Save & Deploy always saves current values first.</p>
-      </div>
-      {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.LastDeployAt }}
-      <div class="flex items-center gap-2 text-xs opacity-70">
-        <span class="badge {{ if Ops.DeployConfig.LastDeployStatus == "success" }}badge-ok{{ else }}badge-danger{{ end }}">{{ Ops.DeployConfig.LastDeployStatus }}</span>
-        <span>{{ formatTimePtr(Ops.DeployConfig.LastDeployAt) }}</span>
-      </div>
-      {{ end }}{{ end }}
-    </div>
-    <form action="{{ OpsActionBase }}/deploy-config" method="post" class="space-y-4" data-runtime-loading>
-      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-      <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_140px]">
-        <label class="block text-sm font-medium">Repository URL
-          <input class="field mt-2" name="repo_url" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.RepoURL }}{{ end }}" placeholder="git@github.com:org/repo.git">
-        </label>
-        <label class="block text-sm font-medium">Branch
-          <input class="field mt-2" name="branch" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.Branch }}{{ else }}main{{ end }}">
-        </label>
-      </div>
-      <label class="block text-sm font-medium">Work Directory
-        <input class="field mt-2 font-mono text-xs" name="work_dir" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.WorkDir }}{{ else }}{{ AppWorkingDir }}{{ end }}">
-      </label>
-      <label class="block text-sm font-medium">Deploy Command
-        <textarea class="field mt-2 font-mono text-xs" name="deploy_command" rows="5" placeholder="npm ci && npm run build">{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.DeployCommand }}{{ end }}</textarea>
-      </label>
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
-        <div class="text-sm">
-          <span class="font-medium">Deploy Key</span>
-          {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.DeployKeyPublic }}<span class="badge badge-ok ml-2">configured</span>{{ else }}<span class="badge badge-neutral ml-2">not set</span>{{ end }}{{ else }}<span class="badge badge-neutral ml-2">not set</span>{{ end }}
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <button class="btn" type="submit" name="deploy_key_action" value="generate"><i data-lucide="key-round"></i> Generate Key</button>
-          {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.DeployKeyPublic }}<button class="btn platform-copy-action" type="button" data-copy-value="{{ Ops.DeployConfig.DeployKeyPublic }}" data-copy-success="Public deploy key copied"><i data-lucide="copy"></i> Copy Public Key</button>{{ end }}{{ end }}
-        </div>
-      </div>
-      {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.DeployKeyPublic }}
-      <textarea class="field font-mono text-xs" rows="2" readonly>{{ Ops.DeployConfig.DeployKeyPublic }}</textarea>
-      {{ end }}{{ end }}
-      <details class="text-sm">
-        <summary class="cursor-pointer font-medium opacity-80">Rotate private key</summary>
-        <textarea class="field mt-2 font-mono text-xs" name="deploy_key_private" rows="4" placeholder="Paste a replacement private key only when rotating"></textarea>
-      </details>
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
-        <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" name="restart_after_deploy" {{ if !Ops.DeployConfig || Ops.DeployConfig.RestartAfterDeploy }}checked{{ end }}> Restart runtime after deploy</label>
-        <div class="flex flex-wrap gap-2">
-          <button class="btn" formaction="{{ OpsActionBase }}/runtime-restart" type="submit" data-loading-label="Restarting..."><i data-lucide="refresh-cw"></i> Restart Runtime</button>
-          <button class="btn" type="submit" data-loading-label="Saving..."><i data-lucide="save"></i> Save Config</button>
-          <button class="btn btn-primary" type="submit" name="deploy_config_action" value="save_deploy" data-loading-label="Saving & deploying..."><i data-lucide="git-pull-request-arrow"></i> Save & Deploy</button>
-        </div>
-      </div>
-    </form>
-    {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.LastDeployAt }}
-    {{ if Ops.DeployConfig.LastDeployMessage }}
-    <div class="mt-3 rounded-md border border-[var(--border)] p-3">
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span class="font-semibold uppercase text-[var(--text-muted)]">Last Deploy Output</span>
-        <span class="opacity-70"><span class="badge {{ if Ops.DeployConfig.LastDeployStatus == "success" }}badge-ok{{ else }}badge-danger{{ end }}">{{ Ops.DeployConfig.LastDeployStatus }}</span> {{ formatTimePtr(Ops.DeployConfig.LastDeployAt) }}</span>
-      </div>
-      <pre class="max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">{{ Ops.DeployConfig.LastDeployMessage }}</pre>
-    </div>
-    {{ end }}
-    {{ end }}{{ end }}
-  </div>
-
-  <div class="surface p-5 mb-5">
-    <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
-      <div><h3 class="text-sm font-semibold">Backup / Restore</h3><p class="text-sm opacity-70">Backups are per-platform tar.gz archives with safe restore validation.</p></div>
-      <form action="{{ OpsActionBase }}/backup" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-primary" type="submit" data-loading-label="Backing up..."><i data-lucide="archive"></i> Create Backup</button></form>
-    </div>
-    {{ if Ops.Backups }}
-    <div class="table-shell">
-      <table>
-        <thead><tr><th>Created</th><th>Status</th><th>Size</th><th>File</th><th></th></tr></thead>
-        <tbody>
-        {{ range _, backup := Ops.Backups }}
-          <tr>
-            <td>{{ formatTime(backup.CreatedAt) }}</td>
-            <td><span class="badge {{ if backup.Status == "completed" }}badge-ok{{ else if backup.Status == "failed" }}badge-danger{{ else }}badge-neutral{{ end }}">{{ backup.Status }}</span></td>
-            <td>{{ backup.SizeBytes }}</td>
-            <td class="font-mono text-xs">{{ backup.FilePath }}</td>
-            <td>{{ if backup.Status == "completed" }}<form action="{{ OpsActionBase }}/restore" method="post" data-confirm-message="Restore this backup? A pre-restore backup will be created first."><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><input type="hidden" name="backup_id" value="{{ backup.ID }}"><button class="btn btn-sm" type="submit">Restore</button></form>{{ end }}</td>
-          </tr>
-        {{ end }}
-        </tbody>
-      </table>
-    </div>
-    {{ else }}
-    <p class="text-sm opacity-70">No backups yet.</p>
-    {{ end }}
-  </div>
+  {{ include "platform_deploy" }}
+  {{ include "platform_backups" }}
 
   <div class="surface p-5 border border-[var(--border)]">
     <h3 class="text-sm font-semibold mb-2">Repair Platform</h3>
-    <p class="text-sm opacity-70 mb-4">Regenerates nginx config, runtime service, scoped sudoers, shell runtime, and platform permissions from saved metadata.</p>
+    <p class="text-sm opacity-70 mb-4">{{ if ManagedRestore }}Recreate missing managed Nginx and runtime service files. Review manually edited files separately.{{ else }}Rebuild the platform configuration and permissions from saved settings.{{ end }}</p>
     <form action="{{ OpsActionBase }}/repair" method="post" data-confirm-message="Repair this platform from saved metadata now?" data-runtime-loading>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <button class="btn btn-warning" type="submit" data-loading-label="Repairing..."><i data-lucide="wrench"></i> Repair Platform</button>
@@ -1036,6 +956,9 @@ $(function () {
     $('.manage-panel').each(function () {
       $(this).toggleClass('manage-panel-active', $(this).data('panel') === name);
     });
+    var bar = document.getElementById('manage-tabs');
+    var selected = bar && bar.querySelector('.manage-tab-active');
+    if (selected) bar.scrollLeft = Math.max(0, selected.offsetLeft - bar.offsetLeft - 12);
     try { localStorage.setItem(pageKey, name); } catch(e) {}
   }
 
@@ -1048,8 +971,8 @@ $(function () {
   var hash = location.hash.replace('#', '');
   var saved = '';
   try { saved = localStorage.getItem(pageKey) || ''; } catch(e) {}
-  var initial = hash || saved;
-  if (initial && $('[data-panel="' + initial + '"]').length) {
+  var initial = hash || new URLSearchParams(location.search).get("tab") || saved;
+  if (/^[a-z-]+$/.test(initial) && $('[data-panel="' + initial + '"]').length) {
     activateTab(initial);
   }
 
@@ -1248,12 +1171,12 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
           </div>
           <div class="platform-structure-path-field">
             <span class="platform-structure-kicker">Public root</span>
-            <code tabindex="0">{{ Item.RootPath }}</code>
+            <code tabindex="0">{{ PublicRoot }}</code>
           </div>
         </div>
         <label class="platform-structure-subfolder">
           <span class="platform-structure-kicker">Served subfolder</span>
-          <input class="field font-mono text-sm" name="root_subpath" value="{{ RootPathSuffix }}" placeholder="htdocs default">
+          <input class="field font-mono text-sm" name="root_subpath" value="{{ RootPathSuffix }}" maxlength="255" placeholder="htdocs default">
         </label>
       </div>
       <div class="platform-structure-foot">Leave the subfolder blank to serve directly from <span class="font-mono">htdocs</span>.</div>
@@ -1268,7 +1191,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     <div class="settings-section-head">
       <div>
         <h3 class="settings-section-title">Primary Access</h3>
-        <p class="settings-section-copy">SSH opens in the platform home directory while the public site is served from <span class="font-mono text-xs">{{ Item.RootPath }}</span>.</p>
+        <p class="settings-section-copy">SSH opens in the platform home directory while the public site is served from <span class="font-mono text-xs">{{ PublicRoot }}</span>.</p>
       </div>
       {{ if Item.SiteUser }}
       <span class="badge {{ if Item.SiteUser.IsActive }}badge-ok{{ else }}badge-neutral{{ end }}">{{ if Item.SiteUser.IsActive }}Active{{ else }}Inactive{{ end }}</span>
@@ -1435,8 +1358,9 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       </div>
       <div class="mt-4">
         <label class="block text-sm font-medium">Additional Configuration Directives
-          <textarea class="field mt-2 font-mono text-xs" name="additional_directives" rows="5" placeholder="e.g. display_errors = Off&#10;date.timezone = UTC">{{ PhpCfg.AdditionalDirectives }}</textarea>
+          <textarea class="field mt-2 font-mono text-xs" name="additional_directives" rows="5" {{ if ManagedVhost }}aria-describedby="php-directive-help"{{ end }} placeholder="e.g. display_errors = Off&#10;date.timezone = UTC">{{ PhpCfg.AdditionalDirectives }}</textarea>
         </label>
+        {{ if ManagedVhost }}<p id="php-directive-help" class="settings-section-copy">You can set <code>display_errors = Off</code> and <code>date.timezone = UTC</code>, one per line. Replace UTC with your preferred time zone.</p>{{ end }}
       </div>
       <div class="mt-4 flex justify-end">
         <button class="btn btn-primary" type="submit">Save PHP Settings</button>
@@ -1670,6 +1594,11 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
           <span class="text-xs opacity-50 mt-1">PM2: --max-memory-restart &middot; Systemd: MemoryMax</span>
         </label>
 
+        <label class="block text-sm font-medium">CPU limit (%)
+          <input class="field mt-2" type="number" name="cpu_quota" min="0" max="1000000" step="1" required value="{{ LinkedApp.CPUQuota }}">
+          <span class="text-xs opacity-60 mt-1">100% uses one core. Set 0 for no limit.</span>
+        </label>
+
         <label class="block text-sm font-medium">Restart Policy
           <select class="field mt-2" name="restart_policy">
             <option value="on-failure" {{ if LinkedApp.RestartPolicy == "on-failure" }}selected{{ end }}>on-failure</option>
@@ -1823,6 +1752,11 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
           <input class="field mt-2" type="text" name="max_memory" placeholder="e.g. 512M">
         </label>
 
+        <label class="block text-sm font-medium">CPU limit (%)
+          <input class="field mt-2" type="number" name="cpu_quota" min="0" max="1000000" step="1" required value="0">
+          <span class="text-xs opacity-60 mt-1">100% uses one core. Set 0 for no limit.</span>
+        </label>
+
         <label class="block text-sm font-medium">Restart Policy
           <select class="field mt-2" name="restart_policy">
             <option value="on-failure" selected>on-failure</option>
@@ -1932,104 +1866,12 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
   </div>
 
   {{ if IsAdmin }}
-  <div class="surface p-5 mb-5">
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h3 class="text-sm font-semibold">Git Deploy</h3>
-        <p class="mt-1 text-sm opacity-70">SSH repo URLs use the deploy key. Save & Deploy always saves current values first.</p>
-      </div>
-      {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.LastDeployAt }}
-      <div class="flex items-center gap-2 text-xs opacity-70">
-        <span class="badge {{ if Ops.DeployConfig.LastDeployStatus == "success" }}badge-ok{{ else }}badge-danger{{ end }}">{{ Ops.DeployConfig.LastDeployStatus }}</span>
-        <span>{{ formatTimePtr(Ops.DeployConfig.LastDeployAt) }}</span>
-      </div>
-      {{ end }}{{ end }}
-    </div>
-    <form action="{{ OpsActionBase }}/deploy-config" method="post" class="space-y-4" data-runtime-loading>
-      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-      <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_140px]">
-        <label class="block text-sm font-medium">Repository URL
-          <input class="field mt-2" name="repo_url" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.RepoURL }}{{ end }}" placeholder="git@github.com:org/repo.git">
-        </label>
-        <label class="block text-sm font-medium">Branch
-          <input class="field mt-2" name="branch" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.Branch }}{{ else }}main{{ end }}">
-        </label>
-      </div>
-      <label class="block text-sm font-medium">Work Directory
-        <input class="field mt-2 font-mono text-xs" name="work_dir" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.WorkDir }}{{ else }}{{ DefaultHomeDir }}/htdocs{{ end }}">
-      </label>
-      <label class="block text-sm font-medium">Deploy Command
-        <textarea class="field mt-2 font-mono text-xs" name="deploy_command" rows="5" placeholder="npm ci && npm run build">{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.DeployCommand }}{{ end }}</textarea>
-      </label>
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
-        <div class="text-sm">
-          <span class="font-medium">Deploy Key</span>
-          {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.DeployKeyPublic }}<span class="badge badge-ok ml-2">configured</span>{{ else }}<span class="badge badge-neutral ml-2">not set</span>{{ end }}{{ else }}<span class="badge badge-neutral ml-2">not set</span>{{ end }}
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <button class="btn" type="submit" name="deploy_key_action" value="generate"><i data-lucide="key-round"></i> Generate Key</button>
-          {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.DeployKeyPublic }}<button class="btn platform-copy-action" type="button" data-copy-value="{{ Ops.DeployConfig.DeployKeyPublic }}" data-copy-success="Public deploy key copied"><i data-lucide="copy"></i> Copy Public Key</button>{{ end }}{{ end }}
-        </div>
-      </div>
-      {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.DeployKeyPublic }}
-      <textarea class="field font-mono text-xs" rows="2" readonly>{{ Ops.DeployConfig.DeployKeyPublic }}</textarea>
-      {{ end }}{{ end }}
-      <details class="text-sm">
-        <summary class="cursor-pointer font-medium opacity-80">Rotate private key</summary>
-        <textarea class="field mt-2 font-mono text-xs" name="deploy_key_private" rows="4" placeholder="Paste a replacement private key only when rotating"></textarea>
-      </details>
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
-        <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" name="restart_after_deploy" {{ if !Ops.DeployConfig || Ops.DeployConfig.RestartAfterDeploy }}checked{{ end }}> Restart runtime after deploy</label>
-        <div class="flex flex-wrap gap-2">
-          <button class="btn" formaction="{{ OpsActionBase }}/runtime-restart" type="submit" data-loading-label="Restarting..."><i data-lucide="refresh-cw"></i> Restart Runtime</button>
-          <button class="btn" type="submit" data-loading-label="Saving..."><i data-lucide="save"></i> Save Config</button>
-          <button class="btn btn-primary" type="submit" name="deploy_config_action" value="save_deploy" data-loading-label="Saving & deploying..."><i data-lucide="git-pull-request-arrow"></i> Save & Deploy</button>
-        </div>
-      </div>
-    </form>
-    {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.LastDeployAt }}
-    {{ if Ops.DeployConfig.LastDeployMessage }}
-    <div class="mt-3 rounded-md border border-[var(--border)] p-3">
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span class="font-semibold uppercase text-[var(--text-muted)]">Last Deploy Output</span>
-        <span class="opacity-70"><span class="badge {{ if Ops.DeployConfig.LastDeployStatus == "success" }}badge-ok{{ else }}badge-danger{{ end }}">{{ Ops.DeployConfig.LastDeployStatus }}</span> {{ formatTimePtr(Ops.DeployConfig.LastDeployAt) }}</span>
-      </div>
-      <pre class="max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">{{ Ops.DeployConfig.LastDeployMessage }}</pre>
-    </div>
-    {{ end }}
-    {{ end }}{{ end }}
-  </div>
-
-  <div class="surface p-5 mb-5">
-    <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
-      <div><h3 class="text-sm font-semibold">Backup / Restore</h3><p class="text-sm opacity-70">Backups are per-platform tar.gz archives with safe restore validation.</p></div>
-      <form action="{{ OpsActionBase }}/backup" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-primary" type="submit" data-loading-label="Backing up..."><i data-lucide="archive"></i> Create Backup</button></form>
-    </div>
-    {{ if Ops.Backups }}
-    <div class="table-shell">
-      <table>
-        <thead><tr><th>Created</th><th>Status</th><th>Size</th><th>File</th><th></th></tr></thead>
-        <tbody>
-        {{ range _, backup := Ops.Backups }}
-          <tr>
-            <td>{{ formatTime(backup.CreatedAt) }}</td>
-            <td><span class="badge {{ if backup.Status == "completed" }}badge-ok{{ else if backup.Status == "failed" }}badge-danger{{ else }}badge-neutral{{ end }}">{{ backup.Status }}</span></td>
-            <td>{{ backup.SizeBytes }}</td>
-            <td class="font-mono text-xs">{{ backup.FilePath }}</td>
-            <td>{{ if backup.Status == "completed" }}<form action="{{ OpsActionBase }}/restore" method="post" data-confirm-message="Restore this backup? A pre-restore backup will be created first."><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><input type="hidden" name="backup_id" value="{{ backup.ID }}"><button class="btn btn-sm" type="submit">Restore</button></form>{{ end }}</td>
-          </tr>
-        {{ end }}
-        </tbody>
-      </table>
-    </div>
-    {{ else }}
-    <p class="text-sm opacity-70">No backups yet.</p>
-    {{ end }}
-  </div>
+  {{ include "platform_deploy" }}
+  {{ include "platform_backups" }}
 
   <div class="surface p-5 border border-[var(--border)]">
     <h3 class="text-sm font-semibold mb-2">Repair Platform</h3>
-    <p class="text-sm opacity-70 mb-4">Regenerates nginx config, runtime service, scoped sudoers, shell runtime, and platform permissions from saved metadata.</p>
+    <p class="text-sm opacity-70 mb-4">{{ if ManagedRestore }}Recreate missing managed Nginx and runtime service files. Review manually edited files separately.{{ else }}Rebuild the platform configuration and permissions from saved settings.{{ end }}</p>
     <form action="{{ OpsActionBase }}/repair" method="post" data-confirm-message="Repair this platform from saved metadata now?" data-runtime-loading>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <button class="btn btn-warning" type="submit" data-loading-label="Repairing..."><i data-lucide="wrench"></i> Repair Platform</button>
@@ -2053,6 +1895,21 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
   </div>
   <div class="surface p-5">
     <h3 class="text-sm font-semibold mb-4">Nginx Vhost Configuration</h3>
+    {{ if ManagedVhost }}
+    {{ if IsAdmin }}
+    <form action="/websites/{{ Item.ID }}/manage/vhost" method="post" id="managed-vhost">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <label for="site-directives" class="text-sm font-medium">Server directives</label>
+      <p id="directive-help" class="text-xs opacity-70 mt-1 leading-relaxed">Use one directive per line. Set gzip, etag, tcp_nodelay or log_not_found to on or off. Set client_body_timeout, keepalive_timeout or send_timeout to a value from 1s to 300s.</p>
+      <textarea class="field font-mono text-xs mt-3" id="site-directives" name="directives" rows="5" maxlength="1024" aria-describedby="directive-help" spellcheck="false" placeholder="gzip on;&#10;send_timeout 60s;">{{ Item.CustomDirectives }}</textarea>
+      <div class="mt-3 flex justify-end"><button class="btn btn-primary" type="submit">Validate and save</button></div>
+    </form>
+    {{ end }}
+    <details class="mt-4">
+      <summary class="cursor-pointer text-sm font-medium">Generated configuration</summary>
+      <pre class="text-xs font-mono mt-3 overflow-auto">{{ VhostContent }}</pre>
+    </details>
+    {{ else }}
     <form action="/websites/{{ Item.ID }}/manage/vhost" method="post">
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <textarea class="field font-mono text-xs" name="vhost_content" rows="24" spellcheck="false">{{ VhostContent }}</textarea>
@@ -2060,6 +1917,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         <button class="btn btn-primary" type="submit">Save</button>
       </div>
     </form>
+    {{ end }}
   </div>
 </div>
 
@@ -2091,7 +1949,9 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             </div>
           </div>
           <div class="db-card-actions">
-            <a class="btn btn-sm" href="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/adminer" target="_blank" rel="noreferrer" title="Open in Adminer with credentials pre-filled"><i data-lucide="table-2"></i> Adminer</a>
+            {{ if DBTools.MariaDB }}
+            <a class="btn btn-sm" href="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/adminer" target="_blank" rel="noreferrer" title="Open in Adminer"><i data-lucide="table-2"></i> Adminer</a>
+            {{ end }}
             <form action="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/delete" method="post" data-confirm-message="Delete this database connection?">
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
@@ -2175,7 +2035,9 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             </div>
           </div>
           <div class="db-card-actions">
+            {{ if DBTools.Postgres }}
             <a class="btn btn-sm btn-ghost" href="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/postgres-adminer" target="_blank" title="Open this PostgreSQL connection directly in Adminer"><i data-lucide="layout-dashboard"></i> Adminer</a>
+            {{ end }}
             <form action="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/delete" method="post" data-confirm-message="Delete this database connection?">
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
@@ -2258,7 +2120,9 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             </div>
           </div>
           <div class="db-card-actions">
+            {{ if DBTools.Redis }}
             <a class="btn btn-sm btn-ghost" href="/websites/{{ Item.ID }}/manage/redis/{{ r.ID }}/info"><i data-lucide="activity"></i> Info</a>
+            {{ end }}
             <form action="/websites/{{ Item.ID }}/manage/redis/{{ r.ID }}/delete" method="post" data-confirm-message="Delete this Redis connection?">
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
@@ -2415,6 +2279,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     {{ end }}
   </div>
 
+  {{ include "platform_aliases" }}
   <!-- Let's Encrypt -->
   <div class="surface p-5 mb-5">
     <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
@@ -3063,7 +2928,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 </div>
 
 <!-- Monaco Editor -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs/loader.min.js"></script>
+<script src="/assets/vendor/vs/loader.js"></script>
 
 <style>
   /* Custom File Manager */
@@ -3378,8 +3243,8 @@ $(function () {
   var hash = location.hash.replace('#', '');
   var saved = '';
   try { saved = localStorage.getItem(pageKey) || ''; } catch(e) {}
-  var initial = hash || saved;
-  if (initial && $('[data-panel="' + initial + '"]').length) {
+  var initial = hash || new URLSearchParams(location.search).get("tab") || saved;
+  if (/^[a-z-]+$/.test(initial) && $('[data-panel="' + initial + '"]').length) {
     activateTab(initial);
   }
 
@@ -3484,13 +3349,20 @@ $(function () {
     var fmKeyboardActive = false;
     var isDark = !document.body.classList.contains('light-theme');
 
-    require.config({ paths: { vs: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs' } });
-    require(['vs/editor/editor.main'], function () {
+    require.config({ paths: { vs: '/assets/vendor/vs' } });
+    function whenMonaco(fn) {
+      if (fmMonacoReady) return fn();
+      fmMonacoQueue.push(fn);
+      if (fmMonacoQueue.length !== 1) return;
+      require(['vs/editor/editor.main'], function () {
       fmMonacoReady = true;
       fmMonacoQueue.forEach(function(fn){ fn(); });
       fmMonacoQueue = [];
-    });
-    function whenMonaco(fn) { if (fmMonacoReady) fn(); else fmMonacoQueue.push(fn); }
+      }, function() {
+        fmMonacoQueue = [];
+        fmToast(false, 'Editor unavailable. Check installed panel assets.');
+      });
+    }
 
     var extLangs = {
       js:'javascript',jsx:'javascript',mjs:'javascript',ts:'typescript',tsx:'typescript',json:'json',

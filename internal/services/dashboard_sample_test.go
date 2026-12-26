@@ -1,0 +1,55 @@
+package services
+
+import (
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestConcurrentDashboardSampling(t *testing.T) {
+	s := NewDashboardService(nil)
+	var wg sync.WaitGroup
+	points := make([]DashboardLiveMetrics, 12)
+	for i := range points {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m, err := s.Live()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			points[i] = m
+		}()
+	}
+	wg.Wait()
+	for _, m := range points {
+		if m.Timestamp != points[0].Timestamp || m.CPUUsage != points[0].CPUUsage {
+			t.Fatal("concurrent requests did not share a sample")
+		}
+	}
+	if len(points[0].CPUCoreUsage) > 0 {
+		points[0].CPUCoreUsage[0] = -1
+		if points[1].CPUCoreUsage[0] < 0 {
+			t.Fatal("cached metrics leaked a mutable slice")
+		}
+	}
+	old := s.sampledAt
+	s.sampledAt = time.Now().Add(-2 * time.Second)
+	if _, err := s.Live(); err != nil || !s.sampledAt.After(old) {
+		t.Fatal("expired samples not refreshed")
+	}
+}
+
+func BenchmarkDashboardCachedLive(b *testing.B) {
+	s := NewDashboardService(nil)
+	if _, err := s.Live(); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := s.Live(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

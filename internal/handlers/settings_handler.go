@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"context"
+	"deploycp/internal/jobs"
+
 	"encoding/json"
 	"fmt"
 	"net"
@@ -216,10 +219,12 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	}
 	firewallBackend := ""
 	firewallHostActive := false
+	firewallUnavailable := false
 	if h.firewallService != nil {
 		backend, active, rules, err := h.firewallService.HostStatus(c.Context())
 		if err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			// A background status lookup must not replace the preceding action's result.
+			firewallUnavailable = true
 		} else {
 			firewallBackend = backend
 			firewallHostActive = active
@@ -301,7 +306,27 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		portInfo = h.portInfoService.View(c.Context(), c.Query("port"))
 	}
 
+	activeUsers := 0
+	for _, user := range users {
+		if user.IsActive {
+			activeUsers++
+		}
+	}
+	coverage := "Unavailable"
+	if n, err := h.userService.ActiveFactorCount(); err == nil && userErr == nil {
+		coverage = fmt.Sprintf("%d of %d active accounts", n, activeUsers)
+	}
+	factorPolicy, _ := h.service.FactorPolicy()
+	databaseAccess, accessErr := h.service.DatabaseAccess()
 	return h.base.Render(c, "settings_index", fiber.Map{
+		"FactorCoverage":            coverage,
+		"HTTPSRequired":             h.base.Config.Security.RequireHTTPS,
+		"ProxyValidation":           h.base.Config.Security.CheckProxy,
+		"BackupResult":              backupResult(h.base.Config.Paths.LogRoot),
+		"Install":                   h.service.ProfileView(c.Query("profile")),
+		"FactorPolicy":              factorPolicy,
+		"DBAccess":                  databaseAccess,
+		"DBAccessUnavailable":       accessErr != nil,
 		"Title":                     "Settings",
 		"Items":                     items,
 		"SvcItems":                  svcItems,
@@ -324,6 +349,7 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		"FirewallRules":             firewallRules,
 		"FirewallBackend":           firewallBackend,
 		"FirewallHostActive":        firewallHostActive,
+		"FirewallUnavailable":       firewallUnavailable,
 		"CustomDomain":              customDomain,
 		"ProftpdMasqueradeAddress":  proftpdMasqueradeAddress,
 		"PanelTimezone":             panelTimezone,
@@ -428,6 +454,28 @@ func (h *SettingsHandler) UpdateGeneral(c *fiber.Ctx) error {
 	actor := currentUserID(c)
 	ip := c.IP()
 
+	if h.base.Config.App.Separated {
+		var domain, address, tz *string
+		if submittedField(c, "proftpd_masquerade_address") {
+			address = &proftpdMasqueradeAddress
+		}
+		if submittedField(c, "panel_timezone") {
+			tz = &panelTimezone
+		}
+		if submittedField(c, "panel_custom_domain") {
+			if customDomain == "" && strings.TrimSpace(c.FormValue("panel_custom_domain")) != "" {
+				h.base.Sessions.SetFlash(c, "invalid hostname")
+				return c.Redirect("/settings?tab=general")
+			}
+			domain = &customDomain
+		}
+		msg := "general settings updated"
+		if err := h.service.ManagedGeneral(c.Context(), domain, address, tz, actor, ip); err != nil {
+			msg = err.Error()
+		}
+		h.base.Sessions.SetFlash(c, msg)
+		return c.Redirect("/settings?tab=general")
+	}
 	existingCustomDomain, _ := h.service.Get("panel_custom_domain")
 	if h.panelDomainService != nil && (customDomain != "" || strings.TrimSpace(existingCustomDomain) != "") {
 		if err := h.panelDomainService.Configure(c.Context(), customDomain, actor, ip); err != nil {
@@ -693,19 +741,43 @@ func (h *SettingsHandler) UsersDelete(c *fiber.Ctx) error {
 func (h *SettingsHandler) RuntimeVersionAdd(c *fiber.Ctx) error {
 	runtime := strings.ToLower(strings.TrimSpace(c.Params("runtime")))
 	version := strings.TrimSpace(c.FormValue("version"))
-	var runtimeResult services.RuntimeActionResult
+
+	lock, _ := c.Locals("operation_lock").(*os.File)
+	actor := currentUserID(c)
+	if prefersJob(c) {
+		if actor == nil || len(runtime) > 16 || len(version) > 64 || version == "" {
+			return fiber.ErrBadRequest
+		}
+		kind, ver := strings.Clone(runtime), strings.Clone(version)
+		return submitJob(c, "runtime.install", func(ctx context.Context, t backgroundTask) error {
+			_, e := h.installVersion(ctx, kind, ver, t.actor, t.ip, t.lock)
+			return e
+		})
+	}
+	result, err := jobs.Value(c.Context(), "runtime.install", func(ctx context.Context) (services.RuntimeActionResult, error) {
+		return h.installVersion(ctx, runtime, version, actor, c.IP(), lock)
+	})
+	if err != nil {
+		return h.runtimeActionError(c, err, result)
+	}
+	return h.runtimeActionSuccess(c, "version added", result)
+}
+
+func (h *SettingsHandler) installVersion(ctx context.Context, runtime, version string, actor *uint, ip string, lock *os.File) (services.RuntimeActionResult, error) {
+	var result services.RuntimeActionResult
 	if h.runtimeService != nil {
-		result, err := h.runtimeService.InstallVersion(c.Context(), runtime, version, currentUserID(c), c.IP())
-		runtimeResult = result
+		jobs.Stage(ctx, "install")
+		var err error
+		result, err = h.runtimeService.InstallVersion(ctx, runtime, version, actor, ip, lock)
 		if err != nil {
-			return h.runtimeActionError(c, err, runtimeResult)
+			return result, err
 		}
 	}
-	if err := h.service.AddRuntimeVersion(runtime, version, currentUserID(c), c.IP()); err != nil {
-		return h.runtimeActionError(c, err, runtimeResult)
+	jobs.Stage(ctx, "catalog")
+	if err := h.service.AddRuntimeVersion(runtime, version, actor, ip); err != nil {
+		return result, err
 	}
-	_ = h.service.SyncInstalledRuntimeCatalogs()
-	return h.runtimeActionSuccess(c, "version added", runtimeResult)
+	return result, h.service.SyncInstalledRuntimeCatalogs()
 }
 
 func (h *SettingsHandler) RuntimeVersionRemove(c *fiber.Ctx) error {
@@ -739,7 +811,8 @@ func (h *SettingsHandler) RuntimeVersionRemove(c *fiber.Ctx) error {
 	}
 	var runtimeResult services.RuntimeActionResult
 	if h.runtimeService != nil {
-		result, err := h.runtimeService.RemoveVersion(c.Context(), runtime, version, currentUserID(c), c.IP())
+		lock, _ := c.Locals("operation_lock").(*os.File)
+		result, err := h.runtimeService.RemoveVersion(c.Context(), runtime, version, currentUserID(c), c.IP(), lock)
 		runtimeResult = result
 		if err != nil {
 			return h.runtimeActionError(c, err, runtimeResult)
@@ -761,7 +834,7 @@ func (h *SettingsHandler) RuntimeVersionDefault(c *fiber.Ctx) error {
 	if version == "" {
 		return h.runtimeActionError(c, fmt.Errorf("version is required"), services.RuntimeActionResult{})
 	}
-	ready := false
+	ready := h.base.Config.App.Separated && version == "system"
 	for _, item := range h.service.RuntimeVersionStates(runtime) {
 		if strings.TrimSpace(item.Version) == version && item.Verified {
 			ready = true
@@ -774,7 +847,8 @@ func (h *SettingsHandler) RuntimeVersionDefault(c *fiber.Ctx) error {
 	if h.runtimeService == nil {
 		return h.runtimeActionError(c, fmt.Errorf("runtime service not available"), services.RuntimeActionResult{})
 	}
-	result, err := h.runtimeService.SetSystemDefaultVersion(c.Context(), runtime, version, currentUserID(c), c.IP())
+	lock, _ := c.Locals("operation_lock").(*os.File)
+	result, err := h.runtimeService.SetSystemDefaultVersion(c.Context(), runtime, version, currentUserID(c), c.IP(), lock)
 	if err != nil {
 		return h.runtimeActionError(c, err, result)
 	}
@@ -785,7 +859,8 @@ func (h *SettingsHandler) RuntimePHPRepositoryRefresh(c *fiber.Ctx) error {
 	if h.runtimeService == nil {
 		return h.runtimeActionError(c, fmt.Errorf("runtime service not available"), services.RuntimeActionResult{})
 	}
-	result, err := h.runtimeService.RefreshPHPPackageRepository(c.Context(), currentUserID(c), c.IP())
+	lock, _ := c.Locals("operation_lock").(*os.File)
+	result, err := h.runtimeService.RefreshPHPPackageRepository(c.Context(), currentUserID(c), c.IP(), lock)
 	if err != nil {
 		return h.runtimeActionError(c, err, result)
 	}
@@ -1092,7 +1167,7 @@ func (h *SettingsHandler) eventsForView(users []models.User, page, perPage int) 
 			eventText = strings.TrimSpace(item.Resource + " " + item.ResourceID)
 		}
 		out = append(out, settingsEventView{
-			Time:     item.CreatedAt.In(time.Local).Format("2006-01-02 15:04:05"),
+			Time:     item.CreatedAt.In(utils.PanelLocation()).Format("2006-01-02 15:04:05"),
 			Username: username,
 			Event:    eventText,
 			Details:  prettyEventDetails(item),
@@ -1222,7 +1297,7 @@ func prettyEventDetails(item models.AuditLog) string {
 		"resource":    item.Resource,
 		"resource_id": item.ResourceID,
 		"ip":          item.IP,
-		"time":        item.CreatedAt.In(time.Local).Format("2006-01-02T15:04:05Z07:00"),
+		"time":        item.CreatedAt.In(utils.PanelLocation()).Format("2006-01-02T15:04:05Z07:00"),
 	}
 	if item.ActorUserID != nil {
 		base["actor_user_id"] = *item.ActorUserID
@@ -1277,6 +1352,9 @@ func (h *SettingsHandler) panelLogsForView() []panelLogView {
 
 func (h *SettingsHandler) panelLogTarget(name string) (string, string, bool) {
 	root := strings.TrimSpace(h.base.Config.Paths.LogRoot)
+	if h.base.Config.App.Separated && strings.HasPrefix(name, "app-") {
+		root = filepath.Join(h.base.Config.Paths.LogRoot, "controller")
+	}
 	if root == "" {
 		root = filepath.Join(h.base.Config.Paths.StorageRoot, "logs")
 	}
@@ -1296,18 +1374,7 @@ func (h *SettingsHandler) panelLogTarget(name string) (string, string, bool) {
 }
 
 func tailPanelLog(path string, lines int) (string, error) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", nil
-		}
-		return "", err
-	}
-	rows := strings.Split(string(content), "\n")
-	if len(rows) > lines {
-		rows = rows[len(rows)-lines:]
-	}
-	return strings.Join(rows, "\n"), nil
+	return utils.TailLog(path, lines)
 }
 
 func settingBool(service *services.SettingsService, key string) bool {
@@ -1512,4 +1579,48 @@ func phpFPMUsageVersion(version string) string {
 		return parts[0] + "." + parts[1]
 	}
 	return strings.TrimSpace(version)
+}
+
+func (h *SettingsHandler) ExpandProfile(c *fiber.Ctx) error {
+	lock, _ := c.Locals("operation_lock").(*os.File)
+	err := h.service.ExpandProfile(c.Context(), c.FormValue("profile"), c.FormValue("components"), currentUserID(c), c.IP(), lock)
+	msg := "Adding services. Refresh to check progress."
+	if err != nil {
+		msg = err.Error()
+	}
+	h.base.Sessions.SetFlash(c, msg)
+	return c.Redirect("/settings?tab=services#installation")
+}
+
+func backupResult(logRoot string) string {
+	path := filepath.Join(logRoot, "system", "backup.status")
+	fi, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return "No run recorded"
+	}
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 100 {
+		return "Status unavailable"
+	}
+	data, err := os.ReadFile(path)
+	parts := strings.Fields(string(data))
+	if err != nil || len(parts) != 3 {
+		return "Status unavailable"
+	}
+	unix, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return "Status unavailable"
+	}
+	timestamp := time.Unix(unix, 0).UTC()
+	age := time.Since(timestamp)
+	label := map[string]string{"failed": "Failed", "running": "Started", "complete": "Local copy saved"}[parts[0]]
+	if label == "" {
+		return "Status unavailable"
+	}
+	if parts[0] == "complete" && parts[2] == "true" {
+		label = "Local and encrypted copies saved"
+	}
+	if age > 36*time.Hour {
+		label += " (over 36 hours ago)"
+	}
+	return label + " · " + timestamp.Format("02 Jan 15:04 UTC")
 }

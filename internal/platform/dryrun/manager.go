@@ -39,9 +39,8 @@ func drylog(category, format string, args ...any) {
 
 // serviceManager simulates systemd/launchd service management.
 type serviceManager struct {
-	cfg     *config.Config
-	nextUID atomic.Int64
-	store   map[string]platform.ServiceStatus
+	cfg   *config.Config
+	store map[string]platform.ServiceStatus
 }
 
 func (m *serviceManager) ensureStore() {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/repositories"
 	"deploycp/internal/system"
@@ -56,11 +57,20 @@ func (s *FTPService) Create(ctx context.Context, item *models.FTPUser, actor *ui
 	if strings.TrimSpace(item.Password) == "" {
 		item.Password = utils.GeneratePassword()
 	}
-	encrypted, err := utils.EncryptString(s.cfg.Security.SessionSecret, item.Password)
+	encrypted, err := utils.EncryptString(s.cfg.Security.StorageKey(), item.Password)
 	if err != nil {
 		return err
 	}
 	item.PasswordEnc = encrypted
+	if s.cfg.App.Separated {
+		root := strings.TrimSuffix(item.HomeDir, "/htdocs")
+		item.HomeDir = root + "/htdocs"
+		if err := s.repo.CreateVirtual(item, func() error { return s.virtual(ctx, item, "ftp-create", item.Password) }); err != nil {
+			return err
+		}
+		s.audit.Record(actor, "ftp_user.create", "ftp_user", fmt.Sprint(item.ID), ip, map[string]any{"website_id": item.WebsiteID, "username": item.Username})
+		return nil
+	}
 	if err := os.MkdirAll(item.HomeDir, 0o750); err != nil {
 		return err
 	}
@@ -97,11 +107,15 @@ func (s *FTPService) ResetPassword(ctx context.Context, id uint, password string
 	if strings.TrimSpace(password) == "" {
 		password = utils.GeneratePassword()
 	}
-	encrypted, err := utils.EncryptString(s.cfg.Security.SessionSecret, password)
+	encrypted, err := utils.EncryptString(s.cfg.Security.StorageKey(), password)
 	if err != nil {
 		return "", err
 	}
-	if s.cfg.Features.PlatformMode != "dryrun" {
+	if s.cfg.App.Separated {
+		if err := s.virtual(ctx, item, "ftp-password", password); err != nil {
+			return "", err
+		}
+	} else if s.cfg.Features.PlatformMode != "dryrun" {
 		if _, err := s.runner.Run(ctx, system.CommandRequest{
 			Binary:      "/usr/sbin/chpasswd",
 			Stdin:       fmt.Sprintf("%s:%s\n", item.Username, password),
@@ -134,7 +148,11 @@ func (s *FTPService) DeleteModel(ctx context.Context, item *models.FTPUser, acto
 	if item == nil {
 		return nil
 	}
-	if s.cfg.Features.PlatformMode != "dryrun" {
+	if s.cfg.App.Separated {
+		if err := s.virtual(ctx, item, "ftp-delete", ""); err != nil {
+			return err
+		}
+	} else if s.cfg.Features.PlatformMode != "dryrun" {
 		_, _ = s.runner.Run(ctx, system.CommandRequest{
 			Binary:      "/usr/sbin/userdel",
 			Args:        []string{item.Username},
@@ -180,7 +198,7 @@ func (s *FTPService) ReconcileUsers(ctx context.Context, actor *uint, ip string)
 		if err := os.MkdirAll(items[i].HomeDir, 0o750); err != nil {
 			return err
 		}
-		password, decErr := utils.DecryptString(s.cfg.Security.SessionSecret, items[i].PasswordEnc)
+		password, decErr := utils.DecryptString(s.cfg.Security.StorageKey(), items[i].PasswordEnc)
 		if decErr != nil {
 			return decErr
 		}
@@ -270,4 +288,14 @@ func (s *FTPService) ensureServerConfig(ctx context.Context, actor *uint, ip str
 		})
 	}
 	return nil
+}
+
+func (s *FTPService) virtual(ctx context.Context, item *models.FTPUser, op, password string) error {
+	home := filepath.Dir(item.HomeDir)
+	ref := hostops.SiteRef{ID: item.WebsiteID, Domain: filepath.Base(home)}
+	if item.HomeDir != ref.Home()+"/htdocs" {
+		return fmt.Errorf("use the managed site document root")
+	}
+	_, err := hostops.Call(ctx, hostops.Request{Operation: op, FTP: &hostops.FTP{SiteRef: ref, User: item.Username, Password: password}}, nil)
+	return err
 }

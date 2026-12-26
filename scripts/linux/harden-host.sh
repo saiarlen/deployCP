@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_USER="${APP_USER:-deploycp}"
-APP_HOME="${APP_HOME:-/home/${APP_USER}}"
-CORE_DIR="${CORE_DIR:-${APP_HOME}/core}"
-DATA_DIR="${DATA_DIR:-${APP_HOME}/platforms}"
-ENV_FILE="${ENV_FILE:-${CORE_DIR}/.env}"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/layout.sh"
+require_managed_install
 
 read_env_value() {
   local file="$1"
@@ -96,11 +93,34 @@ EOF
 
 ensure_logrotate() {
   cat >/etc/logrotate.d/deploycp <<EOF
-${CORE_DIR}/storage/logs/*.log
-${CORE_DIR}/storage/logs/*/*.log
-${DATA_DIR}/logs/*/*.log
-${DATA_DIR}/logs/*/*/*.log
-${DATA_DIR}/sites/*/logs/*.log
+${LOG_DIR}/system/*.log
+${LOG_DIR}/system/*/*.log
+{
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su root root
+}
+${LOG_DIR}/controller/*.log
+${LOG_DIR}/controller/*/*.log
+{
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su deploycp-panel deploycp-panel
+}
+${LOG_DIR}/panel/*.log
+${LOG_DIR}/apps/*/*.log
+${LOG_DIR}/sites/*/*.log
+${SITES_DIR}/*/logs/*.log
 {
     daily
     rotate 14
@@ -123,14 +143,16 @@ ensure_backup_job() {
     backup_target="${DATA_DIR}/backups"
   fi
   mkdir -p "$backup_target"
-  chown -R "${APP_USER}:${APP_USER}" "$backup_target"
-  chmod 0755 "$backup_target"
+  if [[ "$backup_target" == "$DATA_DIR/backups" ]]; then
+    chown root:root "$backup_target"
+    chmod 0700 "$backup_target"
+  fi
 
   if [[ -x "$backup_script" ]]; then
     cat >/etc/cron.d/deploycp-backup <<EOF
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-17 3 * * * root APP_USER=${APP_USER} APP_HOME=${APP_HOME} CORE_DIR=${CORE_DIR} DATA_DIR=${DATA_DIR} ${backup_script} >> ${CORE_DIR}/storage/logs/backup.log 2>&1
+17 3 * * * root ${backup_script} >> ${LOG_DIR}/system/backup.log 2>&1
 EOF
     chmod 0644 /etc/cron.d/deploycp-backup
   fi
@@ -142,8 +164,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 ensure_default_envs
-mkdir -p "${CORE_DIR}/storage/logs" "${DATA_DIR}/logs/panel" "${DATA_DIR}/backups"
-chown -R "${APP_USER}:${APP_USER}" "${CORE_DIR}/storage/logs" "${DATA_DIR}/logs/panel" "${DATA_DIR}/backups"
+mkdir -p "${LOG_DIR}/system" "${LOG_DIR}/panel" "${DATA_DIR}/backups"
 ensure_fail2ban
 ensure_logrotate
 ensure_backup_job

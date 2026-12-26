@@ -87,6 +87,62 @@
       </div>
     </section>
   </div>
+  <section id="two-factor" class="surface p-5 sm:p-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h3 class="profile-panel-title"><i data-lucide="smartphone"></i> Two-factor authentication</h3>
+      {{ if FactorEnabled }}<span class="badge badge-ok">Enabled</span>{{ else if FactorRequired }}<span class="badge badge-neutral">Required</span>{{ else }}<span class="badge badge-neutral">Off</span>{{ end }}
+    </div>
+    {{ if FactorRequired && FactorEnabled }}
+    <p class="profile-panel-copy">Your administrator requires an authenticator for this account. Keep your recovery codes in a safe place.</p>
+    {{ else }}
+    {{ if FactorRequired }}
+    <p class="profile-panel-copy" role="alert">Set up an authenticator to continue using DeployCP. Enter your password to get a QR code.</p>
+    {{ else }}
+    <p class="profile-panel-copy">Use an authenticator app to verify sign-ins. Changing this setting signs out other devices.</p>
+    {{ end }}
+    <form class="flex flex-wrap items-end gap-3 mt-4" method="post" action="/profile/factor/{{ if FactorEnabled }}disable{{ else }}start{{ end }}">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <label class="pw-field grow"><span class="pw-label">Current password</span>
+        <input type="password" name="password" class="field" required autocomplete="current-password">
+      </label>
+      {{ if FactorEnabled }}
+      <label class="pw-field grow"><span class="pw-label">Authenticator or recovery code</span>
+        <input type="text" name="code" class="field" required autocomplete="one-time-code" maxlength="32">
+      </label>
+      <button type="submit" class="btn btn-danger">Disable two-factor authentication</button>
+      {{ else }}
+      <button type="submit" class="btn btn-primary">Set up authenticator</button>
+      {{ end }}
+    </form>
+    {{ end }}
+  </section>
+  <section id="active-sessions" class="surface p-5 sm:p-6">
+    <div class="flex flex-wrap justify-between items-center gap-3">
+      <h3 class="profile-panel-title"><i data-lucide="monitor-smartphone"></i> Active sessions</h3>
+      {{ if len(Logins) > 1 }}
+      <form action="/profile/sessions/others/revoke" method="post" data-confirm-message="Sign out every other device?">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <button type="submit" class="btn btn-sm">Sign out other devices</button>
+      </form>
+      {{ end }}
+    </div>
+    {{ range _, login := Logins }}
+    <div class="flex flex-wrap items-center justify-between gap-3 mt-4 pt-4 border-t border-[var(--border)]">
+      <div class="min-w-0">
+        <div class="text-sm font-medium">{{ login.Device }}</div>
+        <p class="profile-panel-copy break-all">{{ if login.IP != "" }}{{ login.IP }} · {{ end }}Expires {{ login.Expires }}</p>
+      </div>
+      {{ if login.Current }}
+      <span class="badge badge-ok">This device</span>
+      {{ else }}
+      <form action="/profile/sessions/{{ login.ID }}/revoke" method="post">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <button type="submit" class="btn btn-sm">Sign out</button>
+      </form>
+      {{ end }}
+    </div>
+    {{ end }}
+  </section>
 </div>
 
 <script>

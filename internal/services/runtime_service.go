@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"deploycp/internal/jobs"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/system"
 	"deploycp/internal/utils"
@@ -57,11 +59,28 @@ func NewRuntimeService(cfg *config.Config, runner *system.Runner, audit *AuditSe
 	return &RuntimeService{cfg: cfg, runner: runner, audit: audit}
 }
 
-func (s *RuntimeService) InstallVersion(ctx context.Context, runtime, version string, actor *uint, ip string) (RuntimeActionResult, error) {
+func (s *RuntimeService) InstallVersion(ctx context.Context, runtime, version string, actor *uint, ip string, held ...*os.File) (RuntimeActionResult, error) {
+	return jobs.Value(ctx, "runtime.install", func(ctx context.Context) (RuntimeActionResult, error) {
+		return s.runInstallVersion(ctx, runtime, version, actor, ip, held...)
+	})
+}
+
+func (s *RuntimeService) runInstallVersion(ctx context.Context, runtime, version string, actor *uint, ip string, held ...*os.File) (RuntimeActionResult, error) {
 	runtime = strings.ToLower(strings.TrimSpace(runtime))
 	version = strings.TrimSpace(version)
 	if runtime == "" || version == "" {
 		return RuntimeActionResult{}, fmt.Errorf("runtime and version are required")
+	}
+	if s.cfg.App.Separated {
+		if len(held) != 1 || held[0] == nil || !isValidRuntimeVersion(runtime, version) {
+			return RuntimeActionResult{}, fmt.Errorf("invalid or unlocked runtime operation")
+		}
+		req := hostops.Request{Operation: "runtime-install", Package: &hostops.Package{Kind: runtime, Version: version}}
+		if _, err := hostops.Call(ctx, req, held[0]); err != nil {
+			return RuntimeActionResult{}, fmt.Errorf("runtime operation refused. Check package availability, active platforms and version ownership: %w", err)
+		}
+		s.audit.Record(actor, "runtime-install", "runtime_version", runtime+":"+version, ip, nil)
+		return RuntimeActionResult{Stdout: "Managed runtime " + version + " updated"}, nil
 	}
 	if s.cfg.Features.PlatformMode == "dryrun" {
 		return RuntimeActionResult{}, s.ensureRuntimeBinDir(runtime, version)
@@ -108,11 +127,28 @@ func (s *RuntimeService) InstallVersion(ctx context.Context, runtime, version st
 	return result, nil
 }
 
-func (s *RuntimeService) RemoveVersion(ctx context.Context, runtime, version string, actor *uint, ip string) (RuntimeActionResult, error) {
+func (s *RuntimeService) RemoveVersion(ctx context.Context, runtime, version string, actor *uint, ip string, held ...*os.File) (RuntimeActionResult, error) {
+	return jobs.Value(ctx, "runtime.remove", func(ctx context.Context) (RuntimeActionResult, error) {
+		return s.runRemoveVersion(ctx, runtime, version, actor, ip, held...)
+	})
+}
+
+func (s *RuntimeService) runRemoveVersion(ctx context.Context, runtime, version string, actor *uint, ip string, held ...*os.File) (RuntimeActionResult, error) {
 	runtime = strings.ToLower(strings.TrimSpace(runtime))
 	version = strings.TrimSpace(version)
 	if runtime == "" || version == "" {
 		return RuntimeActionResult{}, fmt.Errorf("runtime and version are required")
+	}
+	if s.cfg.App.Separated {
+		if len(held) != 1 || held[0] == nil || !isValidRuntimeVersion(runtime, version) {
+			return RuntimeActionResult{}, fmt.Errorf("invalid or unlocked runtime operation")
+		}
+		req := hostops.Request{Operation: "runtime-remove", Package: &hostops.Package{Kind: runtime, Version: version}}
+		if _, err := hostops.Call(ctx, req, held[0]); err != nil {
+			return RuntimeActionResult{}, fmt.Errorf("runtime operation refused. Check package availability, active platforms and version ownership: %w", err)
+		}
+		s.audit.Record(actor, "runtime-remove", "runtime_version", runtime+":"+version, ip, nil)
+		return RuntimeActionResult{Stdout: "Managed runtime " + version + " updated"}, nil
 	}
 	if s.cfg.Features.PlatformMode == "dryrun" {
 		return RuntimeActionResult{}, os.RemoveAll(s.runtimeVersionDir(runtime, version))
@@ -299,9 +335,29 @@ func (s *RuntimeService) restorePHPDefault(ctx context.Context, previous phpDefa
 	return nil
 }
 
-func (s *RuntimeService) RefreshPHPPackageRepository(ctx context.Context, actor *uint, ip string) (RuntimeActionResult, error) {
+func (s *RuntimeService) runtimeHostChange(ctx context.Context, p hostops.Package, op string, actor *uint, ip string, held []*os.File) (RuntimeActionResult, error) {
+	if len(held) != 1 || held[0] == nil {
+		return RuntimeActionResult{}, fmt.Errorf("runtime operation requires the host lock")
+	}
+	if _, err := hostops.Call(ctx, hostops.Request{Operation: op, Package: &p}, held[0]); err != nil {
+		return RuntimeActionResult{}, fmt.Errorf("runtime change refused. Check the managed version, existing command and configured APT sources: %w", err)
+	}
+	s.audit.Record(actor, op, "runtime_version", p.Kind+":"+p.Version, ip, nil)
+	return RuntimeActionResult{}, nil
+}
+
+func (s *RuntimeService) RefreshPHPPackageRepository(ctx context.Context, actor *uint, ip string, held ...*os.File) (RuntimeActionResult, error) {
+	return jobs.Value(ctx, "runtime.repository", func(ctx context.Context) (RuntimeActionResult, error) {
+		return s.runRefreshPHPPackageRepository(ctx, actor, ip, held...)
+	})
+}
+
+func (s *RuntimeService) runRefreshPHPPackageRepository(ctx context.Context, actor *uint, ip string, held ...*os.File) (RuntimeActionResult, error) {
 	if s == nil || s.cfg == nil {
 		return RuntimeActionResult{}, fmt.Errorf("runtime service not available")
+	}
+	if s.cfg.App.Separated {
+		return s.runtimeHostChange(ctx, hostops.Package{Kind: "php"}, "runtime-refresh", actor, ip, held)
 	}
 	if s.cfg.Features.PlatformMode == "dryrun" {
 		return RuntimeActionResult{Stdout: "Dry run mode: PHP package repository refresh skipped."}, nil
@@ -313,11 +369,23 @@ func (s *RuntimeService) RefreshPHPPackageRepository(ctx context.Context, actor 
 	return RuntimeActionResult{Stdout: "PHP package repository refreshed. Reload Settings to see discovered PHP-FPM versions."}, nil
 }
 
-func (s *RuntimeService) SetSystemDefaultVersion(ctx context.Context, runtime, version string, actor *uint, ip string) (RuntimeActionResult, error) {
+func (s *RuntimeService) SetSystemDefaultVersion(ctx context.Context, runtime, version string, actor *uint, ip string, held ...*os.File) (RuntimeActionResult, error) {
+	return jobs.Value(ctx, "runtime.default", func(ctx context.Context) (RuntimeActionResult, error) {
+		return s.runSetSystemDefaultVersion(ctx, runtime, version, actor, ip, held...)
+	})
+}
+
+func (s *RuntimeService) runSetSystemDefaultVersion(ctx context.Context, runtime, version string, actor *uint, ip string, held ...*os.File) (RuntimeActionResult, error) {
 	runtime = strings.ToLower(strings.TrimSpace(runtime))
 	version = strings.TrimSpace(version)
 	if runtime == "" || version == "" {
 		return RuntimeActionResult{}, fmt.Errorf("runtime and version are required")
+	}
+	if s.cfg.App.Separated {
+		if version == "system" {
+			version = ""
+		}
+		return s.runtimeHostChange(ctx, hostops.Package{Kind: runtime, Version: version}, "runtime-default", actor, ip, held)
 	}
 	if s.cfg.Features.PlatformMode == "dryrun" {
 		return RuntimeActionResult{}, nil
@@ -341,6 +409,13 @@ func (s *RuntimeService) SystemDefaultVersion(runtime string) RuntimeDefaultStat
 	binary, err := exec.LookPath(command)
 	if err != nil {
 		return RuntimeDefaultStatus{Runtime: runtime}
+	}
+	if s.cfg.App.Separated {
+		if link, e := os.Readlink(binary); e == nil {
+			if version := s.managedRuntimeVersionFromBinary(runtime, link); version != "" && s.VerifyInstalledVersion(runtime, version) {
+				return RuntimeDefaultStatus{Runtime: runtime, Version: version, Binary: binary, Managed: true}
+			}
+		}
 	}
 	resolvedBinary := binary
 	if resolved, err := filepath.EvalSymlinks(binary); err == nil && strings.TrimSpace(resolved) != "" {

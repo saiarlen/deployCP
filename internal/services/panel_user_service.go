@@ -103,13 +103,8 @@ func (s *PanelUserService) Update(id uint, in PanelUserInput, actor *uint, ip st
 	existing.IsAdmin = updated.IsAdmin
 	existing.IsActive = updated.IsActive
 	existing.PasswordHash = updated.PasswordHash
-	if err := s.repo.Update(existing); err != nil {
+	if err := s.repo.SaveAccount(existing, platformIDs); err != nil {
 		return err
-	}
-	if s.access != nil {
-		if err := s.access.ReplaceForUser(existing.ID, platformIDs); err != nil {
-			return err
-		}
 	}
 	s.audit.Record(actor, "panel_user.update", "user", fmt.Sprintf("%d", id), ip, map[string]any{
 		"username":  existing.Username,
@@ -214,3 +209,5 @@ func sanitizePlatformIDs(ids []uint) []uint {
 	}
 	return out
 }
+
+func (s *PanelUserService) ActiveFactorCount() (int64, error) { return s.repo.ActiveFactorCount() }

@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_USER="${APP_USER:-deploycp}"
-APP_HOME="${APP_HOME:-/home/${APP_USER}}"
-CORE_DIR="${CORE_DIR:-${APP_HOME}/core}"
-DATA_DIR="${DATA_DIR:-${APP_HOME}/platforms}"
-BIN_NAME="${BIN_NAME:-deploycp}"
-SERVICE_NAME="${SERVICE_NAME:-deploycp}"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/layout.sh"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACKAGE_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
@@ -50,7 +45,7 @@ resolved_release_version() {
     echo "${BASH_REMATCH[1]}"
     return
   fi
-  echo ""
+  echo "v1.2.0"
 }
 
 set_env_value() {
@@ -77,8 +72,8 @@ stage_release_binary() {
       mkdir -p "$(dirname "$target")"
       cp "$candidate" "$tmp_target"
       chmod 0755 "$tmp_target"
-      chown "${APP_USER}:${APP_USER}" "$tmp_target"
-      if ! "$tmp_target" --self-test >/dev/null 2>&1; then
+      chown "$release_owner" "$tmp_target"
+      if ! (cd "$(dirname "$candidate")" && "$tmp_target" --self-test) >/dev/null; then
         rm -f "$tmp_target"
         echo "release binary self-test failed" >&2
         return 1
@@ -105,83 +100,45 @@ ensure_cli_wrapper() {
   cat >"$wrapper" <<EOF
 #!/usr/bin/env bash
 # Managed by DeployCP CLI wrapper. Do not edit.
-export DEPLOYCP_ENV_FILE="${CORE_DIR}/.env"
+export DEPLOYCP_ENV_FILE="${ENV_FILE}"
 exec "${target}" "\$@"
 EOF
   chmod 0755 "$wrapper"
 }
 
 stage_release_assets() {
-  local candidate=""
-
-  for candidate in "${PACKAGE_ROOT}/frontend" "$(pwd)/frontend"; do
-    if [[ -d "$candidate" && "$candidate" != "${CORE_DIR}/frontend" ]]; then
-      mkdir -p "${CORE_DIR}/frontend"
-      cp -R "${candidate}/." "${CORE_DIR}/frontend/"
-      chown -R "${APP_USER}:${APP_USER}" "${CORE_DIR}/frontend"
-      break
+  local part source target
+  # A private umask at extraction must not prevent non-root services from
+  # reading release files. Match the ownership and modes used by update.sh.
+  for part in frontend docs assets scripts/linux; do
+    source="$PACKAGE_ROOT/$part"
+    target="$CORE_DIR/$part"
+    if [[ ! -d $source || -L $source ]]; then
+      echo "Missing or invalid release directory: $part" >&2
+      return 1
     fi
+    mkdir -p "$target"
+    cp -R -- "$source/." "$target/"
+    chown -R "$release_owner" "$target"
+    chmod -R go-w,a+rX "$target"
   done
-
-  for candidate in "${PACKAGE_ROOT}/docs" "$(pwd)/docs"; do
-    if [[ -d "$candidate" && "$candidate" != "${CORE_DIR}/docs" ]]; then
-      mkdir -p "${CORE_DIR}/docs"
-      cp -R "${candidate}/." "${CORE_DIR}/docs/"
-      chown -R "${APP_USER}:${APP_USER}" "${CORE_DIR}/docs"
-      break
-    fi
-  done
-
-  for candidate in "${PACKAGE_ROOT}/assets" "$(pwd)/assets"; do
-    if [[ -d "$candidate" && "$candidate" != "${CORE_DIR}/assets" ]]; then
-      mkdir -p "${CORE_DIR}/assets"
-      cp -R "${candidate}/." "${CORE_DIR}/assets/"
-      chown -R "${APP_USER}:${APP_USER}" "${CORE_DIR}/assets"
-      break
-    fi
-  done
-
-  for candidate in "${PACKAGE_ROOT}/scripts/linux" "$(pwd)/scripts/linux"; do
-    if [[ -d "$candidate" && "$candidate" != "${CORE_DIR}/scripts/linux" ]]; then
-      mkdir -p "${CORE_DIR}/scripts/linux"
-      cp -R "${candidate}/." "${CORE_DIR}/scripts/linux/"
-      find "${CORE_DIR}/scripts/linux" -type f -name '*.sh' -exec chmod 0755 {} +
-      chown -R "${APP_USER}:${APP_USER}" "${CORE_DIR}/scripts"
-      break
-    fi
-  done
+  find "$CORE_DIR/scripts/linux" -type f -name '*.sh' -exec chmod 0755 {} +
 }
 
 ensure_bundled_adminer() {
   local target="${CORE_DIR}/assets/adminer/adminer.php"
-  local tmp="${target}.tmp"
-  if [[ -f "$target" ]] && grep -q 'VERSION="5\.4\.2"' "$target"; then
-    return 0
+  local expected=f8b1cdc676d72e88d2d470dd05f2dcb7212bf6cdcf78f1eadb7fc292f4cefd39
+  if [[ ! -f "$target" || "$(sha256sum < "$target" | cut -d' ' -f1)" != "$expected" ]]; then
+    echo "Missing or unexpected bundled Adminer 5.4.2. Check the release archive." >&2
+    return 1
   fi
-  mkdir -p "$(dirname "$target")"
-  if command -v curl >/dev/null 2>&1; then
-    if curl -fsSL https://www.adminer.org/latest-en.php -o "$tmp"; then
-      mv -f "$tmp" "$target"
-      chown "${APP_USER}:${APP_USER}" "$target"
-      return 0
-    fi
-  elif command -v wget >/dev/null 2>&1; then
-    if wget -q https://www.adminer.org/latest-en.php -O "$tmp"; then
-      mv -f "$tmp" "$target"
-      chown "${APP_USER}:${APP_USER}" "$target"
-      return 0
-    fi
-  fi
-  rm -f "$tmp"
-  echo "Bundled Adminer missing. Place Adminer 5.4.2 English-only PHP at ${target} and rerun." >&2
-  return 1
 }
 
 reset_adminer_helper() {
   rm -f \
-    "${CORE_DIR}/storage/generated/adminer-helper/adminer.php" \
-    "${CORE_DIR}/storage/generated/adminer-helper/index.php" \
-    "${CORE_DIR}/storage/generated/adminer-helper/adminer-source.txt"
+    "${DATA_DIR}/generated/adminer-helper/adminer.php" \
+    "${DATA_DIR}/generated/adminer-helper/index.php" \
+    "${DATA_DIR}/generated/adminer-helper/adminer-source.txt"
 }
 
 run_deploycp_cli_quiet() {
@@ -189,7 +146,7 @@ run_deploycp_cli_quiet() {
   shift || true
   (
     cd "${CORE_DIR}"
-    DEPLOYCP_ENV_FILE="${CORE_DIR}/.env" \
+    DEPLOYCP_ENV_FILE="${ENV_FILE}" \
     DEPLOYCP_DB_LOG_LEVEL=quiet \
       "${CORE_DIR}/bin/${BIN_NAME}" "$command" "$@"
   )
@@ -247,23 +204,28 @@ apt_get_install() {
 }
 
 install_packages() {
-  local manager="$1"
+  local manager="$1" item extra=(git)
+  for item in "${components[@]}"; do
+    [[ "$item" == php ]] || extra+=("$(profile_package "$manager" "$item")")
+  done
   case "$manager" in
     apt)
+      extra+=(openssh-client)
+      if profile_has ftp; then extra+=(proftpd-mod-crypto); fi
       apt_get_install update -y
-      apt_get_install install -y nginx certbot curl tar sqlite3 ca-certificates openssl procps cron sudo bubblewrap util-linux redis-server proftpd-basic varnish mariadb-server postgresql ufw fail2ban logrotate acl
+      apt_get_install install -y nginx certbot curl tar sqlite3 ca-certificates openssl procps cron sudo bubblewrap util-linux "${extra[@]}" ufw fail2ban logrotate acl
       ;;
     dnf)
-      dnf install -y nginx certbot curl tar sqlite sqlite-libs ca-certificates openssl procps-ng cronie sudo bubblewrap util-linux redis proftpd varnish mariadb-server postgresql-server firewalld fail2ban logrotate acl
+      dnf install -y nginx certbot curl tar sqlite sqlite-libs ca-certificates openssl procps-ng cronie openssh-clients sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
       ;;
     yum)
-      yum install -y nginx certbot curl tar sqlite ca-certificates openssl procps-ng cronie sudo bubblewrap util-linux redis proftpd varnish mariadb-server postgresql-server firewalld fail2ban logrotate acl
+      yum install -y nginx certbot curl tar sqlite ca-certificates openssl procps-ng cronie openssh-clients sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
       ;;
     zypper)
-      zypper --non-interactive install nginx certbot curl tar sqlite3 ca-certificates openssl procps cron sudo bubblewrap util-linux redis proftpd varnish mariadb postgresql-server firewalld fail2ban logrotate acl
+      zypper --non-interactive install nginx certbot curl tar sqlite3 ca-certificates openssl procps cron openssh sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
       ;;
     pacman)
-      pacman -Sy --noconfirm nginx certbot curl tar sqlite ca-certificates openssl procps-ng cronie sudo bubblewrap util-linux redis mariadb postgresql varnish ufw fail2ban logrotate acl
+      pacman -Sy --noconfirm nginx certbot curl tar sqlite ca-certificates openssl procps-ng cronie openssh sudo bubblewrap util-linux "${extra[@]}" ufw fail2ban logrotate acl
       ;;
     *)
       echo "unsupported package manager" >&2
@@ -384,13 +346,13 @@ install_backup_tool_packages() {
 install_default_php_runtime() {
   local manager=""
   local candidate=""
-  local runtime_root="${CORE_DIR}/storage/runtimes"
+  local runtime_root="${DATA_DIR}/runtimes"
   manager="$(detect_pkg_manager)"
 
   mkdir -p "$runtime_root"
   for candidate in 8.4 8.3 8.2 8.1; do
     if install_package_php_runtime "$manager" "$candidate" "$runtime_root"; then
-      chown -R "${APP_USER}:${APP_USER}" "$runtime_root"
+      chown -R "$release_owner" "$runtime_root"
       return 0
     fi
   done
@@ -556,7 +518,7 @@ detect_display_host() {
   local env_base_host=""
   local env_host=""
 
-  env_base_host="$(normalize_display_host "$(read_env_value "${CORE_DIR}/.env" "APP_BASE_URL" 2>/dev/null || true)")"
+  env_base_host="$(normalize_display_host "$(read_env_value "${ENV_FILE}" "APP_BASE_URL" 2>/dev/null || true)")"
   if ! is_local_display_host "$env_base_host"; then
     echo "$env_base_host"
     return
@@ -568,7 +530,7 @@ detect_display_host() {
     return
   fi
 
-  env_host="$(normalize_display_host "$(read_env_value "${CORE_DIR}/.env" "APP_HOST" 2>/dev/null || true)")"
+  env_host="$(normalize_display_host "$(read_env_value "${ENV_FILE}" "APP_HOST" 2>/dev/null || true)")"
   if ! is_local_display_host "$env_host"; then
     echo "$env_host"
     return
@@ -781,7 +743,7 @@ read_env_value() {
 }
 
 ensure_firewall_access() {
-  local env_file="${CORE_DIR}/.env"
+  local env_file="${ENV_FILE}"
   local app_port ssh_port ufw_status
   app_port="$(read_env_value "$env_file" "APP_PORT")"
   if [[ -z "$app_port" ]]; then
@@ -821,162 +783,164 @@ ensure_firewall_access() {
 }
 
 initialize_databases() {
-  if command -v postgresql-setup >/dev/null 2>&1; then
-    postgresql-setup --initdb >/dev/null 2>&1 || true
-  elif compgen -G "/usr/bin/postgresql-*-setup" >/dev/null 2>&1; then
-    local setup_bin
-    setup_bin="$(ls /usr/bin/postgresql-*-setup 2>/dev/null | head -n1)"
-    "$setup_bin" --initdb >/dev/null 2>&1 || true
+  if profile_has postgres; then
+    if command -v postgresql-setup >/dev/null 2>&1; then
+      postgresql-setup --initdb >/dev/null 2>&1 || true
+    elif compgen -G "/usr/bin/postgresql-*-setup" >/dev/null 2>&1; then
+      local setup_bin
+      setup_bin="$(ls /usr/bin/postgresql-*-setup 2>/dev/null | head -n1)"
+      "$setup_bin" --initdb >/dev/null 2>&1 || true
+    fi
   fi
-  if command -v mariadb-install-db >/dev/null 2>&1 && [[ ! -d /var/lib/mysql/mysql ]]; then
+  if profile_has mariadb && command -v mariadb-install-db >/dev/null 2>&1 && [[ ! -d /var/lib/mysql/mysql ]]; then
     mariadb-install-db --user=mysql >/dev/null 2>&1 || true
   fi
 }
 
-ensure_varnish_integration() {
-  mkdir -p "$VARNISH_CONFIG_DIR"
-  if [[ ! -f "$VARNISH_INCLUDE_VCL" ]]; then
-    cat >"$VARNISH_INCLUDE_VCL" <<'EOF'
-sub deploycp_recv {
+# Pin the exact signer used by the trusted bootstrap. A separately verified
+# local archive carries the same public key in its copy of install-remote.sh.
+release_pin="$CONFIG_DIR/release-public.pem"
+read_release_key() {
+  local path=$1
+  if [[ $path != /* || -L $path || ! -f $path || $(stat -c %u "$path") != 0 || -n $(find "$path" -maxdepth 0 -perm /022 -print -quit) ]]; then
+    echo "Unsafe release public key at $path" >&2
+    return 1
+  fi
+  openssl pkey -pubin -in "$path" -pubout
 }
 
-sub deploycp_backend_response {
-}
-EOF
+prepare_release_key() {
+  local existing=""
+  if [[ -e $release_pin || -L $release_pin ]]; then
+    existing=$(read_release_key "$release_pin")
   fi
-  if [[ ! -f "$VARNISH_MAIN_VCL" ]]; then
-    return
+  if [[ -n ${DEPLOYCP_RELEASE_PUBLIC_KEY:-} ]]; then
+    release_pem=$(read_release_key "$DEPLOYCP_RELEASE_PUBLIC_KEY")
+  elif [[ -n $existing ]]; then
+    release_pem=$existing
+  else
+    release_pem=$(bash "$SCRIPT_DIR/install-remote.sh" --print-public-key | openssl pkey -pubin -pubout)
   fi
-  if [[ ! -f "${VARNISH_MAIN_VCL}.deploycp.bak" ]]; then
-    cp "$VARNISH_MAIN_VCL" "${VARNISH_MAIN_VCL}.deploycp.bak"
-  fi
-  if ! grep -Fq "$VARNISH_INCLUDE_VCL" "$VARNISH_MAIN_VCL"; then
-    awk -v include_line="include \"${VARNISH_INCLUDE_VCL}\";" '
-      BEGIN { inserted=0 }
-      {
-        print
-        if (!inserted && $0 ~ /^vcl[[:space:]]+[0-9.]+;/) {
-          print include_line
-          inserted=1
-        }
-      }
-      END {
-        if (!inserted) print include_line
-      }
-    ' "$VARNISH_MAIN_VCL" >"${VARNISH_MAIN_VCL}.tmp"
-    mv "${VARNISH_MAIN_VCL}.tmp" "$VARNISH_MAIN_VCL"
-  fi
-  if ! grep -Fq "call deploycp_recv;" "$VARNISH_MAIN_VCL"; then
-    awk '
-      BEGIN { in_recv=0; injected=0 }
-      {
-        if ($0 ~ /^sub[[:space:]]+vcl_recv[[:space:]]*\{/) {
-          print
-          in_recv=1
-          next
-        }
-        if (in_recv && $0 ~ /^[[:space:]]*\}/) {
-          print "    call deploycp_recv;"
-          print
-          in_recv=0
-          injected=1
-          next
-        }
-        print
-      }
-      END {
-        if (!injected) {
-          print ""
-          print "sub vcl_recv {"
-          print "    call deploycp_recv;"
-          print "}"
-        }
-      }
-    ' "$VARNISH_MAIN_VCL" >"${VARNISH_MAIN_VCL}.tmp"
-    mv "${VARNISH_MAIN_VCL}.tmp" "$VARNISH_MAIN_VCL"
-  fi
-  if ! grep -Fq "call deploycp_backend_response;" "$VARNISH_MAIN_VCL"; then
-    awk '
-      BEGIN { in_backend=0; injected=0 }
-      {
-        if ($0 ~ /^sub[[:space:]]+vcl_backend_response[[:space:]]*\{/) {
-          print
-          in_backend=1
-          next
-        }
-        if (in_backend && $0 ~ /^[[:space:]]*\}/) {
-          print "    call deploycp_backend_response;"
-          print
-          in_backend=0
-          injected=1
-          next
-        }
-        print
-      }
-      END {
-        if (!injected) {
-          print ""
-          print "sub vcl_backend_response {"
-          print "    call deploycp_backend_response;"
-          print "}"
-        }
-      }
-    ' "$VARNISH_MAIN_VCL" >"${VARNISH_MAIN_VCL}.tmp"
-    mv "${VARNISH_MAIN_VCL}.tmp" "$VARNISH_MAIN_VCL"
+  if [[ -n $existing && $existing != "$release_pem" ]]; then
+    echo "Refusing to replace the existing release public key" >&2
+    return 1
   fi
 }
 
+install_release_key() (
+  if [[ -e $release_pin || -L $release_pin ]]; then
+    [[ $(read_release_key "$release_pin") == "$release_pem" ]] || exit 1
+    exit 0
+  fi
+  local tmp
+  tmp=$(mktemp "$CONFIG_DIR/.release-public.XXXXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  printf '%s\n' "$release_pem" > "$tmp"
+  chown root:root "$tmp"
+  chmod 0644 "$tmp"
+  ln -T "$tmp" "$release_pin"
+)
+
+source "$SCRIPT_DIR/profiles.sh"
+profile="${DEPLOYCP_PROFILE:-standard}"
+case "$profile" in minimal|standard|full|custom) ;; *) echo "Unknown installation profile" >&2; exit 2 ;; esac
+profile_select "$profile" "${DEPLOYCP_COMPONENTS:-}"
+[[ $EUID == 0 && -d /run/systemd/system ]] || { echo "DeployCP requires root installation on a systemd host" >&2; exit 1; }
+[[ -x "$PACKAGE_ROOT/$BIN_NAME" ]] || { echo "Use a complete DeployCP release archive" >&2; exit 1; }
+if [[ -e "${ENV_FILE}" ]]; then
+  echo "Existing installation detected. Use --update or Settings > Services to add components." >&2
+  exit 1
+fi
+check_ingress_binary "$PACKAGE_ROOT"
+source "$SCRIPT_DIR/separated-panel.sh"
+check_separated_install
+prepare_release_key
+expected_pem=$("$PACKAGE_ROOT/deploycp" release-channel preflight "$SCRIPT_DIR" "$(resolved_release_version)")
+[[ "$expected_pem" == "$release_pem" ]] || { echo "Signer differs from recovery-authorized key" >&2; exit 1; }
+# Allow for the unpacked release, database, logs and package manager.
+require_space / "$(( $(du -sk "$PACKAGE_ROOT" | cut -f1) + 262144 ))"
+if [[ -d /opt ]]; then require_space /opt "$(( $(du -sk "$PACKAGE_ROOT" | cut -f1) + 65536 ))"; fi
+require_space /var 262144
+umask 022
 pkg_manager="$(detect_pkg_manager)"
+new_varnish=no
+if profile_has varnish && [[ $pkg_manager == apt && ! -e /etc/varnish && ! -L /etc/varnish ]] &&
+   ! command -v varnishd >/dev/null && [[ $(systemctl show varnish.service -p LoadState --value) == not-found ]]; then
+  new_varnish=yes
+fi
 install_packages "$pkg_manager"
-install_db_ui_helper_packages "$pkg_manager"
-install_backup_tool_packages "$pkg_manager"
+if profile_has php; then install_db_ui_helper_packages "$pkg_manager"; fi
+if profile_has mariadb || profile_has postgres; then install_backup_tool_packages "$pkg_manager"; fi
 configure_platform_defaults
 initialize_databases
 
-if ! id -u "$APP_USER" >/dev/null 2>&1; then
-  useradd --create-home --home-dir "$APP_HOME" --shell /bin/bash "$APP_USER"
-fi
-
+release_owner=root:root
+useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$APP_USER"
 mkdir -p \
-  "$CORE_DIR"/{assets,bin,scripts,storage/db,storage/logs,storage/generated,storage/ssl,storage/runtimes,tmp,docs} \
-  "$DATA_DIR"/{sites,logs,backups,tmp} \
+  "$CORE_DIR"/{assets,bin,scripts,docs} "$CONFIG_DIR" "$SITES_DIR" "$LOG_DIR"/{system,panel} \
+  "$DATA_DIR"/{db,generated/htpasswd,ssl,runtimes,backups,tmp} \
   "$NGINX_AVAILABLE_DIR" \
   "$NGINX_ENABLED_DIR" \
-  "$PROFTPD_CONF_DIR" \
-  "$VARNISH_CONFIG_DIR"
+  "$PROFTPD_CONF_DIR"
 
-chown -R "$APP_USER:$APP_USER" "$APP_HOME"
-chmod 755 "$APP_HOME" "$DATA_DIR" "${DATA_DIR}/sites" "${DATA_DIR}/logs" "${DATA_DIR}/tmp" "${DATA_DIR}/backups"
+install_release_key
+DEPLOYCP_REPO=$("$PACKAGE_ROOT/deploycp" release-channel init "$SCRIPT_DIR")
+install -o root -g root -m 0600 /dev/null "$CORE_DIR/.deploycp-v2"
+chmod 755 "$CORE_DIR" "$DATA_DIR" "${SITES_DIR}" "${LOG_DIR}" "${DATA_DIR}/tmp"
+chmod 0700 "${DATA_DIR}/backups"
 ensure_nginx_integration
-ensure_varnish_integration
-stage_release_binary || true
+if profile_has varnish; then
+  (umask 022; ensure_varnish_integration)
+  if [[ $new_varnish == yes ]]; then configure_new_varnish_shutdown "$pkg_manager"; fi
+fi
+stage_release_binary
+install -m 0755 -o root -g root "$PACKAGE_ROOT/deploycp-ingress" "$CORE_DIR/bin/deploycp-ingress"
 ensure_cli_wrapper
 stage_release_assets
 ensure_bundled_adminer
 reset_adminer_helper
 
-if [[ -f "${CORE_DIR}/.env" ]]; then
-  :
-else
-  cat >"${CORE_DIR}/.env" <<EOF
+# Never repurpose tenant accounts.
+new_service_identity() {
+  local name=$1
+  if id -u "$name" &>/dev/null || getent group "$name" >/dev/null; then
+    name="$name-$(openssl rand -hex 4)"
+  fi
+  useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$name" || return 1
+  printf '%s' "$name"
+}
+panel_listener=$(new_service_identity deploycp-web)
+helper_user=$(new_service_identity deploycp-dbui)
+chmod 0700 "${DATA_DIR}/db" "${DATA_DIR}/ssl"
+(umask 077; openssl rand -hex 24 > "${DATA_DIR}/setup-token")
+install -m 0600 /dev/null "${ENV_FILE}"
+cat >"${ENV_FILE}" <<EOF
 APP_NAME=DeployCP
+PANEL_RUN_AS=$panel_listener
+SITE_RUN_AS_OWNER=true
+DEPLOYCP_PROFILE=$profile
 APP_ENV=production
-APP_HOST=0.0.0.0
+APP_HOST=127.0.0.1
 APP_PORT=2024
 APP_BASE_URL=http://localhost:2024
 APP_VERSION=$(resolved_release_version)
 DEPLOYCP_REPO=${DEPLOYCP_REPO:-saiarlen/deployCP}
-SQLITE_PATH=${CORE_DIR}/storage/db/deploycp.sqlite
+SQLITE_PATH=${DATA_DIR}/db/deploycp.sqlite
 SESSION_SECRET=$(openssl rand -hex 32)
+DATA_SECRET=$(openssl rand -hex 32)
 SESSION_COOKIE_NAME=deploycp_session
 SESSION_SECURE_COOKIES=auto
+SESSION_HOURS=24
+SETUP_TOKEN_REQUIRED=true
+PANEL_TRUSTED_PROXIES=127.0.0.1,::1
+PANEL_REQUIRE_HTTPS=false
 CSRF_ENABLED=true
 LOGIN_RATE_LIMIT_PER_MIN=20
-STORAGE_ROOT=${CORE_DIR}/storage
-DEFAULT_SITE_ROOT=${DATA_DIR}/sites
-LOG_ROOT=${DATA_DIR}/logs
-RUNTIME_ROOT=${CORE_DIR}/storage/runtimes
-HTPASSWD_ROOT=${CORE_DIR}/storage/generated/htpasswd
+STORAGE_ROOT=${DATA_DIR}
+DEFAULT_SITE_ROOT=${SITES_DIR}
+LOG_ROOT=${LOG_DIR}
+RUNTIME_ROOT=${DATA_DIR}/runtimes
+HTPASSWD_ROOT=${DATA_DIR}/generated/htpasswd
 CRON_DIR=/etc/cron.d
 NGINX_BINARY=${NGINX_BINARY}
 NGINX_CONFIG_DIR=${NGINX_CONFIG_DIR}
@@ -1001,6 +965,7 @@ POSTGRES_ADMIN_PASSWORD=
 POSTGRES_ADMIN_HOST=127.0.0.1
 POSTGRES_ADMIN_PORT=5432
 POSTGRES_ADMIN_DB=postgres
+ADMINER_RUN_AS=$helper_user
 ADMINER_URL=http://127.0.0.1:8081
 ALERT_WEBHOOK_URL=
 FTP_NOLOGIN_SHELL=/usr/sbin/nologin
@@ -1017,123 +982,103 @@ VARNISH_ADMIN_ADDR=${VARNISH_ADMIN_ADDR}
 VARNISH_SECRET_FILE=${VARNISH_SECRET_FILE}
 BACKUP_TARGET_DIR=${DATA_DIR}/backups
 BACKUP_RETENTION_DAYS=14
+BACKUP_RESTIC_ENABLED=false
+BACKUP_INCLUDE_DATABASES=true
+BACKUP_RESTIC_ONLY=false
 BACKUP_INCLUDE_SITE_CONTENT=true
 BACKUP_INCLUDE_PLATFORM_LOGS=false
 BACKUP_PRE_HOOK=
 BACKUP_POST_HOOK=
 EOF
-  chown "$APP_USER:$APP_USER" "${CORE_DIR}/.env"
-  chmod 0600 "${CORE_DIR}/.env"
-fi
-
-set_env_value "${CORE_DIR}/.env" "APP_VERSION" "$(resolved_release_version)"
-set_env_value "${CORE_DIR}/.env" "DEPLOYCP_REPO" "${DEPLOYCP_REPO:-saiarlen/deployCP}"
-set_env_value "${CORE_DIR}/.env" "ADMINER_URL" "http://127.0.0.1:8081"
-install_default_php_runtime
-if [[ -x "${CORE_DIR}/scripts/linux/harden-host.sh" ]]; then
-  bash "${CORE_DIR}/scripts/linux/harden-host.sh"
-fi
+if profile_has php; then install_default_php_runtime; fi
+install_separated_units
+bash "${CORE_DIR}/scripts/linux/harden-host.sh"
 
 # Detect MariaDB socket auth — on fresh installs root can connect without a password.
 if command -v mariadb >/dev/null 2>&1; then
   if mariadb -u root -e "SELECT 1" >/dev/null 2>&1; then
-    set_env_value "${CORE_DIR}/.env" "MARIADB_ADMIN_USER" "root"
-    set_env_value "${CORE_DIR}/.env" "MARIADB_ADMIN_PASSWORD" ""
+    set_env_value "${ENV_FILE}" "MARIADB_ADMIN_USER" "root"
+    set_env_value "${ENV_FILE}" "MARIADB_ADMIN_PASSWORD" ""
   fi
 elif command -v mysql >/dev/null 2>&1; then
   if mysql -u root -e "SELECT 1" >/dev/null 2>&1; then
-    set_env_value "${CORE_DIR}/.env" "MARIADB_ADMIN_USER" "root"
-    set_env_value "${CORE_DIR}/.env" "MARIADB_ADMIN_PASSWORD" ""
+    set_env_value "${ENV_FILE}" "MARIADB_ADMIN_USER" "root"
+    set_env_value "${ENV_FILE}" "MARIADB_ADMIN_PASSWORD" ""
   fi
 fi
 
 # Detect PostgreSQL peer auth — on fresh installs postgres user can connect via peer.
 if command -v psql >/dev/null 2>&1; then
   if su - postgres -c "psql -c 'SELECT 1'" >/dev/null 2>&1; then
-    set_env_value "${CORE_DIR}/.env" "POSTGRES_ADMIN_USER" "postgres"
-    set_env_value "${CORE_DIR}/.env" "POSTGRES_ADMIN_PASSWORD" ""
+    set_env_value "${ENV_FILE}" "POSTGRES_ADMIN_USER" "postgres"
+    set_env_value "${ENV_FILE}" "POSTGRES_ADMIN_PASSWORD" ""
   fi
 fi
 
 ensure_firewall_access
 
-cat >/etc/systemd/system/${SERVICE_NAME}.service <<EOF
-[Unit]
-Description=DeployCP Control Panel
-After=network.target
-
-[Service]
-User=root
-Group=root
-WorkingDirectory=${CORE_DIR}
-ExecStart=${CORE_DIR}/bin/${BIN_NAME}
-Restart=on-failure
-EnvironmentFile=${CORE_DIR}/.env
-Environment=HOME=${APP_HOME}
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
 systemctl daemon-reload
 systemctl enable "${SERVICE_NAME}"
 ensure_service_enabled nginx
-ensure_service_enabled "$REDIS_SERVICE_NAME"
-ensure_service_enabled "$PROFTPD_SERVICE_NAME"
-ensure_service_enabled "$DB_SERVICE_NAME"
-ensure_service_enabled "$POSTGRES_SERVICE_NAME"
-ensure_service_enabled "$VARNISH_SERVICE_NAME"
+if profile_has redis; then ensure_service_enabled "$REDIS_SERVICE_NAME"; fi
+if profile_has ftp; then
+  configure_managed_ftps
+  ensure_service_enabled "$PROFTPD_SERVICE_NAME"
+fi
+if profile_has mariadb; then ensure_service_enabled "$DB_SERVICE_NAME"; fi
+if profile_has postgres; then ensure_service_enabled "$POSTGRES_SERVICE_NAME"; fi
+if profile_has varnish; then ensure_service_enabled "$VARNISH_SERVICE_NAME"; fi
 ensure_service_enabled "$CRON_SERVICE_NAME"
 
-if [[ -x "${CORE_DIR}/bin/${BIN_NAME}" ]]; then
-  run_deploycp_cli_quiet bootstrap-host
-  run_deploycp_cli_quiet reconcile-managed
-  systemctl start "${SERVICE_NAME}"
-  systemctl is-active --quiet "${SERVICE_NAME}"
-  panel_ready=0
-  for _ in {1..20}; do
-    if curl -fsS --max-time 3 "http://127.0.0.1:${APP_PORT}/robots.txt" >/dev/null 2>&1; then
-      panel_ready=1
-      break
-    fi
-    sleep 1
-  done
-  if [[ "$panel_ready" -ne 1 ]]; then
-    echo "DeployCP HTTP readiness check failed on 127.0.0.1:${APP_PORT}" >&2
-    exit 1
+run_deploycp_cli_quiet bootstrap-host --fresh
+# Reserve the database name while its parent is still private to root.
+# Only the controller initializes SQLite and runs the schema migrations.
+(set -C; umask 077; : > "${DATA_DIR}/db/deploycp.sqlite")
+prepare_panel_state
+setup_path="${DATA_DIR}/db/setup-token"
+systemctl start "${SERVICE_NAME}"
+systemctl is-active --quiet "${SERVICE_NAME}"
+APP_PORT="$(read_env_value "${ENV_FILE}" APP_PORT)"
+APP_PORT="${APP_PORT:-2024}"
+panel_ready=0
+for _ in {1..20}; do
+  if [[ $(curl -s --max-time 3 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${APP_PORT}/setup") == 200 ]]; then
+    panel_ready=1
+    break
   fi
-  run_deploycp_cli_quiet verify-host
-
-  # Resolve display values for the post-install message.
-  DISPLAY_PORT="$(read_env_value "${CORE_DIR}/.env" "APP_PORT")"
-  DISPLAY_PORT="${DISPLAY_PORT:-2024}"
-  SERVER_IP="$(detect_display_host)"
-  DISPLAY_VERSION="$(read_env_value "${CORE_DIR}/.env" "APP_VERSION")"
-  DISPLAY_VERSION="${DISPLAY_VERSION:-$(resolved_release_version)}"
-  DISPLAY_VERSION="${DISPLAY_VERSION:-dev}"
-  PANEL_URL="http://${SERVER_IP}:${DISPLAY_PORT}"
-
-  echo ""
-  echo "╔══════════════════════════════════════════════════════════════╗"
-  echo "║                    DeployCP Installation Completed :)        ║"
-  echo "╠══════════════════════════════════════════════════════════════╣"
-  print_summary_row "Name" "DeployCP"
-  print_summary_row "Version" "${DISPLAY_VERSION}"
-  print_summary_row "Panel URL" "${PANEL_URL}"
-  print_summary_row "Config" "${CORE_DIR}/.env"
-  print_summary_row "Service" "systemctl status ${SERVICE_NAME}"
-  print_summary_row "Logs" "journalctl -u ${SERVICE_NAME} -f"
-  echo "╠══════════════════════════════════════════════════════════════╣"
-  echo "║  Open the panel URL above to create your admin account.      ║"
-  echo "╚══════════════════════════════════════════════════════════════╝"
-  echo ""
-else
-  echo ""
-  echo "DeployCP install layout prepared under ${CORE_DIR}"
-  echo "Binary not found. Copy the release binary to ${CORE_DIR}/bin/${BIN_NAME}, then run:"
-  echo ""
-  echo "  ${CORE_DIR}/bin/${BIN_NAME} bootstrap-host"
-  echo "  ${CORE_DIR}/bin/${BIN_NAME} reconcile-managed"
-  echo "  systemctl start ${SERVICE_NAME}"
-  echo ""
+  sleep 1
+done
+if [[ "$panel_ready" -ne 1 ]]; then
+  echo "DeployCP setup page readiness check failed on 127.0.0.1:${APP_PORT}" >&2
+  exit 1
 fi
+run_deploycp_cli_quiet verify-host
+
+# Resolve display values for the post-install message.
+DISPLAY_PORT="$(read_env_value "${ENV_FILE}" "APP_PORT")"
+DISPLAY_PORT="${DISPLAY_PORT:-2024}"
+SERVER_IP=127.0.0.1
+DISPLAY_VERSION="$(read_env_value "${ENV_FILE}" "APP_VERSION")"
+DISPLAY_VERSION="${DISPLAY_VERSION:-$(resolved_release_version)}"
+DISPLAY_VERSION="${DISPLAY_VERSION:-dev}"
+PANEL_URL="http://${SERVER_IP}:${DISPLAY_PORT}"
+
+echo ""
+echo "╔══════════════════════════════════════════════════════════════╗"
+echo "║                    DeployCP Installation Completed :)        ║"
+echo "╠══════════════════════════════════════════════════════════════╣"
+print_summary_row "Name" "DeployCP"
+print_summary_row "Version" "${DISPLAY_VERSION}"
+print_summary_row "Panel URL" "${PANEL_URL}"
+print_summary_row "Config" "${ENV_FILE}"
+print_summary_row "Service" "systemctl status ${SERVICE_NAME}"
+print_summary_row "Logs" "journalctl -u ${SERVICE_NAME} -f"
+echo "╠══════════════════════════════════════════════════════════════╣"
+if [[ -f "$setup_path" ]]; then
+  print_summary_row "Setup token" "sudo cat $setup_path"
+  echo "Open a tunnel from your computer, then visit the local panel URL"
+  echo "ssh -N -L $DISPLAY_PORT:127.0.0.1:$DISPLAY_PORT user@your-server"
+  echo "Configure a panel hostname in Settings for public HTTPS access."
+fi
+echo "╚══════════════════════════════════════════════════════════════╝"
+echo ""

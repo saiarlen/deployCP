@@ -1,0 +1,23 @@
+#!/bin/sh
+# Use the virtio serial device explicitly. It is a module on Debian cloud kernels.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mkdir -p /proc /sys /dev
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+modprobe virtio_pci
+modprobe virtio_mmio
+modprobe virtio_console
+modprobe virtio_blk
+for i in 1 2 3 4 5; do
+  [ -c /dev/hvc0 ] && [ -b /dev/vda ] && [ -b /dev/vdc ] && break
+  sleep 1
+done
+exec </dev/hvc0 >/dev/hvc0 2>&1
+set -e
+mkdir -p /newroot
+mount -t ext4 -o rw /dev/vda /newroot
+mount -t devtmpfs devtmpfs /newroot/dev
+mount -t proc proc /newroot/proc
+mount -t sysfs sysfs /newroot/sys
+exec run-init -c /dev/hvc0 /newroot /lib/systemd/systemd

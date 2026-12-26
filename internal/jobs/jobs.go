@@ -1,0 +1,176 @@
+// Package jobs journals controller operations. The caller must own the
+// operations lock through completion. Only the authenticated request may
+// supply work: the database contains no commands, credentials or payloads.
+package jobs
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+type Record struct {
+	ResourceID uint   `json:"resource_id,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+
+	ID        uint      `json:"id"`
+	Actor     uint      `json:"actor"`
+	Kind      string    `json:"kind"`
+	State     string    `json:"state" gorm:"index"`
+	Stage     string    `json:"stage"`
+	CreatedAt time.Time `json:"created_at" gorm:"index"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (Record) TableName() string { return "operation_jobs" }
+func Migrate(db *gorm.DB) error  { return db.AutoMigrate(&Record{}) }
+
+type Scope struct {
+	DB    *gorm.DB
+	Actor uint
+}
+type scopeKey struct{}
+
+var Key scopeKey
+
+type activeKey struct{}
+type task struct {
+	Scope
+	id    uint
+	limit time.Duration
+}
+
+var unavailable = errors.New("cannot record host operation")
+var unconfirmed = errors.New("operation status could not be saved. Check the resource before retrying")
+
+// Recover runs only under the cross-process operations lock. A surviving
+// installer can hold the same lock after the controller exits.
+func Recover(db *gorm.DB) error {
+	return db.Model(&Record{}).Where("state IN ?", []string{"queued", "running"}).Updates(map[string]any{"state": "interrupted", "detail": "Check the resource and run a repair preview before retrying."}).Error
+}
+
+func (s Scope) enqueue(kind string, limit time.Duration) (task, error) {
+	if s.DB == nil || s.Actor == 0 || limit <= 0 {
+		return task{}, unavailable
+	}
+	r := Record{Actor: s.Actor, Kind: kind, State: "queued"}
+	if err := s.DB.Create(&r).Error; err != nil {
+		return task{}, unavailable
+	}
+	return task{s, r.ID, limit}, nil
+}
+
+func (t task) transition(from, to string) error {
+	fields := map[string]any{"state": to}
+	switch to {
+	case "failed":
+		fields["detail"] = "Check the last stage and verify the resource before retrying."
+	case "timeout":
+		fields["detail"] = "Timed out. Verify service and operation status before retrying."
+	}
+	res := t.DB.Model(&Record{}).Where("id=? AND state=?", t.id, from).Updates(fields)
+	if res.Error != nil || res.RowsAffected != 1 {
+		return unavailable
+	}
+	return nil
+}
+
+func (t task) execute(parent context.Context, work func(context.Context) error) (err error) {
+	if err = t.transition("queued", "running"); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithValue(parent, activeKey{}, t), t.limit)
+	defer cancel()
+	defer func() {
+		if recover() != nil {
+			err = errors.New("host operation stopped unexpectedly")
+		}
+		state := "complete"
+		if err != nil {
+			state = "failed"
+		}
+		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
+			state = "timeout"
+			if err == nil {
+				err = context.DeadlineExceeded
+			}
+		}
+		if e := t.transition("running", state); e != nil {
+			err = errors.Join(err, unconfirmed)
+		}
+	}()
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	return work(ctx)
+}
+
+// Stage accepts fixed labels only. A nested backup is part of the restore job.
+func Stage(ctx context.Context, label string) {
+	if t, ok := ctx.Value(activeKey{}).(task); ok {
+		t.DB.Model(&Record{}).Where("id=? AND state='running'", t.id).Update("stage", label)
+	}
+}
+
+// Run keeps synchronous callers' results and the lifetime of request-scoped
+// data intact. Maintenance commands without a dashboard scope run directly.
+func Run(ctx context.Context, kind string, work func(context.Context) error) error {
+	s, ok := ctx.Value(Key).(Scope)
+	if !ok || ctx.Value(activeKey{}) != nil {
+		return work(ctx)
+	}
+	t, err := s.enqueue(kind, 65*time.Minute)
+	if err != nil {
+		return err
+	}
+	return t.execute(ctx, work)
+}
+
+// Resource associates a job with its stable platform ID, without recording
+// submitted forms, paths or credentials.
+func Resource(ctx context.Context, id uint) {
+	if t, ok := ctx.Value(activeKey{}).(task); ok && id != 0 {
+		t.DB.Model(&Record{}).Where("id=? AND state='running'", t.id).Update("resource_id", id)
+	}
+}
+
+var detached sync.WaitGroup
+
+// Drain is called after the HTTP listener and its handlers have stopped.
+func Drain(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() { detached.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Submit detaches work from Fiber. Callers copy all inputs before submission.
+// finish owns cleanup even if starting the job fails.
+func Submit(ctx context.Context, kind string, work func(context.Context) error, finish func(error)) (uint, error) {
+	s, _ := ctx.Value(Key).(Scope)
+	t, err := s.enqueue(kind, 65*time.Minute)
+	if err != nil {
+		finish(err)
+		return 0, err
+	}
+	detached.Add(1)
+	go func() { defer detached.Done(); finish(t.execute(context.Background(), work)) }()
+	return t.id, nil
+}
+
+func Value[T any](ctx context.Context, kind string, work func(context.Context) (T, error)) (T, error) {
+	var value T
+	err := Run(ctx, kind, func(ctx context.Context) error {
+		var e error
+		value, e = work(ctx)
+		return e
+	})
+	return value, err
+}

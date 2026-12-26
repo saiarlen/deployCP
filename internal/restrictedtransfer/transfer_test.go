@@ -27,6 +27,8 @@ func TestBubblewrapShellOnlyMountsPlatformHomeWritable(t *testing.T) {
 	joined := strings.Join(args, " ")
 	for _, want := range append([]string{
 		"--dir /etc",
+		"--chdir / --cap-drop",
+		"--ambient-caps=-all /usr/bin/env --chdir=" + home + " /bin/bash",
 		"--bind " + home + " " + home,
 		"--ro-bind " + runtimeRoot + " " + runtimeRoot,
 		"/usr/bin/setpriv --reuid=2001 --regid=2001 --groups=2001,2201",
@@ -60,8 +62,8 @@ func TestBubblewrapShellOnlyMountsPlatformHomeWritable(t *testing.T) {
 }
 
 func TestSandboxHomeParentsIncludesEveryAncestorInOrder(t *testing.T) {
-	got := sandboxHomeParents("/home/deploycp/platforms/sites/example.test")
-	want := []string{"/home", "/home/deploycp", "/home/deploycp/platforms", "/home/deploycp/platforms/sites"}
+	got := sandboxHomeParents("/home/deploycp-sites/example.test")
+	want := []string{"/home", "/home/deploycp-sites"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("sandbox home parents = %#v, want %#v", got, want)
 	}

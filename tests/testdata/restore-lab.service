@@ -1,0 +1,23 @@
+# Disposable Debian restore VM only. Install in the test image, never on a server.
+[Unit]
+Description=Isolated DeployCP recovery checks
+SuccessAction=poweroff
+FailureAction=poweroff
+ConditionKernelCommandLine=deploycp_restore_lab=1
+Wants=mariadb.service postgresql@15-main.service
+After=mariadb.service postgresql@15-main.service systemd-udev-trigger.service
+Conflicts=serial-getty@hvc0.service
+Before=serial-getty@hvc0.service
+
+[Service]
+Type=oneshot
+Environment=DEPLOYCP_RESTORE_LAB=1
+ExecStart=/bin/bash /start-lab
+# The serial login can hang up writers. Save both streams before reporting.
+StandardOutput=append:/var/log/restore-lab.log
+StandardError=inherit
+ExecStopPost=/bin/bash -c 'cat /var/log/restore-lab.log > /dev/hvc0; echo "LAB_RESULT=$$SERVICE_RESULT LAB_STATUS=$$EXIT_STATUS" > /dev/hvc0'
+TimeoutStartSec=160
+
+[Install]
+WantedBy=multi-user.target

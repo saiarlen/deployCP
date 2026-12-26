@@ -9,8 +9,19 @@ Thumbs.db
 
 # Environment / secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.pem
+!/scripts/linux/recovery-public.pem
+*.key
+*.p12
+*.pfx
+*.jks
+id_rsa
+id_ecdsa
+id_ed25519
+.deploycp-recovery.*/
+.deploycp-release.*/
 
 # Go build / test artifacts
 *.test
@@ -22,20 +33,13 @@ cover.out
 bin/
 dist/
 deploycp
+/deploycp-ingress
+.serena/
+node_modules/
+/frontend/assets/vendor/
+__pycache__/
+*.pyc
 
 # Runtime app data (generated locally)
-tmp/
-storage/cache/
-storage/db/*.sqlite
-storage/db/*.db
-storage/logs/
-storage/sites/
-storage/generated/
-storage/dryrun/
-storage/ssl/
-readme/
-
-# Keep placeholder files when present
-!storage/**/.gitkeep
-!tmp/**/.gitkeep
-
+/tmp/
+/storage/

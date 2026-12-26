@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -350,6 +352,17 @@ func (s *ServiceService) Action(ctx context.Context, item *models.ManagedService
 	if targetName == "" {
 		targetName = item.Name
 	}
+	if s.cfg.App.Separated && (action == "stop" || action == "disable") {
+		unit := strings.TrimSuffix(targetName, ".service")
+		dependency, err := s.serviceDependency(unit)
+		if err != nil {
+			return fmt.Errorf("cannot verify dependencies for %s. Check the panel database and scheduled backup configuration", unit)
+		}
+		if dependency != "" {
+			s.audit.Record(actor, "service.action.blocked", "service", unit, ip, map[string]any{"action": action, "dependency": dependency})
+			return fmt.Errorf("cannot %s %s while %s depends on it", action, unit, dependency)
+		}
+	}
 
 	switch action {
 	case "start":
@@ -389,6 +402,20 @@ func (s *ServiceService) Action(ctx context.Context, item *models.ManagedService
 
 	s.audit.Record(actor, "service.action."+action, "service", item.Name, ip, map[string]any{"service_id": item.ID, "resolved_name": targetName})
 	return nil
+}
+
+func (s *ServiceService) serviceDependency(unit string) (string, error) {
+	if unit == "cron" {
+		// The installer schedules the server backup outside the site job table.
+		_, err := os.Lstat(filepath.Join(s.cfg.Paths.CronDir, "deploycp-backup"))
+		if err == nil {
+			return "the scheduled server backup", nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+	}
+	return s.repo.Dependency(unit)
 }
 
 func (s *ServiceService) categoryTitle(key string) string {
@@ -686,6 +713,11 @@ func (s *ServiceService) resolvedServiceName(ctx context.Context, serviceName st
 }
 
 func (s *ServiceService) ensureInstalledIfRequested(ctx context.Context, serviceName, action string, actor *uint, ip string) error {
+	// The controller may manage installed services. Package additions always
+	// require the independently rechecked profile preview.
+	if s.cfg.App.Separated {
+		return nil
+	}
 	switch action {
 	case "start", "restart", "reload", "enable":
 	default:

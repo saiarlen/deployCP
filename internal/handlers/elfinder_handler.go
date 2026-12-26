@@ -300,7 +300,7 @@ func (h *ElfinderHandler) resolveTarget(root, hash string) (string, error) {
 	}
 	rel, err := elfUnhash(hash)
 	if err != nil {
-		return root, nil
+		return "", err
 	}
 	return elfSafe(root, rel)
 }
@@ -319,8 +319,14 @@ func (h *ElfinderHandler) Connector(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": err.Error()})
 	}
-	_ = os.MkdirAll(root, 0o755)
+	if h.base.Config.App.Separated {
+		return proxySiteFiles(c, site, root)
+	}
+	return h.fileCommand(c, site, root)
+}
 
+func (h *ElfinderHandler) fileCommand(c *fiber.Ctx, site *models.Website, root string) error {
+	_ = os.MkdirAll(root, 0o755)
 	cmd := c.FormValue("cmd", c.Query("cmd"))
 	switch cmd {
 	case "open":
@@ -936,7 +942,7 @@ func (h *ElfinderHandler) cmdArchive(c *fiber.Ctx, site *models.Website, root st
 	if len(names) == 0 {
 		return c.JSON(fiber.Map{"error": "no valid targets"})
 	}
-	if err := writeZipArchive(archivePath, parentDir, names); err != nil {
+	if err := writeZipArchive(root, archivePath, parentDir, names); err != nil {
 		return c.JSON(fiber.Map{"error": err.Error()})
 	}
 	_ = h.ensureOwnedBySiteUser(c.Context(), site, archivePath)
@@ -982,19 +988,7 @@ func (h *ElfinderHandler) cmdExtract(c *fiber.Ctx, site *models.Website, root st
 		if err := ensureCreatablePathWithinRoot(root, destDir); err != nil {
 			return c.JSON(fiber.Map{"error": err.Error()})
 		}
-		if err := os.MkdirAll(destDir, 0o755); err != nil {
-			return c.JSON(fiber.Map{"error": err.Error()})
-		}
-		switch {
-		case strings.HasSuffix(strings.ToLower(info.Name()), ".zip"):
-			err = extractZipArchive(abs, destDir)
-		case strings.HasSuffix(strings.ToLower(info.Name()), ".tar.gz"), strings.HasSuffix(strings.ToLower(info.Name()), ".tgz"):
-			err = extractTarGzArchive(abs, destDir)
-		case strings.HasSuffix(strings.ToLower(info.Name()), ".tar"):
-			err = extractTarArchive(abs, destDir)
-		default:
-			err = fmt.Errorf("unsupported archive format")
-		}
+		err = extractUpload(root, abs, destDir)
 		if err != nil {
 			return c.JSON(fiber.Map{"error": err.Error()})
 		}
@@ -1022,7 +1016,7 @@ func uniqueExtractDir(parentDir, archiveName string) (string, error) {
 		base = base[:len(base)-4]
 	}
 	base = strings.TrimSpace(base)
-	if base == "" {
+	if base == "" || base == "." || base == ".." {
 		base = "extracted"
 	}
 	dest := filepath.Join(parentDir, base)
@@ -1038,185 +1032,238 @@ func uniqueExtractDir(parentDir, archiveName string) (string, error) {
 	return "", fmt.Errorf("unable to choose extract directory")
 }
 
-func writeZipArchive(zipPath, parentDir string, names []string) error {
-	out, err := os.Create(zipPath)
+func writeZipArchive(home, zipPath, parentDir string, names []string) error {
+	tenant, err := os.OpenRoot(home)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-
+	defer tenant.Close()
+	parent, err := filepath.Rel(home, parentDir)
+	if err != nil {
+		return err
+	}
+	base, err := tenant.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer base.Close()
+	name := filepath.Base(zipPath)
+	out, err := base.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return fmt.Errorf("create archive (choose a new name if it exists): %w", err)
+	}
+	done := false
+	defer func() {
+		out.Close()
+		if !done {
+			_ = base.Remove(name)
+		}
+	}()
 	zw := zip.NewWriter(out)
-	for _, name := range names {
-		srcPath := filepath.Join(parentDir, name)
-		if err := addPathToZip(zw, parentDir, srcPath); err != nil {
-			_ = zw.Close()
+	for _, entry := range names {
+		if !filepath.IsLocal(entry) || entry == "." || filepath.Clean(entry) == name {
+			return fmt.Errorf("invalid archive selection")
+		}
+		if err := addPathToZip(zw, base, entry); err != nil {
 			return err
 		}
 	}
-	return zw.Close()
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	done = true
+	return nil
 }
 
-func addPathToZip(zw *zip.Writer, baseDir, srcPath string) error {
-	info, err := os.Stat(srcPath)
+func addPathToZip(zw *zip.Writer, base *os.Root, rel string) error {
+	info, err := base.Lstat(rel)
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(baseDir, srcPath)
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return fmt.Errorf("cannot archive links or special files: %s", rel)
+	}
+	header, err := zip.FileInfoHeader(info)
 	if err != nil {
 		return err
 	}
-	rel = filepath.ToSlash(rel)
+	header.Name = filepath.ToSlash(rel)
 	if info.IsDir() {
-		header, err := zip.FileInfoHeader(info)
-		if err != nil {
-			return err
-		}
-		header.Name = rel + "/"
+		header.Name += "/"
 		if _, err := zw.CreateHeader(header); err != nil {
 			return err
 		}
-		entries, err := os.ReadDir(srcPath)
+		entries, err := fs.ReadDir(base.FS(), filepath.ToSlash(rel))
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
-			if err := addPathToZip(zw, baseDir, filepath.Join(srcPath, entry.Name())); err != nil {
+		for _, item := range entries {
+			if err := addPathToZip(zw, base, filepath.Join(rel, item.Name())); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-
-	header, err := zip.FileInfoHeader(info)
+	in, err := base.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
-	header.Name = rel
+	defer in.Close()
+	current, err := in.Stat()
+	if err != nil || !os.SameFile(info, current) {
+		return fmt.Errorf("archive source changed: %s", rel)
+	}
 	header.Method = zip.Deflate
 	writer, err := zw.CreateHeader(header)
 	if err != nil {
 		return err
 	}
-	in, err := os.Open(srcPath)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
 	_, err = io.Copy(writer, in)
 	return err
 }
 
-func extractZipArchive(zipPath, destDir string) error {
-	zr, err := zip.OpenReader(zipPath)
+// Anchor both source and destination to the platform home, including while
+// unpacking. Never truncate pre-existing files or follow a link outside it.
+func extractUpload(home, archive, dest string) error {
+	tenant, err := os.OpenRoot(home)
 	if err != nil {
 		return err
 	}
-	defer zr.Close()
-
-	for _, file := range zr.File {
-		target, err := safeArchiveJoin(destDir, file.Name)
-		if err != nil {
-			return err
-		}
-		if file.FileInfo().IsDir() {
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		rc, err := file.Open()
-		if err != nil {
-			return err
-		}
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, file.Mode())
-		if err != nil {
-			rc.Close()
-			return err
-		}
-		if _, err := io.Copy(out, rc); err != nil {
-			out.Close()
-			rc.Close()
-			return err
-		}
-		out.Close()
-		rc.Close()
+	defer tenant.Close()
+	source, err := filepath.Rel(home, archive)
+	if err != nil {
+		return err
 	}
-	return nil
-}
-
-func extractTarGzArchive(tarGzPath, destDir string) error {
-	f, err := os.Open(tarGzPath)
+	dir, err := filepath.Rel(home, dest)
+	if err != nil {
+		return err
+	}
+	f, err := tenant.OpenFile(source, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	gzr, err := gzip.NewReader(f)
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("select a regular archive")
+	}
+	if err := tenant.Mkdir(dir, 0700); err != nil {
+		return err
+	}
+	done := false
+	defer func() {
+		if !done {
+			_ = tenant.RemoveAll(dir)
+		}
+	}()
+	root, err := tenant.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	defer gzr.Close()
-	return extractTarReader(tar.NewReader(gzr), destDir)
-}
-
-func extractTarArchive(tarPath, destDir string) error {
-	f, err := os.Open(tarPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return extractTarReader(tar.NewReader(f), destDir)
-}
-
-func extractTarReader(tr *tar.Reader, destDir string) error {
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			return nil
-		}
+	defer root.Close()
+	lower := strings.ToLower(source)
+	budget := archiveBudget{files: 100000, bytes: 4 << 30}
+	switch {
+	case strings.HasSuffix(lower, ".zip"):
+		reader, err := zip.NewReader(f, info.Size())
 		if err != nil {
 			return err
 		}
-		target, err := safeArchiveJoin(destDir, header.Name)
-		if err != nil {
-			return err
-		}
-		switch header.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, os.FileMode(header.Mode)); err != nil {
-				return err
+		for _, entry := range reader.File {
+			if entry.UncompressedSize64 > uint64(budget.bytes) {
+				return fmt.Errorf("archive exceeds extraction size limit")
 			}
-		case tar.TypeReg, tar.TypeRegA:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
+			if !entry.Mode().IsRegular() && !entry.Mode().IsDir() {
+				return fmt.Errorf("archive contains a link or special file")
 			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(header.Mode))
+			rc, err := entry.Open()
 			if err != nil {
 				return err
 			}
-			if _, err := io.Copy(out, tr); err != nil {
-				out.Close()
+			err = budget.write(root, entry.Name, entry.Mode(), int64(entry.UncompressedSize64), rc)
+			rc.Close()
+			if err != nil {
 				return err
 			}
-			out.Close()
 		}
+	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"), strings.HasSuffix(lower, ".tar"):
+		var stream io.Reader = f
+		if !strings.HasSuffix(lower, ".tar") {
+			gz, err := gzip.NewReader(f)
+			if err != nil {
+				return err
+			}
+			defer gz.Close()
+			stream = gz
+		}
+		reader := tar.NewReader(stream)
+		for {
+			hdr, err := reader.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if hdr.Typeflag != tar.TypeDir && hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+				return fmt.Errorf("archive contains a link or special file")
+			}
+			if err := budget.write(root, hdr.Name, hdr.FileInfo().Mode(), hdr.Size, reader); err != nil {
+				return err
+			}
+		}
+	default:
+		return fmt.Errorf("unsupported archive format")
 	}
+	handle, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	if err := handle.Chmod(0755); err != nil {
+		return err
+	}
+	done = true
+	return nil
 }
 
-func safeArchiveJoin(destDir, entryName string) (string, error) {
-	cleanDest := filepath.Clean(destDir)
-	cleanEntry := filepath.Clean(strings.TrimLeft(entryName, `/\`))
-	target := filepath.Join(cleanDest, cleanEntry)
-	prefix := cleanDest + string(filepath.Separator)
-	if target != cleanDest && !strings.HasPrefix(target, prefix) {
-		return "", fmt.Errorf("archive escapes destination")
+type archiveBudget struct {
+	files int
+	bytes int64
+}
+
+func (b *archiveBudget) write(root *os.Root, raw string, mode os.FileMode, size int64, src io.Reader) error {
+	if !filepath.IsLocal(raw) || strings.Contains(raw, "\\") || strings.Contains("/"+raw+"/", "/../") {
+		return fmt.Errorf("unsafe archive path")
 	}
-	if err := ensureCreatablePathWithinRoot(cleanDest, target); err != nil {
-		return "", err
+	if b.files <= 0 || size < 0 || size > b.bytes {
+		return fmt.Errorf("archive exceeds file count or size limit")
 	}
-	return target, nil
+	b.files--
+	b.bytes -= size
+	name := filepath.Clean(raw)
+	if mode.IsDir() {
+		return root.MkdirAll(name, 0755)
+	}
+	if err := root.MkdirAll(filepath.Dir(name), 0755); err != nil {
+		return err
+	}
+	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm()&0755)
+	if err != nil {
+		return err
+	}
+	n, writeErr := io.Copy(out, io.LimitReader(src, size+1))
+	closeErr := out.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if n != size {
+		return fmt.Errorf("invalid archive member size")
+	}
+	return closeErr
 }
 
 func (h *ElfinderHandler) siteUsername(site *models.Website) string {

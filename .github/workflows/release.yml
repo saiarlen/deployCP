@@ -1,7 +1,7 @@
 name: release
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   push:
@@ -13,96 +13,106 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
-    strategy:
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-            cc: gcc
-
-          # Enable these only when needed
-          - goos: linux
-            goarch: arm64
-            cc: aarch64-linux-gnu-gcc
-            apt_packages: gcc-aarch64-linux-gnu libc6-dev-arm64-cross
-
-          - goos: linux
-            goarch: arm
-            goarm: "7"
-            cc: arm-linux-gnueabihf-gcc
-            apt_packages: gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
-
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version: '1.26.12'
 
-      - name: Install CGO cross toolchains
-        if: matrix.apt_packages != ''
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tools/frontend/package-lock.json
+
+      - name: Install ARM compilers and emulators
         run: |
           sudo apt-get update
-          sudo apt-get install -y ${{ matrix.apt_packages }}
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user
 
-      - name: Verify release source
-        shell: bash
+      - name: Verify Go modules and scan advisories
+        run: |
+          go mod download
+          go mod verify
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Build and verify all Linux packages
+        env:
+          DEPLOYCP_TEST_RELEASE: '1'
         run: |
           set -euo pipefail
-          go test ./...
-          go vet ./...
-          bash -n scripts/linux/*.sh
-
-      - name: Build
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p dist
-
-          export CGO_ENABLED=1
-          export GOOS=${{ matrix.goos }}
-          export GOARCH=${{ matrix.goarch }}
-          export CC=${{ matrix.cc }}
-
-          if [ -n "${{ matrix.goarm || '' }}" ]; then
-            export GOARM=${{ matrix.goarm }}
+          export VERSION="$GITHUB_REF_NAME"
+          if [[ $GITHUB_REF_TYPE != tag && ! $VERSION =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]]; then
+            VERSION="dev-${GITHUB_SHA:0:12}"
           fi
+          bash scripts/linux/build-release.sh all
 
-          out="dist/deploycp-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}"
-
-          if [ -n "${{ matrix.goarm || '' }}" ]; then
-            out="${out}v${{ matrix.goarm }}"
-          fi
-
-          mkdir -p "$out/scripts/linux" "$out/assets" "$out/docs" "$out/frontend"
-
-          go build -o "$out/deploycp" ./main.go
-
-          cp .env.example "$out/"
-          cp readme.md "$out/"
-          cp scripts/linux/*.sh "$out/scripts/linux/"
-          cp -R assets/. "$out/assets/"
-          cp -R docs/. "$out/docs/"
-          cp -R frontend/. "$out/frontend/"
-
-          tar -czf "${out}.tar.gz" -C dist "$(basename "$out")"
-
-          (
-            cd dist
-            sha256sum "$(basename "${out}.tar.gz")" > "$(basename "${out}.tar.gz").sha256"
-          )
-
-      - name: Upload artifacts
+      - name: Upload tested artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: deploycp-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: deploycp-linux
           path: dist/*.tar.gz*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Collect all tested targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name deploycp-linux --dir dist
+
+      - name: Require signed release checksums
+        env:
+          SIGNING_KEY: ${{ secrets.DEPLOYCP_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SIGNING_KEY" ]]; then
+            echo "::error::Set DEPLOYCP_RELEASE_SIGNING_KEY before publishing."
+            exit 1
+          fi
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          unset SIGNING_KEY
+          cd dist
+          [[ "$GITHUB_REF_NAME" =~ ^v[a-zA-Z0-9._+-]+$ ]]
+          [[ $(find . -mindepth 1 | wc -l) -eq 6 ]]
+          # Read the tested installer as data. Never run package code in the signing job.
+          package="deploycp-$GITHUB_REF_NAME-linux-amd64"
+          tar -xOzf "$package.tar.gz" "$package/scripts/linux/install-remote.sh" > deploycp-install.sh
+          tar -xOzf "$package.tar.gz" "$package/scripts/linux/deploycp-channel.json" > deploycp-channel.json
+          if ! openssl pkey -in "$key" -pubout | cmp - <(sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' deploycp-install.sh); then
+            echo "::error::Signing secret does not match the installer public key."
+            exit 1
+          fi
+          for target in amd64 arm64 armv7; do
+            archive="deploycp-$GITHUB_REF_NAME-linux-$target.tar.gz"
+            sum="$archive.sha256"
+            [[ -f $archive && ! -L $archive && -f $sum && ! -L $sum ]]
+            sha256sum "$archive" | cmp - "$sum"
+            tar -xOzf "$archive" "${archive%.tar.gz}/scripts/linux/install-remote.sh" | cmp - deploycp-install.sh
+            tar -xOzf "$archive" "${archive%.tar.gz}/scripts/linux/deploycp-channel.json" | cmp - deploycp-channel.json
+            openssl dgst -sha256 -sign "$key" -out "$sum.sig" "$sum"
+          done
+          openssl dgst -sha256 -sign "$key" -out deploycp-install.sh.sig deploycp-install.sh
 
       - name: Publish release assets
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
           files: |
+            dist/deploycp-install.sh
+            dist/deploycp-install.sh.sig
+            dist/deploycp-channel.json
             dist/*.tar.gz
             dist/*.tar.gz.sha256
+            dist/*.tar.gz.sha256.sig

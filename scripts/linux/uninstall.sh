@@ -1,48 +1,39 @@
 #!/usr/bin/env bash
+# Remove the control plane only. Site services, databases and restricted
+# transfer commands may still rely on the service accounts and release files.
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/layout.sh"
+[[ $EUID == 0 ]] || { echo "Run as root" >&2; exit 1; }
+require_managed_install
+source "$CORE_DIR/scripts/linux/sqlite-snapshot.sh"
+db="$DATA_DIR/db/deploycp.sqlite"
+[[ -s $db && ! -L $db && ! -e $db.update-pending ]] || { echo "Check the panel database and update state first" >&2; exit 1; }
+lock_operations "$db"
 
-APP_USER="${APP_USER:-deploycp}"
-APP_HOME="${APP_HOME:-/home/${APP_USER}}"
-CORE_DIR="${CORE_DIR:-${APP_HOME}/core}"
-SERVICE_NAME="${SERVICE_NAME:-deploycp}"
-BIN_NAME="${BIN_NAME:-deploycp}"
-VARNISH_MAIN_VCL="${VARNISH_MAIN_VCL:-/etc/varnish/default.vcl}"
-VARNISH_INCLUDE_VCL="${VARNISH_INCLUDE_VCL:-/etc/varnish/deploycp.d/deploycp.vcl}"
-VARNISH_CONFIG_DIR="${VARNISH_CONFIG_DIR:-/etc/varnish/deploycp.d}"
+units=(deploycp.service deploycp-ingress.service deploycp-dbui.service deploycp-host.socket deploycp-host@.service)
+for unit in "${units[@]}"; do
+  file=/etc/systemd/system/$unit
+  [[ -f $file && ! -L $file && $(stat -c %u "$file") == 0 ]] || { echo "Review unexpected unit $unit" >&2; exit 1; }
+  case "$unit" in
+    deploycp-ingress.service) expected="ExecStart=$CORE_DIR/bin/deploycp-ingress" ;;
+    deploycp-host.socket) expected=ListenStream=/run/deploycp/host.sock ;;
+    deploycp-dbui.service) expected="ExecStartPre=+$CORE_DIR/bin/deploycp prepare-adminer-files" ;;
+    *) expected="ExecStart=$CORE_DIR/bin/deploycp " ;;
+  esac
+  grep -Fq "$expected" "$file" || { echo "Review unexpected unit $unit" >&2; exit 1; }
+done
 
-if [[ "$(id -u)" -ne 0 ]]; then
-  echo "run as root" >&2
-  exit 1
-fi
-
-if [[ -x "${CORE_DIR}/bin/${BIN_NAME}" ]]; then
-  "${CORE_DIR}/bin/${BIN_NAME}" teardown-managed || true
-fi
-
-systemctl stop "${SERVICE_NAME}" || true
-systemctl disable "${SERVICE_NAME}" || true
-rm -f "/etc/systemd/system/${SERVICE_NAME}.service"
+systemctl stop deploycp.service deploycp-ingress.service deploycp-dbui.service deploycp-host.socket
+systemctl disable deploycp.service
+for unit in "${units[@]}"; do
+  unlink "/etc/systemd/system/$unit"
+done
 systemctl daemon-reload
-
-CLI_WRAPPER="/usr/local/bin/${BIN_NAME}"
-if [[ -f "$CLI_WRAPPER" ]] && grep -Fq "Managed by DeployCP CLI wrapper" "$CLI_WRAPPER" 2>/dev/null; then
-  rm -f "$CLI_WRAPPER"
+if grep -Fq "Managed by DeployCP CLI wrapper" /usr/local/bin/deploycp 2>/dev/null; then
+  unlink /usr/local/bin/deploycp
 fi
-
-if [[ -f "${VARNISH_MAIN_VCL}.deploycp.bak" ]]; then
-  cp "${VARNISH_MAIN_VCL}.deploycp.bak" "${VARNISH_MAIN_VCL}"
-  rm -f "${VARNISH_MAIN_VCL}.deploycp.bak"
+if grep -Fq "$CORE_DIR/scripts/linux/backup.sh" /etc/cron.d/deploycp-backup 2>/dev/null; then
+  unlink /etc/cron.d/deploycp-backup
 fi
-rm -f "$VARNISH_INCLUDE_VCL"
-rm -rf "$VARNISH_CONFIG_DIR"
-rm -f /etc/fail2ban/jail.d/deploycp.local
-rm -f /etc/logrotate.d/deploycp
-rm -f /etc/cron.d/deploycp-backup
-
-if id -u "$APP_USER" >/dev/null 2>&1; then
-  userdel -r "$APP_USER" || true
-fi
-
-rm -rf "$APP_HOME"
-find /etc/cron.d -maxdepth 1 -type f -name 'deploycp-website-*.cron' -delete || true
-echo "DeployCP removed"
+echo "Removed panel services and scheduled panel backups. Site services and tenant accounts remain."
+echo "Retained $CORE_DIR, $CONFIG_DIR, $DATA_DIR, $SITES_DIR and $LOG_DIR."

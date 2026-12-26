@@ -79,7 +79,7 @@ func TestNginxTransactionRestoresPreviousConfigOnValidationFailure(t *testing.T)
 }
 
 func TestSiteUserUsesPlatformHome(t *testing.T) {
-	platformHome := "/home/deploycp/platforms/sites/example.test"
+	platformHome := "/home/deploycp-sites/example.test"
 	cases := []struct {
 		name string
 		user models.SiteUser
@@ -88,7 +88,7 @@ func TestSiteUserUsesPlatformHome(t *testing.T) {
 		{name: "matching home", user: models.SiteUser{HomeDirectory: platformHome}, want: true},
 		{name: "matching allowed root", user: models.SiteUser{AllowedRoot: platformHome}, want: true},
 		{name: "cleaned matching home", user: models.SiteUser{HomeDirectory: platformHome + "/."}, want: true},
-		{name: "different platform", user: models.SiteUser{HomeDirectory: "/home/deploycp/platforms/sites/other.test"}, want: false},
+		{name: "different platform", user: models.SiteUser{HomeDirectory: "/home/deploycp-sites/other.test"}, want: false},
 		{name: "nested directory", user: models.SiteUser{HomeDirectory: platformHome + "/htdocs"}, want: false},
 		{name: "empty paths", user: models.SiteUser{}, want: false},
 	}
@@ -119,7 +119,7 @@ func TestEnsureWebsiteFilesystemAssignsPathScopedUserWithoutPrimary(t *testing.T
 	if err := db.AutoMigrate(&models.Website{}, &models.SiteUser{}, &models.FTPUser{}); err != nil {
 		t.Fatalf("migrate db: %v", err)
 	}
-	repos := repositories.New(db)
+	repos := repositories.New(db, "isolated-test-secret")
 	platformHome := filepath.Join(tmp, "sites", "example.test")
 	site := &models.Website{Name: "example.test", RootPath: filepath.Join(platformHome, "htdocs"), Type: "static"}
 	if err := db.Create(site).Error; err != nil {
@@ -172,7 +172,7 @@ func TestUpdatePhpSettingsRewritesNginxSocket(t *testing.T) {
 	if err := db.AutoMigrate(&models.Website{}, &models.WebsiteDomain{}, &models.NginxSiteConfig{}, &models.AuditLog{}, &models.ActivityLog{}); err != nil {
 		t.Fatalf("migrate db: %v", err)
 	}
-	repos := repositories.New(db)
+	repos := repositories.New(db, "isolated-test-secret")
 	audit := NewAuditService(repos.Audit, repos.Activity)
 	svc := NewWebsiteService(
 		cfg,

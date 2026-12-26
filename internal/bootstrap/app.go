@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 
 	"deploycp/internal/config"
 	"deploycp/internal/handlers"
+	"deploycp/internal/jobs"
 	"deploycp/internal/middleware"
 	"deploycp/internal/platform"
 	platformdarwin "deploycp/internal/platform/darwin"
@@ -36,12 +38,24 @@ import (
 	"deploycp/internal/views"
 )
 
+// Get checks the expiry on every read. The timer only removes dead rows.
+// Keep idle connections through a sweep instead of reopening SQLite every 10s.
+func newSessionStorage(path string) *storage.Storage {
+	return storage.New(storage.Config{
+		Database: sqliteDSN(path), Table: "fiber_sessions", MaxOpenConns: 3,
+		GCInterval: 5 * time.Minute, ConnMaxLifetime: 15 * time.Minute,
+		MaxIdleConns: 2,
+	})
+}
+
 type Application struct {
-	Config   *config.Config
-	DB       *gorm.DB
-	Fiber    *fiber.App
-	Repos    *repositories.Repositories
-	Platform platform.Adapter
+	Dashboard    *services.DashboardService
+	Certificates *services.SSLService
+	Config       *config.Config
+	DB           *gorm.DB
+	Fiber        *fiber.App
+	Repos        *repositories.Repositories
+	Platform     platform.Adapter
 
 	Sessions *middleware.SessionManager
 
@@ -72,8 +86,9 @@ type Application struct {
 }
 
 type panelRateLimiter struct {
-	mu      sync.Mutex
-	buckets map[string]panelRateBucket
+	mu        sync.Mutex
+	nextSweep time.Time
+	buckets   map[string]panelRateBucket
 }
 
 type panelRateBucket struct {
@@ -81,13 +96,40 @@ type panelRateBucket struct {
 	ResetAt time.Time
 }
 
-func Build() (*Application, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return nil, err
+// Privileged maintenance commands never start the HTTP application.
+// Local development may serve directly as a non-root user.
+func validateServer(cfg *config.Config, goos string, uid int) error {
+	if uid == 0 {
+		return errors.New("refusing to start HTTP as root")
 	}
-	logger := NewLogger(cfg)
-	_ = logger
+	if cfg.App.Separated {
+		if !cfg.Security.SiteRunAsOwner || cfg.App.PanelRunAs == "" || cfg.App.PanelRunAs == "root" {
+			return errors.New("controller requires dedicated listener and site identities")
+		}
+		return nil
+	}
+	if goos == "linux" && cfg.Features.PlatformMode != "dryrun" || strings.EqualFold(cfg.App.Env, "production") {
+		return errors.New("production requires the deploycp panel-controller and ingress units")
+	}
+	return nil
+}
+
+func BuildConfigured(cfg *config.Config, serve bool) (*Application, error) {
+	return buildConfigured(cfg, serve, true)
+}
+
+// Maintenance commands never need HTTP routes or a second SQLite pool for
+// browser sessions. In particular, they must not leave root-owned journals.
+func BuildMaintenance(cfg *config.Config) (*Application, error) {
+	return buildConfigured(cfg, false, false)
+}
+
+func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, error) {
+	if serve {
+		if err := validateServer(cfg, runtime.GOOS, os.Geteuid()); err != nil {
+			return nil, err
+		}
+	}
 
 	db, err := NewDB(cfg)
 	if err != nil {
@@ -97,7 +139,7 @@ func Build() (*Application, error) {
 		return nil, err
 	}
 
-	repos := repositories.New(db)
+	repos := repositories.New(db, cfg.Security.StorageKey())
 	auditService := services.NewAuditService(repos.Audit, repos.Activity)
 	runner := system.NewRunner(auditService)
 	var platformAdapter platform.Adapter
@@ -119,7 +161,9 @@ func Build() (*Application, error) {
 	}
 
 	dashboardService := services.NewDashboardService(repos)
-	dashboardService.StartCollector()
+	if serve {
+		dashboardService.StartCollector()
+	}
 	runtimeService := services.NewRuntimeService(cfg, runner, auditService)
 	firewallService := services.NewFirewallService(cfg, runner, auditService)
 	cronService := services.NewCronService(cfg, runner, auditService)
@@ -158,35 +202,63 @@ func Build() (*Application, error) {
 	siteUserService := services.NewSiteUserService(cfg, repos.SiteUsers, platformAdapter, auditService)
 	serviceService := services.NewServiceService(cfg, repos.Services, repos.Settings, platformAdapter, auditService, packageService)
 	settingsService := services.NewSettingsService(cfg, repos.Settings, repos.UserPrefs, auditService)
+	if cfg.App.Separated {
+		name, _ := settingsService.Get("panel_custom_domain")
+		cfg.App.InitPanelDomain(name)
+	}
 	if err := settingsService.ApplyConfiguredTimezone(); err != nil {
 		_ = settingsService.ApplyTimezone("UTC")
 	}
 	panelDomainService := services.NewPanelDomainService(cfg, settingsService, repos.Websites, platformAdapter, runner, auditService)
 	updateService := services.NewUpdateService(cfg, repos.Settings, auditService)
-	updateService.Start()
+	if serve {
+		if lock, e := system.LockOperations(cfg.Database.SQLitePath); e == nil {
+			e = jobs.Recover(db)
+			lock.Close()
+			if e != nil {
+				return nil, e
+			}
+		}
+		updateService.Start()
+	}
 	panelUserService := services.NewPanelUserService(repos.Users, repos.UserPlatformAccess, auditService)
 	preflightService := services.NewPreflightService(cfg, repos, platformAdapter)
 	reconcileService := services.NewReconcileService(repos, websiteService, appService, firewallService, cronService, ftpService, varnishService, databaseService)
 	hostLifecycleService := services.NewHostLifecycleService(cfg, repos, platformAdapter, websiteService, appService, siteUserService, databaseService, firewallService, ftpService, sslService)
 	platformOpsService := services.NewPlatformOpsService(cfg, repos, platformAdapter, websiteService, appService, auditService)
+	if !httpRoutes {
+		return &Application{Config: cfg, DB: db, Repos: repos, Platform: platformAdapter,
+			PreflightService: preflightService, ReconcileService: reconcileService,
+			HostLifecycle: hostLifecycleService, PlatformOps: platformOpsService}, nil
+	}
 	portInfoService := services.NewPortInfoService(cfg, repos.GoApps, platformAdapter)
 
 	engine := views.NewEngine(cfg)
 
 	store := session.New(session.Config{
-		Storage:        storage.New(storage.Config{Database: cfg.Database.SQLitePath, Table: "fiber_sessions"}),
+		Storage:        newSessionStorage(cfg.Database.SQLitePath),
 		KeyLookup:      "cookie:" + cfg.Security.SessionCookieName,
 		CookiePath:     "/",
 		CookieHTTPOnly: true,
 		CookieSecure:   false,
 		CookieSameSite: "Lax",
-		Expiration:     24 * time.Hour,
+		Expiration:     time.Duration(cfg.Security.SessionHours) * time.Hour,
 	})
 	sessionManager := middleware.NewSessionManager(store)
+	sessionManager.Registry = repos.Sessions
+	sessionManager.LoginKey = cfg.Security.SessionSecret
 
+	proxyHeader := ""
+	if cfg.Security.CheckProxy {
+		proxyHeader = "X-Real-IP"
+	}
 	app := fiber.New(fiber.Config{
-		AppName: fmt.Sprintf("%s (%s)", cfg.App.Name, cfg.App.Env),
-		Views:   engine,
+		EnableTrustedProxyCheck: cfg.Security.CheckProxy,
+		TrustedProxies:          cfg.Security.TrustedProxies,
+		ProxyHeader:             proxyHeader,
+		EnableIPValidation:      true,
+		AppName:                 fmt.Sprintf("%s (%s)", cfg.App.Name, cfg.App.Env),
+		Views:                   engine,
 		ErrorHandler: func(c *fiber.Ctx, err error) error {
 			code := fiber.StatusInternalServerError
 			msg := err.Error()
@@ -197,7 +269,7 @@ func Build() (*Application, error) {
 					msg = fe.Message
 				}
 			}
-			writePanelLogLine(cfg, "app-error.log", fmt.Sprintf("%s %s %s %s %d %q\n", time.Now().Format(time.RFC3339), c.IP(), c.Method(), c.OriginalURL(), code, msg))
+			writePanelLogLine(cfg, "app-error.log", fmt.Sprintf("%s %s %s %s %d %q\n", time.Now().In(utils.PanelLocation()).Format(time.RFC3339), c.IP(), c.Method(), panelLogRequest(c), code, http.StatusText(code)))
 			acc := strings.ToLower(c.Get("Accept", ""))
 			if strings.Contains(acc, "application/json") && !strings.Contains(acc, "text/html") {
 				return c.Status(code).JSON(fiber.Map{"error": msg})
@@ -212,6 +284,7 @@ func Build() (*Application, error) {
 
 	app.Use(recover.New())
 	app.Use(requestid.New())
+	app.Use(panelTransport(cfg))
 	app.Use(panelAccessLogger(cfg))
 	app.Use(blockPanelProbeRequests)
 	app.Use(func(c *fiber.Ctx) error {
@@ -224,7 +297,7 @@ func Build() (*Application, error) {
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("Referrer-Policy", "same-origin")
 		c.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		if strings.EqualFold(c.Protocol(), "https") || strings.EqualFold(c.Get("X-Forwarded-Proto"), "https") {
+		if strings.EqualFold(c.Protocol(), "https") {
 			c.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 		return c.Next()
@@ -269,15 +342,21 @@ func Build() (*Application, error) {
 	})
 	panelLimiter := &panelRateLimiter{}
 	app.Use(func(c *fiber.Ctx) error {
-		if panelRobotsBlocked(settingsService) {
+		policy, err := repos.Settings.PanelPolicy()
+		if err != nil {
+			return fiber.NewError(503, "Panel access policy unavailable")
+		}
+		if policy["panel_robots_block_enabled"] != "false" {
 			c.Set("X-Robots-Tag", "noindex, nofollow, noarchive")
 		}
-		if err := enforcePanelSecurity(c, settingsService, panelLimiter); err != nil {
+		if err := enforcePanelSecurity(c, policy, panelLimiter); err != nil {
+			return err
+		}
+		if err := middleware.CheckPanelBasicAuth(c, policy); err != nil {
 			return err
 		}
 		return c.Next()
 	})
-	app.Use(middleware.PanelBasicAuth(repos.Settings))
 	if cfg.Security.CSRFEnabled {
 		sm := sessionManager
 		app.Use(csrf.New(csrf.Config{
@@ -320,6 +399,8 @@ func Build() (*Application, error) {
 	}
 
 	instance := &Application{
+		Dashboard:        dashboardService,
+		Certificates:     sslService,
 		Config:           cfg,
 		DB:               db,
 		Fiber:            app,
@@ -368,6 +449,107 @@ func isDatabaseUIProxyPath(path string) bool {
 		(parts[5] == "adminer" || parts[5] == "postgres-adminer")
 }
 
+// Reject unsupported writes before handlers can partially change SQLite and
+// then fail on a privileged filesystem operation. Never retry them as root.
+func separatedOperations(c *fiber.Ctx) error {
+	path := strings.TrimRight(strings.ToLower(c.Path()), "/")
+	if strings.HasSuffix(path, "/elfinder") && (c.Method() == fiber.MethodGet || c.Method() == fiber.MethodPost) {
+		return c.Next()
+	}
+	if c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead || isDatabaseUIProxyPath(path) {
+		return c.Next()
+	}
+	if c.Method() == fiber.MethodPost && (path == "/updates/install" || path == "/settings/general" || path == "/settings/runtime-versions/php/repository") {
+		return c.Next()
+	}
+	parts := strings.Split(path, "/")
+	if c.Method() == fiber.MethodPost && len(parts) == 4 && (parts[1] == "websites" || parts[1] == "apps") && parts[3] == "delete" {
+		return c.Next()
+	}
+	if c.Method() == fiber.MethodPost && len(parts) >= 3 && parts[1] == "apps" && (len(parts) == 3 && parts[2] != "" || len(parts) == 5 && parts[3] == "manage" && parts[4] == "runtime-settings") {
+		return c.Next()
+	}
+	if c.Method() == fiber.MethodPost && len(parts) >= 3 && parts[1] == "websites" {
+		if len(parts) == 3 && parts[2] != "" || len(parts) == 4 && parts[3] == "toggle" {
+			return c.Next()
+		}
+		if len(parts) == 5 && parts[3] == "manage" {
+			switch parts[4] {
+			case "vhost", "varnish", "php-settings", "upload-limit", "platform-runtime", "delete-app":
+				return c.Next()
+			}
+		}
+	}
+	if c.Method() == fiber.MethodPost && len(parts) >= 6 && parts[1] == "websites" && parts[3] == "manage" && parts[4] == "security" {
+		switch parts[5] {
+		case "ip-block", "bot-block":
+			if len(parts) == 6 || len(parts) == 8 && parts[6] != "" && parts[7] == "delete" {
+				return c.Next()
+			}
+		case "basic-auth", "cloudflare":
+			if len(parts) == 6 {
+				return c.Next()
+			}
+		}
+	}
+	if c.Method() == fiber.MethodPost && len(parts) == 5 && parts[1] == "settings" && parts[2] == "runtime-versions" && (parts[4] == "add" || parts[4] == "remove" || parts[4] == "default" && parts[3] != "python") {
+		switch parts[3] {
+		case "node", "python", "go", "php":
+			return c.Next()
+		}
+	}
+	if c.Method() == fiber.MethodPost && len(parts) >= 6 && (parts[1] == "websites" || parts[1] == "apps") && parts[3] == "manage" && parts[4] == "ssl" {
+		if len(parts) == 6 && (parts[5] == "letsencrypt" || parts[5] == "import" || parts[5] == "self-signed") || len(parts) == 7 && parts[1] == "websites" && (parts[6] == "renew" || parts[6] == "delete") {
+			return c.Next()
+		}
+	}
+	if c.Method() == fiber.MethodPost && (path == "/platforms" || len(parts) == 5 && parts[1] == "websites" && parts[3] == "manage" && parts[4] == "create-app") {
+		return c.Next()
+	}
+	if c.Method() == fiber.MethodPost && len(parts) >= 5 && (parts[1] == "websites" || parts[1] == "apps") && parts[3] == "manage" && parts[4] == "domain" && (len(parts) == 5 || len(parts) == 7 && parts[5] != "" && parts[6] == "delete") {
+		return c.Next()
+	}
+	if c.Method() == fiber.MethodPost && len(parts) >= 5 && (parts[1] == "websites" || parts[1] == "apps") && parts[3] == "manage" && parts[4] == "site-user" {
+		if len(parts) == 5 || len(parts) == 6 && parts[1] == "websites" && parts[5] == "password" || len(parts) == 7 && parts[5] != "" && (parts[6] == "delete" || parts[6] == "password") {
+			return c.Next()
+		}
+	}
+	if len(parts) == 6 && parts[1] == "platforms" && parts[3] == "manage" && parts[4] == "ops" && (parts[5] == "restore" || parts[5] == "repair" || parts[5] == "deploy" || parts[5] == "deploy-config" || parts[5] == "health" || parts[5] == "runtime-restart" || parts[5] == "backup") {
+		return c.Next()
+	}
+	if len(parts) >= 3 && parts[1] == "settings" && parts[2] == "firewall" && (len(parts) <= 4 || (len(parts) == 5 && parts[4] == "delete")) {
+		return c.Next()
+	}
+	if len(parts) >= 5 && (parts[1] == "websites" || parts[1] == "apps") && parts[3] == "manage" && (parts[4] == "database" || parts[4] == "redis" || parts[4] == "ftp-users") && (len(parts) == 5 || (len(parts) == 7 && (parts[6] == "delete" || parts[6] == "password"))) {
+		return c.Next()
+	}
+	if len(parts) >= 5 && parts[1] == "websites" && parts[3] == "manage" && parts[4] == "cron-jobs" && (len(parts) == 5 || (len(parts) == 7 && parts[6] == "delete")) {
+		return c.Next()
+	}
+	if len(parts) == 5 && parts[1] == "apps" && parts[3] == "actions" {
+		return c.Next()
+	}
+	switch path {
+	case "/profile", "/settings/users", "/settings/security", "/settings/security/database-access", "/settings/security/factor-policy", "/settings/services/expand", "/updates/check", "/services":
+		return c.Next()
+	}
+	for _, prefix := range []string{"/profile/", "/services/", "/settings/users/"} {
+		if strings.HasPrefix(path, prefix) {
+			return c.Next()
+		}
+	}
+	return fiber.NewError(fiber.StatusNotImplemented, "This operation is unavailable through the host worker")
+}
+
+// The matched route excludes query parameters and session identifiers.
+// Keep the real path for unmatched requests, without the query string.
+func panelLogRequest(c *fiber.Ctx) string {
+	if route := c.Route(); route != nil && route.Path != "" && route.Path != "/" {
+		return route.Path
+	}
+	return c.Path()
+}
+
 func panelAccessLogger(cfg *config.Config) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		start := time.Now()
@@ -383,14 +565,14 @@ func panelAccessLogger(cfg *config.Config) fiber.Handler {
 		}
 		line := fmt.Sprintf(
 			"%s %s %s %q %d %d %s %q %q %s\n",
-			start.Format(time.RFC3339),
+			start.In(utils.PanelLocation()).Format(time.RFC3339),
 			c.IP(),
 			reqID,
-			c.Method()+" "+c.OriginalURL()+" "+c.Protocol(),
+			c.Method()+" "+panelLogRequest(c)+" "+c.Protocol(),
 			status,
 			len(c.Response().Body()),
 			duration.Round(time.Millisecond),
-			c.Get(fiber.HeaderReferer),
+			"-", // Referrers can include database queries and one-time tokens.
 			c.Get(fiber.HeaderUserAgent),
 			c.Get("X-Forwarded-For"),
 		)
@@ -435,7 +617,7 @@ func writePanelLogLine(cfg *config.Config, name, line string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return
 	}
@@ -449,20 +631,51 @@ func panelLogPath(cfg *config.Config, name string) string {
 		return ""
 	}
 	root := strings.TrimSpace(cfg.Paths.LogRoot)
+	if cfg.App.Separated {
+		root = filepath.Join(cfg.Paths.LogRoot, "controller")
+	}
 	if root == "" {
 		root = filepath.Join(cfg.Paths.StorageRoot, "logs")
 	}
 	return filepath.Join(root, "panel", name)
 }
 
+func panelTransport(cfg *config.Config) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if cfg.Security.CheckProxy {
+			// Only the configured proxy's canonical protocol and client address
+			// are used. Managed nginx overwrites these two headers.
+			for _, name := range []string{"X-Forwarded-Protocol", "X-Forwarded-Ssl", "X-Url-Scheme"} {
+				c.Request().Header.Del(name)
+			}
+			if !c.IsProxyTrusted() || !strings.EqualFold(c.Get("X-Forwarded-Proto"), "https") {
+				c.Request().Header.Del("X-Forwarded-Proto")
+			}
+			if !c.IsProxyTrusted() || net.ParseIP(c.Get("X-Real-IP")) == nil {
+				c.Request().Header.Del("X-Real-IP")
+			}
+		}
+		if cfg.Security.RequireHTTPS && !strings.EqualFold(c.Protocol(), "https") {
+			if c.Method() == "GET" && c.Path() == "/robots.txt" && c.Context().RemoteIP().IsLoopback() {
+				return c.SendString("User-agent: *\nDisallow: /\n")
+			}
+			return c.Status(fiber.StatusForbidden).SendString("HTTPS is required. Open the secure panel URL.")
+		}
+		return c.Next()
+	}
+}
+
 func secureCookiesForRequest(cfg *config.Config, c *fiber.Ctx) bool {
+	if cfg.Security.RequireHTTPS {
+		return true
+	}
 	switch strings.ToLower(strings.TrimSpace(cfg.Security.SessionSecureCookies)) {
 	case "true":
 		return true
 	case "false":
 		return false
 	default:
-		return strings.EqualFold(c.Protocol(), "https") || strings.EqualFold(c.Get("X-Forwarded-Proto"), "https")
+		return strings.EqualFold(c.Protocol(), "https")
 	}
 }
 
@@ -496,38 +709,10 @@ func panelRobotsBlocked(settings *services.SettingsService) bool {
 	return value == "" || strings.EqualFold(value, "true") || value == "1" || strings.EqualFold(value, "on")
 }
 
-func panelSetting(settings *services.SettingsService, key string) string {
-	if settings == nil {
-		return ""
-	}
-	value, err := settings.Get(key)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(value)
-}
-
-func panelSettingBool(settings *services.SettingsService, key string, fallback bool) bool {
-	value := panelSetting(settings, key)
-	if value == "" {
-		return fallback
-	}
-	return strings.EqualFold(value, "true") || value == "1" || strings.EqualFold(value, "on")
-}
-
-func panelSettingInt(settings *services.SettingsService, key string, fallback int) int {
-	value := panelSetting(settings, key)
-	n, err := strconv.Atoi(value)
-	if err != nil || n < 1 {
-		return fallback
-	}
-	return n
-}
-
-func enforcePanelSecurity(c *fiber.Ctx, settings *services.SettingsService, limiter *panelRateLimiter) error {
+func enforcePanelSecurity(c *fiber.Ctx, settings map[string]string, limiter *panelRateLimiter) error {
 	clientIP := c.IP()
-	allowlist := panelSetting(settings, "panel_ip_allowlist")
-	denylist := panelSetting(settings, "panel_ip_denylist")
+	allowlist := settings["panel_ip_allowlist"]
+	denylist := settings["panel_ip_denylist"]
 	if denylist != "" && panelIPMatchesList(clientIP, denylist) {
 		return c.Status(fiber.StatusForbidden).SendString("Panel access denied from this IP.")
 	}
@@ -536,15 +721,20 @@ func enforcePanelSecurity(c *fiber.Ctx, settings *services.SettingsService, limi
 	}
 
 	userAgent := strings.ToLower(strings.TrimSpace(c.Get("User-Agent")))
-	for _, item := range strings.Split(panelSetting(settings, "panel_user_agent_denylist"), "\n") {
+	for _, item := range strings.Split(settings["panel_user_agent_denylist"], "\n") {
 		item = strings.ToLower(strings.TrimSpace(item))
 		if item != "" && strings.Contains(userAgent, item) {
 			return c.Status(fiber.StatusForbidden).SendString("Panel access denied for this user agent.")
 		}
 	}
 
-	if limiter != nil && panelSettingBool(settings, "panel_rate_limit_enabled", true) && !strings.HasPrefix(c.Path(), "/assets/") {
-		limit := panelSettingInt(settings, "panel_rate_limit_per_min", 300)
+	enabled, e := strconv.ParseBool(settings["panel_rate_limit_enabled"])
+	limit, err := strconv.Atoi(settings["panel_rate_limit_per_min"])
+	if e != nil || err != nil || limit < 1 {
+		return fiber.NewError(503, "Invalid rate limit policy")
+	}
+	if limiter != nil && enabled && !strings.HasPrefix(c.Path(), "/assets/") {
+
 		if !limiter.allow(clientIP, limit, time.Now()) {
 			c.Set("Retry-After", "60")
 			return c.Status(fiber.StatusTooManyRequests).SendString("Too many panel requests. Please try again shortly.")
@@ -589,12 +779,18 @@ func (l *panelRateLimiter) allow(key string, limit int, now time.Time) bool {
 	if l.buckets == nil {
 		l.buckets = map[string]panelRateBucket{}
 	}
-	for itemKey, bucket := range l.buckets {
-		if now.After(bucket.ResetAt.Add(time.Minute)) {
-			delete(l.buckets, itemKey)
+	if !now.Before(l.nextSweep) {
+		l.nextSweep = now.Add(time.Minute)
+		for itemKey, bucket := range l.buckets {
+			if now.After(bucket.ResetAt.Add(time.Minute)) {
+				delete(l.buckets, itemKey)
+			}
 		}
 	}
-	bucket := l.buckets[key]
+	bucket, ok := l.buckets[key]
+	if !ok && len(l.buckets) >= 65536 {
+		return false
+	}
 	if bucket.ResetAt.IsZero() || !now.Before(bucket.ResetAt) {
 		bucket = panelRateBucket{ResetAt: now.Add(time.Minute)}
 	}
@@ -614,21 +810,29 @@ func (a *Application) registerRoutes() {
 	})
 
 	app.Get("/setup", a.AuthHandler.SetupPage)
-	app.Post("/setup", a.AuthHandler.SetupCreate)
+	app.Post("/setup", middleware.LoginRateLimit(10), guardHostChanges(a.Config.Database.SQLitePath), a.AuthHandler.SetupCreate)
 	app.Get("/login", a.AuthHandler.LoginPage)
 	app.Get("/login/captcha", a.AuthHandler.LoginCaptcha)
-	app.Post("/login", middleware.LoginRateLimit(a.Config.Security.LoginRateLimitPerMin), a.AuthHandler.Login)
+	app.Post("/login", middleware.LoginRateLimit(a.Config.Security.LoginRateLimitPerMin), middleware.AccountRateLimit(a.Config.Security.LoginRateLimitPerMin), a.AuthHandler.Login)
 	app.Post("/logout", a.AuthHandler.Logout)
 	app.Post("/theme", a.AuthHandler.ThemeSwitch)
 
-	secured := app.Group("", middleware.AuthRequired(a.Sessions), middleware.PlatformAccess(a.Sessions, a.Repos.UserPlatformAccess))
+	secured := app.Group("", middleware.AuthRequired(a.Sessions), a.AuthHandler.RequireFactor, middleware.PlatformAccess(a.Sessions, a.Repos.UserPlatformAccess), guardHostChanges(a.Config.Database.SQLitePath), a.jobScope)
+	if a.Config.App.Separated {
+		secured.Use(separatedOperations)
+	}
 	adminOnly := middleware.AdminOnly(a.Sessions)
 	provisioningAllowed := middleware.ProvisioningAllowed(a.Sessions)
 	secured.Get("/", a.DashboardHandler.Index)
+	secured.Get("/settings/jobs", adminOnly, a.recentJobs)
 	secured.Get("/dashboard/live", a.DashboardHandler.Live)
 	secured.Get("/dashboard/history", a.DashboardHandler.History)
 	secured.Get("/profile", a.AuthHandler.ProfilePage)
 	secured.Post("/profile", a.AuthHandler.ProfileUpdate)
+	secured.Get("/profile/database-approval", a.AuthHandler.DatabaseApproval)
+	secured.Post("/profile/database-approval", middleware.LoginRateLimit(10), a.AuthHandler.DatabaseApproval)
+	secured.Post("/profile/factor/:action", middleware.LoginRateLimit(10), a.AuthHandler.Factor)
+	secured.Post("/profile/sessions/:session/revoke", a.AuthHandler.RevokeSession)
 	secured.Get("/profile/password", a.AuthHandler.PasswordPage)
 	secured.Post("/profile/password", a.AuthHandler.PasswordUpdate)
 	secured.Post("/profile/theme", a.AuthHandler.ThemeUpdate)
@@ -640,20 +844,27 @@ func (a *Application) registerRoutes() {
 	secured.Post("/websites/:id/manage/database", a.WebsiteHandler.ManageCreateDatabase)
 	secured.Post("/websites/:id/manage/database/:dbid/delete", a.WebsiteHandler.ManageDeleteDatabase)
 	secured.Post("/websites/:id/manage/database/:dbid/password", a.WebsiteHandler.ManageUpdateDatabasePassword)
-	secured.All("/websites/:id/manage/database/:dbid/adminer*", a.WebsiteHandler.ManageAdminerDB)
-	secured.All("/websites/:id/manage/database/:dbid/postgres-adminer*", a.WebsiteHandler.ManageOpenPostgresGUI)
+	secured.All("/websites/:id/manage/database/:dbid/adminer*", handlers.RequireDatabaseTool(a.SettingsService, a.Sessions, "mariadb"), a.WebsiteHandler.ManageAdminerDB)
+	secured.All("/websites/:id/manage/database/:dbid/postgres-adminer*", handlers.RequireDatabaseTool(a.SettingsService, a.Sessions, "postgres"), a.WebsiteHandler.ManageOpenPostgresGUI)
 	secured.Post("/websites/:id/manage/site-user", a.WebsiteHandler.ManageCreateSiteUser)
 	secured.Post("/websites/:id/manage/site-user/password", a.WebsiteHandler.ManageResetSiteUserPassword)
 	secured.Post("/websites/:id/manage/site-user/:uid/password", a.WebsiteHandler.ManageResetSiteUserPasswordByUID)
 	secured.Post("/websites/:id/manage/site-user/:uid/delete", a.WebsiteHandler.ManageDeleteSiteUser)
-	secured.Post("/websites/:id/manage/domain", a.WebsiteHandler.ManageAddDomain)
+	if a.Config.App.Separated {
+		for _, prefix := range []string{"/websites", "/apps"} {
+			secured.Post(prefix+"/:id/manage/domain", a.WebsiteHandler.ManageAlias)
+			secured.Post(prefix+"/:id/manage/domain/:domainid/delete", a.WebsiteHandler.ManageAlias)
+		}
+	} else {
+		secured.Post("/websites/:id/manage/domain", a.WebsiteHandler.ManageAddDomain)
+	}
 	secured.Post("/websites/:id/manage/ssl/letsencrypt", a.WebsiteHandler.ManageSSLLetsEncrypt)
 	secured.Post("/websites/:id/manage/ssl/import", a.WebsiteHandler.ManageSSLImport)
 	secured.Post("/websites/:id/manage/ssl/self-signed", a.WebsiteHandler.ManageSSLSelfSigned)
 	secured.Post("/websites/:id/manage/ssl/:cid/renew", a.WebsiteHandler.ManageRenewSSL)
 	secured.Post("/websites/:id/manage/ssl/:cid/delete", a.WebsiteHandler.ManageDeleteSSL)
 	secured.Post("/websites/:id/manage/redis", a.WebsiteHandler.ManageCreateRedis)
-	secured.Get("/websites/:id/manage/redis/:rid/info", a.WebsiteHandler.ManageRedisInfo)
+	secured.Get("/websites/:id/manage/redis/:rid/info", handlers.RequireDatabaseTool(a.SettingsService, a.Sessions, "redis"), a.WebsiteHandler.ManageRedisInfo)
 	secured.Post("/websites/:id/manage/redis/:rid/password", a.WebsiteHandler.ManageUpdateRedisPassword)
 	secured.Post("/websites/:id/manage/redis/:rid/delete", a.WebsiteHandler.ManageDeleteRedis)
 	secured.Post("/websites/:id/manage/vhost", adminOnly, a.WebsiteHandler.ManageSaveVhost)
@@ -712,12 +923,12 @@ func (a *Application) registerRoutes() {
 	secured.Post("/apps/:id/manage/database", a.AppHandler.ManageCreateDatabase)
 	secured.Post("/apps/:id/manage/database/:dbid/delete", a.AppHandler.ManageDeleteDatabase)
 	secured.Post("/apps/:id/manage/database/:dbid/password", a.AppHandler.ManageUpdateDatabasePassword)
-	secured.All("/apps/:id/manage/database/:dbid/adminer*", a.AppHandler.ManageAdminerDB)
-	secured.All("/apps/:id/manage/database/:dbid/postgres-adminer*", a.AppHandler.ManageOpenPostgresGUI)
+	secured.All("/apps/:id/manage/database/:dbid/adminer*", handlers.RequireDatabaseTool(a.SettingsService, a.Sessions, "mariadb"), a.AppHandler.ManageAdminerDB)
+	secured.All("/apps/:id/manage/database/:dbid/postgres-adminer*", handlers.RequireDatabaseTool(a.SettingsService, a.Sessions, "postgres"), a.AppHandler.ManageOpenPostgresGUI)
 	secured.Get("/apps/:id/manage/log-files", a.AppHandler.LogFiles)
 	secured.Get("/apps/:id/manage/log-content", a.AppHandler.LogContent)
 	secured.Post("/apps/:id/manage/redis", a.AppHandler.ManageCreateRedis)
-	secured.Get("/apps/:id/manage/redis/:rid/info", a.AppHandler.ManageRedisInfo)
+	secured.Get("/apps/:id/manage/redis/:rid/info", handlers.RequireDatabaseTool(a.SettingsService, a.Sessions, "redis"), a.AppHandler.ManageRedisInfo)
 	secured.Post("/apps/:id/manage/redis/:rid/password", a.AppHandler.ManageUpdateRedisPassword)
 	secured.Post("/apps/:id/manage/redis/:rid/delete", a.AppHandler.ManageDeleteRedis)
 	secured.Post("/apps/:id/manage/site-user", a.AppHandler.ManageCreateSiteUser)
@@ -741,6 +952,9 @@ func (a *Application) registerRoutes() {
 	secured.Get("/settings", adminOnly, a.SettingsHandler.Index)
 	secured.Post("/settings", adminOnly, a.SettingsHandler.Update)
 	secured.Post("/settings/general", adminOnly, a.SettingsHandler.UpdateGeneral)
+	secured.Post("/settings/services/expand", adminOnly, a.SettingsHandler.ExpandProfile)
+	secured.Post("/settings/security/factor-policy", adminOnly, a.SettingsHandler.UpdateFactorPolicy)
+	secured.Post("/settings/security/database-access", adminOnly, a.SettingsHandler.UpdateDatabaseAccess)
 	secured.Post("/settings/security", adminOnly, a.SettingsHandler.UpdateSecurity)
 	secured.Get("/settings/panel-logs/:name", adminOnly, a.SettingsHandler.PanelLog)
 	secured.Post("/settings/users", adminOnly, a.SettingsHandler.UsersCreate)

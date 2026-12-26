@@ -1,0 +1,91 @@
+# DeployCP local changes and rollout checklist
+
+See the [v1.2 systemd and recovery report](v1.2-systemd-readiness.md) for the fresh systemd installation. Earlier phases and measurements below are historical v1 results.
+
+## Installation profiles
+
+| Profile | Requested components on a fresh host |
+| --- | --- |
+| Minimal | Panel, SQLite, Nginx, TLS tools and base host safeguards including cron, firewall tools, fail2ban and logrotate |
+| Standard | Minimal plus PHP-FPM, PHP database tools and MariaDB. Default for new installs |
+| Full | Standard plus PostgreSQL, Redis, ProFTPD with required TLS and Varnish |
+| Custom | Minimal plus selected components from `php,mariadb,postgres,redis,ftp,varnish` |
+
+System packages may bring additional dependencies, including database clients. Minimal can use an upstream service or serve static content. The optional managed SQL browser needs PHP CLI and its drivers. Site runtimes must be installed before selection. On a fresh host, choose **one** of these examples from a verified extracted release that includes profile support.
+
+```bash
+sudo DEPLOYCP_PROFILE=minimal bash scripts/linux/install.sh
+sudo DEPLOYCP_PROFILE=standard bash scripts/linux/install.sh
+sudo DEPLOYCP_PROFILE=custom DEPLOYCP_COMPONENTS=php,postgres bash scripts/linux/install.sh
+```
+
+The matching remote bootstrap also accepts `--profile minimal`. The fresh installer refuses an existing environment file. On installed servers use the panel updater for release changes. Servers without a recorded profile appear as Custom.
+
+### Expanding after months of use
+
+1. On a managed Linux server, sign in as a panel administrator. Open Settings → Services. Pick Standard, Full or a single optional component and choose **Preview additions**. You can go directly from Minimal to Full. The operation requires systemd, root execution and service management enabled.
+2. Review the missing services, package repositories, available memory, disk, ports, existing data directories and listening interfaces. Back up first and choose a maintenance window. Full adds FTP and caching services that may need network restrictions. No user or site data conversion is required.
+3. Choose **Install missing services** and confirm. The panel rechecks inventory and runs a locked background job. It skips existing units, including inactive or disabled ones. No downgrade, removal or automatic reconfiguration of existing projects is requested. Distribution dependencies and maintainer scripts can restart or modify services.
+4. Refresh for the result. Verify service health, PHP extensions, database clients, the FTP configuration and Varnish integration as applicable. Confirm existing sites still work. The last successful target is recorded in SQLite. The environment retains the original install profile.
+5. On failure read `/var/log/deploycp/controller/profile-install.log` before retrying. Package changes can be partial and are outside panel rollback. Check disabled or partially installed units manually. A new preview detects unit presence, which alone does not establish service health.
+
+### Runtime controls
+
+Use the linked runtime settings for a systemd application. The CPU limit is a whole percentage, with 100 equivalent to one core and 150 to one and a half. Zero leaves the unit without a DeployCP CPU quota. The old memory controls still use MemoryMax or the PM2 memory restart threshold. Saving runtime changes can restart an enabled service. Quotas cover processes in the managed service cgroup. There is no new limit on shared PHP pools, external daemons or existing apps by default.
+
+## Changes and evidence by phase
+
+| Phase | Existing behavior and local changes | Verification and outstanding checks |
+| --- | --- | --- |
+| 1. Upgrade safety | Replaced repeated startup conversion with ordered transactional migrations. Added operation locks, read-only inventory, repair preview and a persistent rollback journal. | Tested v1.1.10 data, disabled runtime and port, credentials, manual Nginx edits, failed restart, interruption, damaged backup rejection, WAL and lock conflicts. Repeated upgrade and failed restart with real Debian systemd. Rehearse on copies of other installed releases. |
+| 2. Access | Extended panel authentication, captcha and CSRF with optional TOTP, recovery codes, session revocation, setup token, login limits, proxy controls and per-tool permissions. | Route tests cover fresh and existing defaults, factor replay, revocation and denied database requests. A v1.1.10 session survived a real restart. Test each proxy chain and other supported releases. |
+| 3. Process and file security | Kept existing site users and restricted transfers. Added dedicated helper identity on fresh Linux installs, scoped helper proofs, command redaction and bounded archive extraction. | Real MariaDB and PostgreSQL helper tests checked UID and groups. New default installs protect root-run files and secrets through an update. Fresh root-managed Linux installs separate the public listener and run app setup and Git as the site owner. The default supervisor still runs privileged handlers. The [separated controller](separated-panel.md) supports a limited set of host actions in isolated tests. Full host operation coverage, key rotation, comprehensive tenant isolation and an independent security review remain open. |
+| 4. Service selection | Added optional profiles and dashboard expansion to existing runtime and service management. | All four installer paths and expansion, failure and retry passed in offline Debian fixtures with simulated package and service managers. Debian 12 ARM64 also passed real Minimal, Standard and Full installation and expansion checks. Other distributions still need testing. |
+| 5. Resource use | Reused idle sampling and runtime memory controls. Added shared live metrics, pause on hidden pages, a 2 MiB log read bound, CPU quotas and race-safe panel time conversion. | Unit and browser checks passed. A test unit exposed the expected cgroup limits. The [isolated load rehearsal](systemd-lab.md#phase-18--sustained-load) covers a five-minute web workload. Longer soaks and write-heavy workloads remain open. The [separated Full panel idle test](systemd-lab.md#phase-15--full-panel-idle-memory) peaked at 54.12 MB RSS after both SQL tools were used and their PHP helper went idle. The whole guest used 617.3 MiB on average. Database and web server settings were preserved. |
+| 6. Recovery | Kept per-platform file, SQL and Redis backup flows. Added checked SQLite snapshots, optional scheduled local SQL dumps, safer archive handling and an optional encrypted restic copy. | Restored known rows into separate MariaDB and PostgreSQL databases. Tested local restic data verification, exact archive recovery, failed credentials and overwrite refusal. Also tested loopback SFTP, a local S3 emulator and a second guest. Real providers, immutable storage and a full host rebuild still require rehearsal. |
+| 7. Operator interface | Added security and backup status, sessions, factor enrollment, database policy, profile additions and app CPU limits to existing screens. | Inspected test-rendered pages at 390 and 1240 pixels in Chrome. Existing platform health and alert features remain. Host archive recovery uses the command line. |
+| 8. Release quality | Added release checks, dependency patches, benchmarks, a scoped CycloneDX inventory and optional signed checksums. | Tested signature acceptance and tamper rejection with a temporary key. Hosted CI, production keys, ARMv7 and native AMD64 and Graviton hardware still need validation. |
+
+## Measurements
+
+An isolated Linux ARM64 container ran the panel in dry-run mode with a populated SQLite fixture, a five-second warm-up and 13 samples over 65 seconds. The baseline v1.1.10 process used 33,872–34,364 KiB RSS and 25 CPU ticks. The final local build used 27,236–28,040 KiB RSS and 15 ticks. At 100 ticks per second that is roughly 0.38% and 0.23% of one core. These short single runs exclude hosted traffic, databases, PHP workers and other host services.
+
+Sample Linux ARM64 microbenchmarks measured 25–37 µs to check a current schema, 7–11 µs and about 20 KB allocated for a log tail, and 66–72 ns for a cached live sample. The cache benchmark excludes HTTP, rendering and fresh metric collection. See [full guest measurements](systemd-lab.md#resource-measurements) for separate idle server results. The offline workload is limited to fixture traffic. Comparisons with other panels remain open.
+
+## Reproducing the checks
+
+Use Go with CGO and a C compiler. The macOS run used Go 1.26.12. Offline Linux containers used Go 1.25.14. The Go advisory scan on macOS reported 46 reachable findings before dependency and toolchain updates and zero afterwards, with five package and three module findings outside detected call paths. Repeat on the intended release toolchain and architecture. This scan does not evaluate PHP, browser libraries or OS packages.
+
+```bash
+go mod verify
+go test -race -count=1 ./...
+go vet ./...
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+go test ./internal/bootstrap ./internal/utils ./internal/services -run '^$' -bench 'Benchmark(SchemaCurrent|TailLargeLog|DashboardCachedLive)' -benchmem -benchtime=500ms
+for file in scripts/linux/*.sh tests/*.sh; do bash -n "$file" || exit 1; done
+bash tests/profiles.sh
+```
+
+To run the Linux Docker integration suite locally, install Node.js 22 with npm, populate the Go module cache with `go mod download` and run `bash tests/isolated-linux.sh` from the checkout. The harness builds the browser assets from the lockfile, creates a temporary source copy and vendors Go modules offline. Frontend and Debian image preparation can download packages. Test containers use no network or host mounts. Use a local Docker engine on ARM64 or AMD64. The [systemd VM](systemd-lab.md) remains a separate check for real service activation and combined file and data restore.
+
+The following container fixtures write system paths, start processes and create users or databases. The separate [systemd VM fixture](systemd-lab.md) requires disposable full guests. Use a separate disposable Debian container for each with no host mounts, no production credentials and no external network. Preinstall dependencies and vendor Go modules before isolation. The Linux ARM64 suite ran natively in Docker. Linux AMD64 used a CGO cross-build and QEMU user emulation for the initial self-test and Go tests. Both Linux architectures passed again in Go 1.26.12 containers, with AMD64 emulated.
+
+| Fixture | Extra setup in the disposable container |
+| --- | --- |
+| `tests/upgrade-linux.sh` | See the [upgrade runbook](upgrade-recovery.md). Use both v1.2 binaries. |
+| `tests/install-linux.sh minimal` | Build `./deploycp`, include frontend, scripts and bundled Adminer. Repeat in a clean container for each profile. Use the same base tools as the upgrade test. |
+| `tests/site-process-linux.sh` | Set `DEPLOYCP_DISPOSABLE_OWNER_TEST=1` in a networkless Go build container with git, passwd and util-linux. |
+| `tests/profile-dashboard-linux.sh` | Use `DEPLOYCP_DISPOSABLE_TEST=1`. The script writes temporary package and systemctl shims. |
+| `tests/snapshot-linux.sh` | Same setup as the upgrade test. Exercises SQLite credentials, lock ownership and failure handling. |
+| `tests/adminer-linux.sh` | Use `DEPLOYCP_DISPOSABLE_DB_TEST=1`, a clean Go build environment, the installer dependencies, PHP CLI with both drivers and MariaDB and PostgreSQL servers and clients. The installer creates the database UI account. |
+| `tests/restore-lab.sh` | Use `DEPLOYCP_RESTORE_LAB=1` in a clean Go container with database servers, clients and Redis. See the [VM instructions](v1.2-validation.md#phase-57-recovery-tests) for combined recovery. |
+| `tests/recovery-linux.sh` | Install restic, SQLite, OpenSSL, tar and util-linux. |
+| `tests/signatures-linux.sh` | Provide OpenSSL and tar. Downloads use local fixture files. |
+
+For installation, profile expansion, snapshot, update, recovery and signature checks set `DEPLOYCP_DISPOSABLE_TEST=1` inside the container and invoke each with Bash. Keep the [panel security guide](panel-security.md) and [recovery runbook](upgrade-recovery.md) with the release.
+
+## Before any client rollout
+
+1. On disposable full-system machines, test clean installations, upgrades, interruption and recovery with the intended OS, real package manager and systemd. Compare accounts, login, custom configuration, SSL, cron, SSH/SFTP/FTP, disabled services, app ports, service identities and site responses before and after.
+2. Restore a complete independent backup on a fresh host and test both architecture directions. Rebuild platform binaries and test real PHP, WordPress, Go, Python, Node.js and static sites, including database writes.
+3. Validate the release toolchain and signed artifact through the release process. Test trusted-key distribution and rollback before offering dashboard updates. Obtain explicit approval before any push, release or deployment.

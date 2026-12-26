@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Only execute archives built from this local source tree in an isolated runner.
+set -euo pipefail
+
+archive=${1:?provide the locally built archive}
+target=${2:?provide amd64, arm64 or armv7}
+case "$target" in
+  amd64) machine=x86_64; triple=x86_64-linux-gnu ;;
+  arm64) machine=aarch64; triple=aarch64-linux-gnu ;;
+  armv7) machine=arm; triple=arm-linux-gnueabihf ;;
+  *) exit 2 ;;
+esac
+runner=()
+case "$(uname -s)-$(uname -m):$target" in
+  Linux-x86_64:amd64|Linux-aarch64:arm64|Linux-armv7l:armv7) ;;
+  *)
+    emulator=$(command -v "qemu-$machine" || command -v "qemu-$machine-static") || {
+      echo "Install qemu-user to test $target on this host" >&2
+      exit 1
+    }
+    runner=("$emulator" -L "/usr/$triple")
+    ;;
+esac
+
+dir=$(mktemp -d)
+trap 'rm -rf -- "$dir"' EXIT
+tar -xzf "$archive" -C "$dir"
+cd "$dir/$(basename "$archive" .tar.gz)"
+for file in .env.example scripts/linux/install.sh scripts/linux/install-remote.sh scripts/linux/update.sh scripts/linux/layout.sh \
+            scripts/linux/{recovery-public.pem,deploycp-channel.json} \
+            scripts/linux/check-backup.sh frontend/assets/vendor/packages.json frontend/templates/platform_deploy.jet.html \
+            frontend/assets/vendor/{utilities.css,jquery.min.js,chart.umd.min.js,lucide.min.js,notyf.min.js,notyf.min.css} \
+            frontend/assets/vendor/vs/{loader.js,editor/editor.main.js,editor/editor.main.css,base/worker/workerMain.js} \
+            readme.md docs/{index,install,operations,troubleshooting}.html docs/{app.js,styles.css} \
+            docs/{panel-security,separated-panel,upgrade-recovery}.md \
+            assets/adminer/adminer.php frontend/templates/platforms_show.jet.html \
+            frontend/templates/platform_backups.jet.html frontend/assets/css/app.css sbom.cdx.json; do
+  [[ -s $file && ! -L $file ]] || { echo "Invalid release file $file" >&2; exit 1; }
+done
+bash scripts/linux/install-remote.sh --print-public-key | openssl pkey -pubin -noout
+[[ $(timeout 90 "${runner[@]}" ./deploycp-ingress --self-test) == 'deploycp-ingress v1.2.0' ]]
+[[ $(timeout 90 "${runner[@]}" ./deploycp --self-test) == 'deploycp self-test ok' ]]
+for binary in deploycp deploycp-ingress; do
+  label=$(timeout 90 "${runner[@]}" "./$binary" --version)
+  [[ $(basename "$archive") == "deploycp-$label-linux-$target.tar.gz" ]]
+done
+echo "PASS packaged Linux $target ingress, controller and temporary SQLite database"

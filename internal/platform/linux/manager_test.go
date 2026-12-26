@@ -129,6 +129,7 @@ func TestRenderUnitQuotesExecArgsAndEnvironment(t *testing.T) {
 		Environment:   map[string]string{"APP_VALUE": `100% "ok"`},
 		RestartPolicy: "on-failure",
 		MemoryMax:     "512M",
+		CPUQuota:      150,
 	})
 
 	for _, want := range []string{
@@ -140,10 +141,16 @@ func TestRenderUnitQuotesExecArgsAndEnvironment(t *testing.T) {
 		`RestartSec=5`,
 		`KillMode=control-group`,
 		`LimitNOFILE=50000`,
-		`MemoryMax=512M`,
+		`MemoryMax=512M`, `CPUQuota=150%`,
 	} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("unit did not contain %q:\n%s", want, unit)
 		}
+	}
+}
+
+func TestExistingUnitHasNoCPUQuota(t *testing.T) {
+	if strings.Contains(renderUnit(platform.ServiceDefinition{}), "CPUQuota=") {
+		t.Fatal("an unconfigured runtime must not gain a CPU limit")
 	}
 }

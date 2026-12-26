@@ -35,8 +35,8 @@ func TestValidateGitRefNameRejectsUnsafeRefs(t *testing.T) {
 }
 
 func TestGitCommandArgsAddsSafeDirectory(t *testing.T) {
-	got := gitCommandArgs("/home/deploycp/platforms/sites/example/htdocs", "remote", "set-url", "origin", "git@github.com:org/repo.git")
-	want := []string{"-c", "safe.directory=/home/deploycp/platforms/sites/example/htdocs", "remote", "set-url", "origin", "git@github.com:org/repo.git"}
+	got := gitCommandArgs("/home/deploycp-sites/example/htdocs", "remote", "set-url", "origin", "git@github.com:org/repo.git")
+	want := []string{"-c", "safe.directory=/home/deploycp-sites/example/htdocs", "remote", "set-url", "origin", "git@github.com:org/repo.git"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("git args = %#v, want %#v", got, want)
 	}
@@ -225,5 +225,90 @@ func archiveNames(path string) (map[string]bool, error) {
 			return nil, err
 		}
 		names[header.Name] = true
+	}
+}
+
+func TestRestoreNeverWritesThroughExistingLinks(t *testing.T) {
+	for _, kind := range []string{"file", "directory", "hardlink"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			victim := filepath.Join(t.TempDir(), "file")
+			if err := os.WriteFile(victim, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			name := "file"
+			var err error
+			switch kind {
+			case "file":
+				err = os.Symlink(victim, filepath.Join(root, name))
+			case "directory":
+				err = os.Symlink(filepath.Dir(victim), filepath.Join(root, "link"))
+				name = "link/file"
+			case "hardlink":
+				err = os.Link(victim, filepath.Join(root, name))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			archive := filepath.Join(t.TempDir(), "backup.tar.gz")
+			if err := writeTestArchive(archive, name, "restore"); err != nil {
+				t.Fatal(err)
+			}
+			err = extractTarGzSafe(archive, root)
+			if (kind == "hardlink") != (err == nil) {
+				t.Fatalf("unexpected result %s: %v", kind, err)
+			}
+			if data, err := os.ReadFile(victim); err != nil || string(data) != "keep" {
+				t.Fatal("modified linked data")
+			}
+		})
+	}
+}
+func TestBackupSeparatesPrivateMetadataAndRejectsBadTrailer(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), "backup.tar.gz")
+	if err := writeTestArchiveFiles(archive, map[string]string{"htdocs/content": "ok", ".deploycp-backup/manifest.json": "private"}); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	if err := extractTarGzSafe(archive, home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".deploycp-backup")); !os.IsNotExist(err) {
+		t.Fatal("exposed metadata")
+	}
+	fi, err := os.Stat(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(archive, fi.Size()-3); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractBackupMetadata(archive, t.TempDir()); err == nil {
+		t.Fatal("accepted incomplete gzip stream")
+	}
+}
+
+func TestScheduledDatabaseScope(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "dumps")
+	for _, conn := range []models.DatabaseConnection{
+		{Host: "remote.invalid", Database: "example"},
+		{Host: "127.0.0.1", Database: "host=other"},
+		{Host: "::1", Database: "--option"},
+	} {
+		if err := DumpLocalDatabases(t.Context(), "test", []models.DatabaseConnection{conn}, dest); err == nil {
+			t.Fatal("expected rejection")
+		}
+		if _, err := os.Stat(dest); !os.IsNotExist(err) {
+			t.Fatal("partial dumps remain")
+		}
+	}
+	if err := os.Mkdir(dest, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := DumpLocalDatabases(t.Context(), "test", nil, dest); err == nil {
+		t.Fatal("existing directory reused")
+	}
+	if _, err := os.Stat(dest); err != nil {
+		t.Fatal(err)
 	}
 }

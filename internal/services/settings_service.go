@@ -1,25 +1,30 @@
 package services
 
 import (
+	"errors"
 	"fmt"
+	"gorm.io/gorm"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"deploycp/internal/config"
 	"deploycp/internal/models"
 	"deploycp/internal/repositories"
+	"deploycp/internal/utils"
 )
 
 type SettingsService struct {
-	cfg      *config.Config
-	repo     *repositories.SettingRepository
-	userRepo *repositories.UserPreferenceRepository
-	audit    *AuditService
+	profileActive atomic.Bool
+	cfg           *config.Config
+	repo          *repositories.SettingRepository
+	userRepo      *repositories.UserPreferenceRepository
+	audit         *AuditService
 }
 
 type RuntimeVersionState struct {
@@ -134,6 +139,9 @@ func (s *SettingsService) Update(key, value string, actor *uint, ip string) erro
 func (s *SettingsService) Get(key string) (string, error) {
 	value, err := s.repo.Get(key)
 	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", err
+		}
 		defaults := s.Defaults()
 		if def, ok := defaults[key]; ok {
 			return def, nil
@@ -1077,7 +1085,7 @@ func (s *SettingsService) ApplyTimezone(value string) error {
 		return fmt.Errorf("failed to load timezone: %w", err)
 	}
 	_ = os.Setenv("TZ", tz)
-	time.Local = loc
+	utils.SetPanelLocation(loc)
 	return nil
 }
 

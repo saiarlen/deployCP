@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -13,10 +14,13 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -25,6 +29,7 @@ import (
 	"gorm.io/gorm"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
 	"deploycp/internal/repositories"
@@ -62,12 +67,14 @@ type RedisDiagnostics struct {
 }
 
 type DatabaseService struct {
-	cfg       *config.Config
-	dbRepo    *repositories.DatabaseConnectionRepository
-	redisRepo *repositories.RedisConnectionRepository
-	services  *repositories.ManagedServiceRepository
-	adapter   platform.Adapter
-	audit     *AuditService
+	helperMu   sync.Mutex
+	helperIdle helperIdle
+	cfg        *config.Config
+	dbRepo     *repositories.DatabaseConnectionRepository
+	redisRepo  *repositories.RedisConnectionRepository
+	services   *repositories.ManagedServiceRepository
+	adapter    platform.Adapter
+	audit      *AuditService
 }
 
 type adminerTokenPayload struct {
@@ -100,7 +107,7 @@ func (s *DatabaseService) CreateDatabase(in DBConnectionInput, actor *uint, ip s
 	if err := s.provisionManagedDatabase(in); err != nil {
 		return err
 	}
-	encrypted, err := utils.EncryptString(s.cfg.Security.SessionSecret, in.Password)
+	encrypted, err := utils.EncryptString(s.cfg.Security.StorageKey(), in.Password)
 	if err != nil {
 		return err
 	}
@@ -150,7 +157,7 @@ func (s *DatabaseService) CreateRedis(in RedisInput, actor *uint, ip string) err
 	}
 	encrypted := ""
 	if in.Password != "" {
-		enc, err := utils.EncryptString(s.cfg.Security.SessionSecret, in.Password)
+		enc, err := utils.EncryptString(s.cfg.Security.StorageKey(), in.Password)
 		if err != nil {
 			return err
 		}
@@ -246,7 +253,7 @@ func (s *DatabaseService) ReconcileManagedRedis(ctx context.Context, actor *uint
 		}
 		password := ""
 		if strings.TrimSpace(items[i].PasswordEnc) != "" {
-			password, err = utils.DecryptString(s.cfg.Security.SessionSecret, items[i].PasswordEnc)
+			password, err = utils.DecryptString(s.cfg.Security.StorageKey(), items[i].PasswordEnc)
 			if err != nil {
 				return err
 			}
@@ -265,7 +272,7 @@ func (s *DatabaseService) RedisInfo(id uint) (*RedisDiagnostics, error) {
 	}
 	password := ""
 	if item.PasswordEnc != "" {
-		password, err = utils.DecryptString(s.cfg.Security.SessionSecret, item.PasswordEnc)
+		password, err = utils.DecryptString(s.cfg.Security.StorageKey(), item.PasswordEnc)
 		if err != nil {
 			return nil, err
 		}
@@ -290,7 +297,28 @@ func (s *DatabaseService) AdminerURL() string {
 	return s.cfg.Integrations.AdminerURL
 }
 
+// PrepareAdminerFiles is run by the dedicated unit before starting PHP.
+// No database handle, template engine or HTTP application is initialized.
+func PrepareAdminerFiles(cfg *config.Config) error {
+	if cfg.Integrations.AdminerRunAs == "" || os.Geteuid() != 0 {
+		return fmt.Errorf("missing dedicated Adminer identity")
+	}
+	_, err := (&DatabaseService{cfg: cfg}).prepareAdminerHelper()
+	return err
+}
+
 func (s *DatabaseService) EnsureAdminerReady() error {
+	s.helperMu.Lock()
+	defer s.helperMu.Unlock()
+	if s.cfg.App.Separated {
+		if s.cfg.Integrations.AdminerURL != "http://127.0.0.1:8081" {
+			return fmt.Errorf("separated helper requires the managed Adminer URL")
+		}
+		if _, err := hostops.Call(context.Background(), hostops.Request{Operation: "adminer"}, nil); err != nil {
+			return err
+		}
+		return s.ensureLoopbackUIReady(s.cfg.Integrations.AdminerURL, func(int) error { return nil })
+	}
 	if _, _, loopback, err := parseHelperTarget(s.cfg.Integrations.AdminerURL); err == nil && loopback {
 		if _, err := s.prepareAdminerHelper(); err != nil {
 			return err
@@ -337,7 +365,7 @@ func (s *DatabaseService) AdminerProxyLogin(id uint) (url.Values, string, error)
 	if !strings.EqualFold(strings.TrimSpace(item.Engine), "mariadb") {
 		return nil, "", fmt.Errorf("adminer is only for MariaDB connections")
 	}
-	password, err := utils.DecryptString(s.cfg.Security.SessionSecret, item.PasswordEnc)
+	password, err := utils.DecryptString(s.cfg.Security.StorageKey(), item.PasswordEnc)
 	if err != nil {
 		return nil, "", err
 	}
@@ -376,7 +404,7 @@ func (s *DatabaseService) UpdateDatabasePassword(id uint, newPassword string, ac
 	if err := s.changeManagedDatabasePassword(item, newPassword); err != nil {
 		return err
 	}
-	encrypted, err := utils.EncryptString(s.cfg.Security.SessionSecret, newPassword)
+	encrypted, err := utils.EncryptString(s.cfg.Security.StorageKey(), newPassword)
 	if err != nil {
 		return err
 	}
@@ -391,6 +419,9 @@ func (s *DatabaseService) UpdateDatabasePassword(id uint, newPassword string, ac
 func (s *DatabaseService) changeManagedDatabasePassword(item *models.DatabaseConnection, newPassword string) error {
 	if s.cfg.Features.PlatformMode == "dryrun" || item == nil || !isManagedLocalHost(item.Host) {
 		return nil
+	}
+	if s.cfg.App.Separated {
+		return managedSQL("db-password", item.Engine, item.Database, item.Username, newPassword, item.Port)
 	}
 	switch strings.ToLower(strings.TrimSpace(item.Engine)) {
 	case "mariadb":
@@ -479,7 +510,7 @@ func (s *DatabaseService) PostgresAdminerProxyLogin(id uint) (url.Values, string
 	if !strings.EqualFold(strings.TrimSpace(item.Engine), "postgres") {
 		return nil, "", fmt.Errorf("connection is not postgres")
 	}
-	password, err := utils.DecryptString(s.cfg.Security.SessionSecret, item.PasswordEnc)
+	password, err := utils.DecryptString(s.cfg.Security.StorageKey(), item.PasswordEnc)
 	if err != nil {
 		return nil, "", err
 	}
@@ -598,6 +629,23 @@ func parseHelperTarget(baseURL string) (string, int, bool, error) {
 	return net.JoinHostPort(host, portStr), port, loopback, nil
 }
 
+func (s *DatabaseService) adminerIdentity() (*syscall.Credential, error) {
+	name := strings.TrimSpace(s.cfg.Integrations.AdminerRunAs)
+	if name == "" {
+		return nil, nil
+	}
+	account, err := user.Lookup(name)
+	if err != nil {
+		return nil, fmt.Errorf("look up ADMINER_RUN_AS: %w", err)
+	}
+	uid, uidErr := strconv.ParseUint(account.Uid, 10, 32)
+	gid, gidErr := strconv.ParseUint(account.Gid, 10, 32)
+	if uidErr != nil || gidErr != nil || uid == 0 || gid == 0 {
+		return nil, fmt.Errorf("ADMINER_RUN_AS requires a dedicated non-root UID and GID")
+	}
+	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}, nil
+}
+
 func (s *DatabaseService) startAdminerHelper(port int) error {
 	phpBinary := firstExistingPath(
 		"/usr/bin/php8.4",
@@ -619,11 +667,24 @@ func (s *DatabaseService) startAdminerHelper(port int) error {
 	if err != nil {
 		return err
 	}
+	identity, err := s.adminerIdentity()
+	if err != nil {
+		return err
+	}
+	helperRoot, err = filepath.Abs(helperRoot)
+	if err != nil {
+		return err
+	}
 	logFile, err := s.helperLogFile("adminer")
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(phpBinary, "-S", fmt.Sprintf("127.0.0.1:%d", port), "-t", helperRoot)
+	cmd := exec.Command(phpBinary, "-S", fmt.Sprintf("127.0.0.1:%d", port), "-t", helperRoot, filepath.Join(helperRoot, "index.php"))
+	cmd.Dir = helperRoot
+	if identity != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: identity}
+	}
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"}
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	if err := cmd.Start(); err != nil {
@@ -637,7 +698,28 @@ func (s *DatabaseService) startAdminerHelper(port int) error {
 func (s *DatabaseService) prepareAdminerHelper() (string, error) {
 	adminerSource := firstExistingPath(s.adminerSourceCandidates()...)
 	helperRoot := filepath.Join(s.cfg.Paths.StorageRoot, "generated", "adminer-helper")
-	if err := os.MkdirAll(helperRoot, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(helperRoot), 0755); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(helperRoot, 0700); err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(helperRoot)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("invalid Adminer helper directory")
+	}
+	identity, err := s.adminerIdentity()
+	if err != nil {
+		return "", err
+	}
+	dirMode, fileMode := os.FileMode(0700), os.FileMode(0600)
+	if identity != nil {
+		dirMode, fileMode = 0750, 0640
+		if err := os.Lchown(helperRoot, 0, int(identity.Gid)); err != nil {
+			return "", err
+		}
+	}
+	if err := os.Chmod(helperRoot, dirMode); err != nil {
 		return "", err
 	}
 	if adminerSource == "" {
@@ -648,14 +730,24 @@ func (s *DatabaseService) prepareAdminerHelper() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(adminerCopy, src, 0o644); err != nil {
-		return "", err
-	}
-	versionMarker := filepath.Join(helperRoot, "adminer-source.txt")
-	_ = os.WriteFile(versionMarker, []byte("DeployCP bundled Adminer: "+adminerSource+"\n"), 0o644)
-	entrypoint := filepath.Join(helperRoot, "index.php")
-	if err := os.WriteFile(entrypoint, []byte(s.adminerWrapperPHP()), 0o644); err != nil {
-		return "", err
+	for path, body := range map[string][]byte{
+		adminerCopy:                                     src,
+		filepath.Join(helperRoot, "index.php"):          []byte(s.adminerWrapperPHP()),
+		filepath.Join(helperRoot, "adminer-source.txt"): []byte("DeployCP bundled Adminer: " + adminerSource + "\n"),
+	} {
+		if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm() == fileMode && (identity == nil || (fi.Sys().(*syscall.Stat_t).Uid == 0 && fi.Sys().(*syscall.Stat_t).Gid == identity.Gid)) {
+			if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, body) {
+				continue
+			}
+		}
+		if err := utils.WriteFileAtomic(path, body, fileMode); err != nil {
+			return "", err
+		}
+		if identity != nil {
+			if err := os.Lchown(path, 0, int(identity.Gid)); err != nil {
+				return "", err
+			}
+		}
 	}
 	return helperRoot, nil
 }
@@ -663,7 +755,7 @@ func (s *DatabaseService) prepareAdminerHelper() (string, error) {
 func (s *DatabaseService) adminerSourceCandidates() []string {
 	candidates := []string{
 		filepath.Join("assets", "adminer", "adminer.php"),
-		filepath.Join("/home/deploycp/core", "assets", "adminer", "adminer.php"),
+		filepath.Join("/opt/deploycp", "assets", "adminer", "adminer.php"),
 	}
 	if wd, err := os.Getwd(); err == nil && strings.TrimSpace(wd) != "" {
 		candidates = append(candidates, filepath.Join(wd, "assets", "adminer", "adminer.php"))
@@ -689,19 +781,54 @@ func (s *DatabaseService) signAdminerToken(payload adminerTokenPayload) (string,
 	return payloadPart + "." + hex.EncodeToString(mac.Sum(nil)), nil
 }
 
+// The managed helper only receives a purpose-specific key. Keep the existing
+// login token format for separately managed Adminer installations.
+func adminerKey(secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("deploycp/adminer-proxy/v1"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *SettingsService) AdminerProof(tool, token string) string {
+	expires := strconv.FormatInt(time.Now().Add(30*time.Second).Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(adminerKey(s.cfg.Security.SessionSecret)))
+	mac.Write([]byte(expires + "|" + tool + "|" + token))
+	return expires + "." + hex.EncodeToString(mac.Sum(nil))
+}
+
 func (s *DatabaseService) adminerWrapperPHP() string {
-	secret := strings.ReplaceAll(s.cfg.Security.SessionSecret, `'`, `\'`)
+	secret := adminerKey(s.cfg.Security.SessionSecret)
 	return fmt.Sprintf(`<?php
+$tool = $_SERVER['HTTP_X_DEPLOYCP_ENGINE'] ?? '';
+$token = $_SERVER['HTTP_X_DEPLOYCP_ADMINER_TOKEN'] ?? '';
+$proof = explode('.', $_SERVER['HTTP_X_DEPLOYCP_PROOF'] ?? '', 2);
+if (count($proof) !== 2 || !ctype_digit($proof[0]) || (int)$proof[0] < time()
+    || !in_array($tool, ['mariadb','postgres'], true)
+    || !hash_equals(hash_hmac('sha256', $proof[0].'|'.$tool.'|'.$token, '%s'), $proof[1])) {
+    http_response_code(403);
+    exit;
+}
+$allowedDriver = $tool === 'postgres' ? 'pgsql' : 'server';
+foreach (['server', 'pgsql', 'sqlite', 'sqlite2', 'oracle', 'mssql', 'mongo', 'elastic', 'simpledb', 'clickhouse'] as $driver) {
+    if (isset($_GET[$driver]) && $driver !== $allowedDriver) {
+        http_response_code(403);
+        exit;
+    }
+}
+if (isset($_POST['auth']) && ($_POST['auth']['driver'] ?? '') !== $allowedDriver) {
+    http_response_code(403);
+    exit;
+}
+if ($tool === 'postgres' && !isset($_GET['pgsql'])) {
+    $_GET['pgsql'] = '';
+}
+
 function deploycp_adminer_payload() {
-    $token = isset($_SERVER['HTTP_X_DEPLOYCP_ADMINER_TOKEN']) ? trim((string) $_SERVER['HTTP_X_DEPLOYCP_ADMINER_TOKEN']) : '';
+    $token = $_SERVER['HTTP_X_DEPLOYCP_ADMINER_TOKEN'] ?? '';
     if ($token === '' || strpos($token, '.') === false) {
         return null;
     }
-    [$payloadPart, $sigPart] = explode('.', $token, 2);
-    $expected = hash_hmac('sha256', $payloadPart, '%s');
-    if (!hash_equals($expected, $sigPart)) {
-        return null;
-    }
+    [$payloadPart] = explode('.', $token, 2);
     $normalized = strtr($payloadPart, '-_', '+/');
     $padding = strlen($normalized) %% 4;
     if ($padding > 0) {
@@ -788,7 +915,7 @@ function adminer_object() {
     return new DeployCPAdminer();
 }
 
-include './adminer.php';
+include __DIR__ . '/adminer.php';
 `, secret, secret, secret)
 }
 
@@ -800,7 +927,7 @@ func (s *DatabaseService) helperLogFile(name string) (*os.File, error) {
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
 		return nil, err
 	}
-	return os.OpenFile(filepath.Join(logDir, name+"-helper.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	return os.OpenFile(filepath.Join(logDir, name+"-helper.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 }
 
 func firstExistingPath(paths ...string) string {
@@ -824,6 +951,9 @@ func (s *DatabaseService) provisionManagedDatabase(in DBConnectionInput) error {
 	}
 	if !managedDBIdentRe.MatchString(strings.TrimSpace(in.Database)) || !managedDBIdentRe.MatchString(strings.TrimSpace(in.Username)) {
 		return fmt.Errorf("managed database names and usernames must match [A-Za-z_][A-Za-z0-9_]*")
+	}
+	if s.cfg.App.Separated {
+		return managedSQL("db-create", in.Engine, in.Database, in.Username, in.Password, in.Port)
 	}
 	switch strings.ToLower(strings.TrimSpace(in.Engine)) {
 	case "mariadb":
@@ -889,6 +1019,9 @@ func normalizeRedisHost(host string) string {
 func (s *DatabaseService) dropManagedDatabase(item *models.DatabaseConnection) error {
 	if s.cfg.Features.PlatformMode == "dryrun" || item == nil || !isManagedLocalHost(item.Host) {
 		return nil
+	}
+	if s.cfg.App.Separated {
+		return managedSQL("db-delete", item.Engine, item.Database, item.Username, "", item.Port)
 	}
 	switch strings.ToLower(strings.TrimSpace(item.Engine)) {
 	case "mariadb":
@@ -1132,6 +1265,9 @@ func (s *DatabaseService) provisionManagedRedis(item *models.RedisConnection, pa
 	if s.cfg.Features.PlatformMode == "dryrun" || item == nil || !isManagedLocalHost(item.Host) {
 		return nil
 	}
+	if s.cfg.App.Separated {
+		return separatedRedis("redis-create", item, password)
+	}
 	if strings.TrimSpace(s.cfg.Managed.RedisServerBinary) == "" {
 		return fmt.Errorf("REDIS_SERVER_BINARY is required for managed redis")
 	}
@@ -1193,16 +1329,30 @@ func (s *DatabaseService) UpdateRedisPassword(id uint, newPassword string, actor
 	if err != nil {
 		return err
 	}
-	enc, err := utils.EncryptString(s.cfg.Security.SessionSecret, newPassword)
+	enc, err := utils.EncryptString(s.cfg.Security.StorageKey(), newPassword)
 	if err != nil {
 		return err
 	}
+	previous := item.PasswordEnc
+	managed := s.cfg.App.Separated && isManagedLocalHost(item.Host)
+	if managed {
+		if err := separatedRedis("redis-password", item, newPassword); err != nil {
+			return err
+		}
+	}
 	item.PasswordEnc = enc
 	if err := s.redisRepo.Update(item); err != nil {
+		if managed {
+			if old, e := utils.DecryptString(s.cfg.Security.StorageKey(), previous); e == nil {
+				_ = separatedRedis("redis-password", item, old)
+			}
+		}
 		return err
 	}
-	if err := s.provisionManagedRedis(item, newPassword, actor, ip); err != nil {
-		return err
+	if !managed {
+		if err := s.provisionManagedRedis(item, newPassword, actor, ip); err != nil {
+			return err
+		}
 	}
 	s.audit.Record(actor, "redis.password_update", "redis_connection", fmt.Sprintf("%d", item.ID), ip, nil)
 	return nil
@@ -1211,6 +1361,9 @@ func (s *DatabaseService) UpdateRedisPassword(id uint, newPassword string, actor
 func (s *DatabaseService) deprovisionManagedRedis(item *models.RedisConnection, actor *uint, ip string) error {
 	if s.cfg.Features.PlatformMode == "dryrun" || item == nil || !isManagedLocalHost(item.Host) {
 		return nil
+	}
+	if s.cfg.App.Separated {
+		return separatedRedis("redis-delete", item, "")
 	}
 	serviceName := fmt.Sprintf("deploycp-redis-%d", item.ID)
 	unitPath := ""
@@ -1283,4 +1436,17 @@ func escapeRedisConfString(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
 	return s
+}
+
+func managedSQL(op, engine, name, username, password string, port int) error {
+	if (engine == "postgres" && port != 5432) || (engine == "mariadb" && port != 3306) {
+		return fmt.Errorf("unsupported managed database port")
+	}
+	_, err := hostops.Call(context.Background(), hostops.Request{Operation: op, DB: &hostops.Database{Engine: engine, Name: name, User: username, Password: password}}, nil)
+	return err
+}
+
+func separatedRedis(op string, item *models.RedisConnection, pass string) error {
+	_, err := hostops.Call(context.Background(), hostops.Request{Operation: op, Redis: &hostops.Redis{ID: item.ID, Port: item.Port, DB: item.DB, Password: pass}}, nil)
+	return err
 }
