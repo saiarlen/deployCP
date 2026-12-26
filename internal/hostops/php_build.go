@@ -18,6 +18,16 @@ import (
 func phpSlot(v string) string         { return runtimeRoot + "/php/" + v }
 func privateUnit(v string) string     { return "deploycp-php" + v + "-fpm" }
 func privateUnitFile(v string) string { return "/etc/systemd/system/" + privateUnit(v) + ".service" }
+
+func emptyPHPPools(path string) bool {
+	st, err := os.Lstat(path)
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(path)
+	return err == nil && len(entries) == 0
+}
+
 func PrivatePHP(v string) bool {
 	if !phpVersion.MatchString(v) {
 		return false
@@ -36,7 +46,20 @@ func PHPUnit(v string) string {
 }
 
 func (p Package) privatePHP(ctx context.Context) bool {
-	if p.Kind != "php" {
+	return p.RequiresPHPBuild(ctx, func() bool {
+		if rpmHost() {
+			list, _ := RPMVersions(ctx)
+			return len(list["php"]) == 1 && list["php"][0] == p.Version
+		}
+		out, err := command(ctx, "/usr/bin/apt-cache", "show", "--no-all-versions", "php"+p.Version+"-fpm").Output()
+		return err == nil && strings.Contains(string(out), "\nFilename: ")
+	})
+}
+
+// RequiresPHPBuild shares the native CLI protection rules with the catalog.
+// The panel reuses its package index. The worker always queries its own.
+func (p Package) RequiresPHPBuild(ctx context.Context, nativeCandidate func() bool) bool {
+	if p.Kind != "php" || !phpVersion.MatchString(p.Version) {
 		return false
 	}
 	if PrivatePHP(p.Version) {
@@ -46,8 +69,7 @@ func (p Package) privatePHP(ctx context.Context) bool {
 		if _, err := os.Lstat("/usr/sbin/php-fpm"); !os.IsNotExist(err) {
 			return !rpmFPMMatches(ctx, p.Version)
 		}
-		list, _ := RPMVersions(ctx)
-		return len(list["php"]) != 1 || list["php"][0] != p.Version
+		return !nativeCandidate()
 	}
 	if _, err := os.Stat("/usr/sbin/php-fpm" + p.Version); err == nil {
 		if _, e := os.Stat("/usr/bin/php" + p.Version); e == nil {
@@ -58,8 +80,7 @@ func (p Package) privatePHP(ctx context.Context) bool {
 		current, _ := filepath.EvalSymlinks("/usr/bin/php")
 		return current != "/usr/bin/php"+p.Version
 	}
-	out, err := command(ctx, "/usr/bin/apt-cache", "show", "--no-all-versions", "php"+p.Version+"-fpm").Output()
-	return err != nil || !strings.Contains(string(out), "\nFilename: ")
+	return !nativeCandidate()
 }
 
 func phpUnitText(v string) string {

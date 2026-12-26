@@ -5,22 +5,39 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist"
 VERSION="${VERSION:-$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)}"
 
-[[ "$VERSION" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]] || { echo "Invalid release version" >&2; exit 2; }
-case "${1:-all}" in all|amd64|arm64|armv7) ;; *) echo "Unknown release target" >&2; exit 2 ;; esac
-[[ ! -L "$DIST_DIR" ]] || { echo "Refusing a symlinked dist directory" >&2; exit 1; }
-mkdir -p "$DIST_DIR"
-stage=$(mktemp -d "$DIST_DIR/.build.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-
-(
+check_source() (
   cd "$ROOT_DIR"
-  bash tools/frontend/build.sh
   go run ./cmd/release-channel
   go test ./...
   go vet ./...
   for file in scripts/linux/*.sh tests/*.sh; do bash -n "$file"; done
   bash tests/profiles.sh
 )
+
+if [[ ${1:-} == check && $# == 1 ]]; then
+  check_source
+  exit 0
+fi
+[[ "$VERSION" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]] || { echo "Invalid release version" >&2; exit 2; }
+target=${1-all}
+case "$target" in all|amd64|arm64|armv7) ;; *) echo "Unknown release target" >&2; exit 2 ;; esac
+if (( $# > 1 )); then
+  # Only the release matrix runs source checks in a separate required job.
+  if [[ $# != 2 || $2 != --ci-package || $target == all || -n ${DEPLOYCP_SIGNING_KEY_FILE:-} ]]; then
+    echo "CI packaging requires one unsigned target" >&2
+    exit 2
+  fi
+  export DEPLOYCP_TEST_RELEASE=1
+fi
+[[ ! -L "$DIST_DIR" ]] || { echo "Refusing a symlinked dist directory" >&2; exit 1; }
+mkdir -p "$DIST_DIR"
+stage=$(mktemp -d "$DIST_DIR/.build.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+
+bash "$ROOT_DIR/tools/frontend/build.sh"
+if [[ ${2:-} != --ci-package ]]; then
+  check_source
+fi
 
 target_cc() {
   local goos="$1"
@@ -116,7 +133,7 @@ build_target() {
   )
 }
 
-case "${1:-all}" in
+case "$target" in
   amd64) build_target linux amd64 ;;
   arm64) build_target linux arm64 ;;
   armv7) build_target linux arm 7 ;;

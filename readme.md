@@ -421,7 +421,10 @@ Release archives include the browser libraries, styles, Monaco editor, workers a
 
 ## Release Process
 
-The [release workflow](.github/workflows/release.yml) verifies Go modules and scans advisories. The builder generates the frontend once and runs Go tests, vet, shell syntax and profile checks once. It builds Linux AMD64, ARM64 and ARMv7 archives and verifies both packaged executables per target, using QEMU for cross-built binaries. Only successful tag builds proceed to signing and publication. Manual branch runs produce test artifacts.
+The [release workflow](.github/workflows/release.yml) has two stages.
+
+1. Five read-only jobs run in parallel. One checks the signed release channel, Go tests, vet, shell syntax and profiles. Another verifies Go modules and scans advisories. Three isolated builders each generate the pinned frontend, build one Linux package (AMD64, ARM64 or ARMv7) and test both packaged executables, using QEMU for cross-built binaries.
+2. After all five jobs pass on a tag, a fresh runner checks the three archives, checksums and matching installers and channel files. Only the signing step receives the release key. The runner publishes the signed assets without executing the packages. Manual branch runs stop after the first stage and leave one test artifact per target.
 
 Run race tests, benchmarks and Docker integration checks locally using the [verification guide](docs/stabilization.md#how-to-repeat-the-checks). These checks are outside the release workflow.
 

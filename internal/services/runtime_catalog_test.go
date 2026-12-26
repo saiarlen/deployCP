@@ -54,6 +54,42 @@ func TestSeparatedCatalogIncludesIndependentRuntimes(t *testing.T) {
 	}
 }
 
+func TestPHPChoicesExcludeUnavailableBuilds(t *testing.T) {
+	c := RuntimeCatalog{Choices: []string{"8.5", "8.4", "8.2"}}
+	c.filterPHPBuilds([]string{"8.5", "8.4"}, func(v string) bool { return v != "8.5" })
+	if !reflect.DeepEqual(c.Choices, []string{"8.5", "8.4"}) || !c.Builds["8.4"] || len(c.Builds) != 1 {
+		t.Fatalf("unexpected choices %+v", c)
+	}
+}
+
+func TestSeparatedInspectionUsesOnlyManagedRuntime(t *testing.T) {
+	s, _ := testSettingsService(t)
+	s.cfg.App.Separated = true
+	r := NewRuntimeService(s.cfg, nil, nil)
+	home := t.TempDir()
+	legacy := filepath.Join(home, ".deploycp")
+	if err := os.MkdirAll(filepath.Join(legacy, "runtime-bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "runtime.env"), []byte("export DEPLOYCP_RUNTIME_BINARY=/usr/bin/php\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "runtime-bin", "php"), []byte("legacy"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if r.PlatformShellBinaryPath(home, "php", "8.4") != "" {
+		t.Fatal("site files substituted for a missing runtime")
+	}
+	writeRuntimeWrapper(t, s.cfg.Paths.RuntimeRoot, "php", "8.4", "echo PHP 8.4.29")
+	if got := r.PlatformShellVersion(home, "php", "8.4"); got != "8.4.29" {
+		t.Fatal("wrong PHP version", got)
+	}
+	if r.canInspectRuntimeBinary("php", "8.4", "/usr/bin/php") ||
+		r.PlatformShellBinaryPath(home, "php", "../php/8.4") != "" {
+		t.Fatal("inspection accepted a non-managed path or invalid selector")
+	}
+}
+
 func TestDisposableRPMCatalog(t *testing.T) {
 	if os.Getenv("DEPLOYCP_RPM_LAB") != "1" {
 		t.Skip("requires disposable AlmaLinux")

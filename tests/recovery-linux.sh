@@ -21,6 +21,13 @@ touch "$db.operations.lock"
 source scripts/linux/separated-panel.sh
 prepare_panel_state
 echo "fixture-content" > "$base/content/htdocs"
+slot="$DATA_DIR/runtimes/php/8.4"
+mkdir -p "$slot/etc/pool.d"
+printf '8.4\n' > "$slot/.deploycp-fpm"
+printf '[site]\n' > "$slot/etc/pool.d/dcp-1.conf"
+unit=/etc/systemd/system/deploycp-php8.4-fpm.service
+printf '[Unit]\nDescription=Backup fixture\n' > "$unit"
+install_catalog_schedule
 cat >"$ENV_FILE" <<ENV
 SQLITE_PATH="$db"
 BACKUP_TARGET_DIR=$base/archives
@@ -36,6 +43,10 @@ bash "$repo" verify >/dev/null
 sqlite3 "$db" "UPDATE fixtures SET name='changed'"
 out="$(bash "$repo" recover "$snapshot" "$base/restore")"
 cmp "$archive" "$out"
+for file in "$slot/.deploycp-fpm" "$slot/etc/pool.d/dcp-1.conf" "$unit" /etc/cron.d/deploycp-catalog; do
+  tar -xOf "$out" "${file#/}" | cmp - "$file"
+done
+echo 'PASS private PHP pools, FPM unit and runtime refresh schedule recovered'
 bash scripts/linux/check-backup.sh "$out"
 head -c 128 "$out" > "$base/incomplete"
 if bash scripts/linux/check-backup.sh "$base/incomplete"; then exit 1; fi

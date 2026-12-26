@@ -842,6 +842,9 @@ func (s *RuntimeService) canInspectRuntimeBinary(runtime, version, binary string
 	if s.isManagedRuntimeBinary(runtime, version, binary) {
 		return true
 	}
+	if s.cfg.App.Separated {
+		return false
+	}
 	name := filepath.Base(strings.TrimSpace(binary))
 	return name != "" && name == defaultRuntimeCommand(runtime)
 }
@@ -857,7 +860,7 @@ func (s *RuntimeService) isManagedRuntimeBinary(runtime, version, binary string)
 	if managed == "" {
 		return false
 	}
-	return filepath.Clean(binary) == filepath.Clean(managed)
+	return binary == managed
 }
 
 func (s *RuntimeService) inspectLiveProcessRuntime(app *models.GoApp, selected string) (string, string, bool) {
@@ -918,7 +921,9 @@ func (s *RuntimeService) inspectLiveProcessRuntime(app *models.GoApp, selected s
 }
 
 func (s *RuntimeService) platformShellBinary(rootPath, runtime, version string) string {
-	if runtime == "php" {
+	// Separated sites select a host-managed slot. Never run a command
+	// from a site's legacy environment or wrapper as the controller.
+	if runtime == "php" && !s.cfg.App.Separated {
 		if binary := parseRuntimeEnvBinary(filepath.Join(rootPath, ".deploycp", "runtime.env")); binary != "" {
 			return binary
 		}
@@ -932,7 +937,7 @@ func (s *RuntimeService) platformShellBinary(rootPath, runtime, version string) 
 
 func (s *RuntimeService) runtimeManagedBinary(runtime, version string) string {
 	command := defaultRuntimeCommand(runtime)
-	if command == "" || strings.TrimSpace(version) == "" {
+	if command == "" || !isValidRuntimeVersion(runtime, version) {
 		return ""
 	}
 	candidate := filepath.Join(s.runtimeVersionDir(runtime, version), "bin", command)

@@ -3,9 +3,30 @@ package hostops
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
+
+func TestPrivatePHPRemovalRequiresEmptyPools(t *testing.T) {
+	dir := t.TempDir()
+	if !emptyPHPPools(dir) || emptyPHPPools(dir+"/missing") {
+		t.Fatal("only an existing empty directory is safe")
+	}
+	link := t.TempDir() + "/pool.d"
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if emptyPHPPools(link) {
+		t.Fatal("accepted a symlinked pool directory")
+	}
+	if err := os.WriteFile(dir+"/manual.conf", []byte("[manual]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if emptyPHPPools(dir) {
+		t.Fatal("unregistered pool would be deleted")
+	}
+}
 
 func TestCatalogSelectionAndValidation(t *testing.T) {
 	digest := strings.Repeat("a", 64)
@@ -68,6 +89,26 @@ func TestDiscoveryFiltersUnstableAndForeignAssets(t *testing.T) {
 		if _, err := discover(t.Context(), k, "amd64", func(string) ([]byte, error) { return []byte("bad metadata"), nil }); err == nil {
 			t.Fatal(k)
 		}
+	}
+}
+
+func TestCatalogPythonRebuild(t *testing.T) {
+	makeBuild := func(date, digit string) distribution {
+		d, ok := parseRelease("python", "amd64", "cpython-3.15.99+"+date+"-x86_64-unknown-linux-gnu-install_only.tar.gz", strings.Repeat(digit, 64))
+		if !ok {
+			t.Fatal(date)
+		}
+		return d
+	}
+	first := makeBuild("20261201", "a")
+	rebuild := makeBuild("20261215", "b")
+	conflict := makeBuild("20261215", "c")
+	got := catalogFor("python", "amd64", []distribution{first, rebuild, conflict, first})
+	if got[0] != rebuild {
+		t.Fatal("expected newest build without replacing its pinned digest", got)
+	}
+	if _, ok := parseRelease("php", "amd64", "php-8.4.01.tar.gz", first.digest); ok {
+		t.Fatal("accepted a noncanonical version")
 	}
 }
 

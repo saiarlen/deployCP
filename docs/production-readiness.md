@@ -11,6 +11,24 @@ See the [v1.2 systemd and recovery report](v1.2-systemd-readiness.md) for the fr
 | Full | Standard plus PostgreSQL, Redis, ProFTPD with required TLS and Varnish |
 | Custom | Minimal plus selected components from `php,mariadb,postgres,redis,ftp,varnish` |
 
+### v1.2.4 release checks
+
+The release workflow runs three package builders, source checks and an advisory scan in parallel. A manual branch run produces three unsigned artifacts. A tag also starts the isolated publishing job after all five checks succeed. The publisher expects one archive and one checksum per target and matching installers and channel files across targets. Keep the production signing key out of local rehearsals.
+
+To exercise the previous controller during the Docker upgrade and rollback tests, start with a trusted local v1.2.3 tag and a populated Go module cache.
+
+```bash
+prior=$(mktemp -d)
+git archive v1.2.3 | tar -x -C "$prior"
+DEPLOYCP_PRIOR_SOURCE="$prior" bash tests/isolated-linux.sh
+```
+
+The suite checks interrupted upgrades and login after recovery. The encrypted backup test compares the recovered private PHP pool, installation marker, systemd unit and daily catalog schedule with the originals. These file checks complement the database restore tests. Confirm that the destination has the required PHP libraries before starting recovered services.
+
+The local v1.2.4 rehearsal passed all three Linux package self-tests, with ARM64 running natively and AMD64 and ARMv7 under QEMU. The signing rehearsal used disposable keys and verified 12 assets, including four signatures. It rejected incomplete, changed and inconsistent artifact sets. Real GitHub Actions scheduling, production signing and public certificate issuance were outside this rehearsal.
+
+An offline Ubuntu 26.04 ARM64 VM with systemd 259 completed a Full installation and reboot. The tests verified SSH continuity and Fail2ban on TCP 7722, FTPS with AppArmor enforcing, and authenticator enrollment and recovery codes through a local HTTPS proxy. A separate VM reproduced an AppArmor denial and resumed the installation with the original keys, settings and setup token. See the [Ubuntu VM instructions](../tests/vm/README.md#ubuntu-2604-ssh-protection-ftps-and-interrupted-installation).
+
 ### v1.2.4 runtime checks
 
 Run `bash tests/runtime-catalog-docker.sh` on ARM64 or x86-64 with Docker, Go modules and Internet access. The lab uses updated Ubuntu 26.04 and AlmaLinux 9 containers. It exercises live upstream metadata, side-by-side PHP compilation, Python virtual environments, CLI default protection, removal and Nginx requests during version switches. Only the disposable containers receive OS updates. The installer refuses dependency plans requiring replacement of host packages.

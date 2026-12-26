@@ -185,8 +185,20 @@ func (p Package) apply(ctx context.Context, op string) response {
 		if os.IsNotExist(err) && op == "runtime-install" {
 			return nil
 		}
-		if op == "runtime-install" && p.Kind == "php" && PrivatePHP(p.Version) {
-			return denied
+		if p.Kind == "php" {
+			// Never replace an active service tree or orphan its systemd unit
+			// when a marker or the site registry is incomplete.
+			if PrivatePHP(p.Version) {
+				if op != "runtime-remove" || !emptyPHPPools(dest+"/etc/pool.d") {
+					return denied
+				}
+			} else {
+				for _, path := range []string{dest + "/.deploycp-fpm", privateUnitFile(p.Version)} {
+					if _, e := os.Lstat(path); !os.IsNotExist(e) {
+						return denied
+					}
+				}
+			}
 		}
 		if rootDir(dest) != nil || !p.ownsSlot(dest) || p.inUse() || defaultPointsInto(dest, plan.command) {
 			return denied

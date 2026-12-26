@@ -61,7 +61,6 @@ func TestSideBySideLab(t *testing.T) {
 				if !strings.Contains(s.nginx(), "unix:"+s.socketPath()+";") || publish(s.poolFile(), s.poolText(), 0644, 0) != nil || s.reloadPool(ctx) != nil {
 					t.Fatal("pool")
 				}
-				defer os.Remove(s.poolFile())
 				for range 100 {
 					if st, e := os.Stat(s.socketPath()); e == nil && st.Mode()&os.ModeSocket != 0 {
 						break
@@ -70,6 +69,12 @@ func TestSideBySideLab(t *testing.T) {
 				}
 				if _, err := os.Stat(s.socketPath()); err != nil {
 					t.Fatal("socket", err)
+				}
+				if !p.apply(ctx, "runtime-remove").Failed {
+					t.Fatal("removed a private version with an unregistered pool")
+				}
+				if os.Remove(s.poolFile()) != nil || s.reloadPool(ctx) != nil {
+					t.Fatal("cleanup pool")
 				}
 				if p.selectDefault(ctx) != nil || !p.apply(ctx, "runtime-remove").Failed || (Package{Kind: "php"}).selectDefault(ctx) != nil {
 					t.Fatal("default")

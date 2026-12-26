@@ -76,10 +76,14 @@ func (s *SettingsService) RuntimeCatalogs(kinds ...string) map[string]RuntimeCat
 				c.Unavailable = true
 			}
 		}
+		var nativePHP, phpSources []string
 		if !dry && s.cfg.App.Separated {
 			c.Updated = hostops.CatalogUpdated(kind)
 			if kind == "python" || kind == "php" {
 				extra := hostops.OfficialVersions(kind)
+				if kind == "php" {
+					nativePHP, phpSources = slices.Clone(c.Choices), extra
+				}
 				if len(extra) > 0 {
 					if c.Source == "" {
 						c.Source = "System"
@@ -93,10 +97,6 @@ func (s *SettingsService) RuntimeCatalogs(kinds ...string) map[string]RuntimeCat
 						}
 					} else {
 						c.Source += " + PHP.net"
-						c.Builds = map[string]bool{}
-						for _, v := range extra {
-							c.Builds[v] = !slices.Contains(c.Choices, v)
-						}
 					}
 					c.Choices = appendUniqueStrings(c.Choices, extra...)
 					sortVersionSeries(c.Choices, kind)
@@ -115,12 +115,13 @@ func (s *SettingsService) RuntimeCatalogs(kinds ...string) map[string]RuntimeCat
 				slots = append(slots, v)
 			}
 			c.Choices = filterOutFullyInstalledPHPVersions(c.Choices, slots, fpm)
-			if s.cfg.App.Separated && len(fpm) > 0 {
-				for _, v := range c.Choices {
-					if !slices.Contains(fpm, v) && c.Builds != nil {
-						c.Builds[v] = true
-					}
-				}
+			if s.cfg.App.Separated {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				c.filterPHPBuilds(phpSources, func(v string) bool {
+					p := hostops.Package{Kind: "php", Version: v}
+					return p.RequiresPHPBuild(ctx, func() bool { return slices.Contains(nativePHP, v) })
+				})
+				cancel()
 			}
 			sortPHPVersions(c.Choices)
 		} else {
@@ -129,6 +130,22 @@ func (s *SettingsService) RuntimeCatalogs(kinds ...string) map[string]RuntimeCat
 		result[kind] = c
 	}
 	return result
+}
+
+// A repository may advertise a second CLI that would replace the native
+// one. Only offer it when there is a verified alternative source build.
+func (c *RuntimeCatalog) filterPHPBuilds(sources []string, needsBuild func(string) bool) {
+	c.Builds = make(map[string]bool)
+	c.Choices = slices.DeleteFunc(c.Choices, func(v string) bool {
+		build := needsBuild(v)
+		if build && !slices.Contains(sources, v) {
+			return true
+		}
+		if build {
+			c.Builds[v] = true
+		}
+		return false
+	})
 }
 
 func (s *SettingsService) AvailableRuntimeVersions(kind string) []string {

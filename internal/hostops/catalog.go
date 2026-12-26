@@ -75,7 +75,7 @@ func parseRelease(kind, arch, file, sum string) (distribution, bool) {
 	default:
 		return d, false
 	}
-	return d, true
+	return d, semver.IsValid(d.releaseVersion(kind))
 }
 
 func (d distribution) releaseVersion(kind string) string {
@@ -107,7 +107,10 @@ func catalogFor(kind, arch string, fresh []distribution) []distribution {
 			key = semver.Major(v)
 		}
 		old, found := bySeries[key]
-		if !found || semver.Compare(v, old.releaseVersion(kind)) > 0 {
+		// Astral can rebuild a patch with newer bundled dependencies. For
+		// the same interpreter and architecture only the YYYYMMDD varies.
+		if !found || semver.Compare(v, old.releaseVersion(kind)) > 0 ||
+			(kind == "python" && v == old.releaseVersion(kind) && d.file > old.file) {
 			bySeries[key] = d
 		}
 	}
