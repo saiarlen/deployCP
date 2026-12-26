@@ -597,7 +597,7 @@ func (h *AppHandler) ManageOpenPostgresGUI(c *fiber.Ctx) error {
 }
 
 func (h *AppHandler) runtimeVersions(runtime string) []string {
-	return h.settings.RuntimeVersions(runtime)
+	return h.settings.SiteRuntimeVersions(runtime)
 }
 
 func (h *AppHandler) createDatabaseFromScopedForm(c *fiber.Ctx, fallbackLabel string, appID uint) error {

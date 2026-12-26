@@ -103,7 +103,7 @@ func (a RuleChange) apply(ctx context.Context, op string) response {
 				if rootDir(authRoot) != nil {
 					return denied
 				}
-				grp, e := user.LookupGroup("www-data")
+				grp, e := user.LookupGroup(webAccount())
 				if e != nil {
 					return e
 				}

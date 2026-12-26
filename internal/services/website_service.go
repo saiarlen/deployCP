@@ -1146,10 +1146,13 @@ func (s *WebsiteService) EnsureNginxUnknownHostReject(ctx context.Context) error
 	if s.cfg.App.Separated {
 		// Refuse operator changes, including replacement of the enabled link.
 		if info, e := os.Lstat(available); e == nil {
-			if !info.Mode().IsRegular() || info.Size() != int64(len(content)) {
+			// Older releases used "_" on every platform. Only migrate the
+			// exact generated file, preserving operator edits and custom links.
+			legacy := strings.Replace(content, `server_name "";`, "server_name _;", 1)
+			if !info.Mode().IsRegular() || (info.Size() != int64(len(content)) && info.Size() != int64(len(legacy))) {
 				return fmt.Errorf("check operator edits in %s", available)
 			}
-			if data, e := os.ReadFile(available); e != nil || string(data) != content {
+			if data, e := os.ReadFile(available); e != nil || (string(data) != content && string(data) != legacy) {
 				return fmt.Errorf("check operator edits in %s", available)
 			}
 		} else if !os.IsNotExist(e) {
@@ -1185,18 +1188,24 @@ func (s *WebsiteService) nginxUnknownHostRejectContent() (string, error) {
 		}
 		tlsBlock = fmt.Sprintf("    ssl_certificate %s;\n    ssl_certificate_key %s;\n    return 444;", certPath, keyPath)
 	}
+	// Enterprise Linux already defines "_" in the distribution vhost.
+	// default_server handles unmatched requests independently of this name.
+	name := "_"
+	if _, err := os.Stat("/etc/redhat-release"); err == nil {
+		name = `""`
+	}
 	return strings.TrimSpace(fmt.Sprintf(`# Managed by DeployCP. Do not edit.
 server {
     listen 80 default_server;
     listen [::]:80 default_server;
-    server_name _;
+    server_name %s;
     return 444;
 }
 server {
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
 %s
-}`, tlsBlock)) + "\n", nil
+}`, name, tlsBlock)) + "\n", nil
 }
 
 var nginxVersionPattern = regexp.MustCompile(`nginx/(\d+)\.(\d+)\.(\d+)`)

@@ -112,6 +112,7 @@ func (a Runtime) replace(ctx context.Context) response {
 				})
 			}
 		}()
+		a.PinPath = a.Kind != "binary"
 		if err = s.writeRuntime(a); err != nil {
 			return err
 		}

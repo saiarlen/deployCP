@@ -5,10 +5,10 @@ set -euo pipefail
 grep -qx 'VERSION_ID="26.04"' /etc/os-release
 [[ ! -d /etc/php && ! -d /var/lib/mysql && -s /tmp/wordpress.deb ]]
 if command -v php; then exit 1; fi
-export DEPLOYCP_REAL_APT=1 DEPLOYCP_VERSION=v1.2.2
+export DEPLOYCP_REAL_APT=1 DEPLOYCP_VERSION=v1.2.3
 source tests/install-linux.sh standard
-[[ $(deploycp --version) == v1.2.2 ]]
-grep -qx APP_VERSION=v1.2.2 "$ENV_FILE"
+[[ $(deploycp --version) == v1.2.3 ]]
+grep -qx APP_VERSION=v1.2.3 "$ENV_FILE"
 php -r 'echo "PHP ",PHP_VERSION,PHP_EOL; exit(PHP_MAJOR_VERSION == 8 && PHP_MINOR_VERSION == 5 ? 0 : 1);'
 php-fpm8.5 -t
 grep -Fxq 'deploycp-managed-debian-v1 php 8.5' "$DATA_DIR/runtimes/php/8.5/.deploycp-origin"
@@ -29,13 +29,45 @@ echo 'PASS inactive FPM refusal'
 )
 echo 'PASS missing FPM extension refusal'
 mariadb -Nse 'SELECT VERSION()'
-python3 "$release/tests/testdata/host-socket.py" &
-worker=$!
-trap 'kill "$worker" 2>/dev/null || true' EXIT
-for _ in {1..50}; do [[ ! -S /run/deploycp/host.sock ]] || break; sleep .1; done
+source "$release/tests/testdata/runtime-actions.sh"
+slots=$DATA_DIR/runtimes/php
+page '/settings?tab=services'
+python3 - <<'CHECK'
+from pathlib import Path
+import re
+page = Path('/tmp/page').read_text()
+assert page.count('data-runtime-card=') == 4 and page.count('APT repositories') == 2 and page.count('Official releases') == 2
+assert 'runtime-show-older-toggle' not in page and 'placeholder="8.5"' not in page
+def check(kind, action, enabled):
+    form = page.split(f'action="/settings/runtime-versions/{kind}/{action}"', 1)[1].split('</form>', 1)[0]
+    for tag in ['select', 'button']:
+        attrs = re.search(f'<{tag} ([^>]*)>', form)[1]
+        assert ('disabled' not in attrs) == enabled, (kind, action, attrs)
+    return form
+for kind in ['go','node','php']:
+    assert 'value="system"' not in check(kind, 'default', False)
+assert 'go1.26.12' in check('go','add',True)
+assert 'python3.14 for sites' in check('python','add',True)
+for version in ['node22.24.0','node24.24.0','node26.15.1']:
+    assert version in check('node','add',True)
+assert 'No additional versions' in check('php','add',False)
+assert 'PHP CLI · 8.5.' in page and page.count('runtime-version-badge">8.5') == 1
+assert '/php/remove' not in page and '/python/default' not in page
+CHECK
+runtime_action php remove 8.5 400
+runtime_action php default "$(php -r 'echo PHP_VERSION;')" 400
+runtime_action php add 8.5 400
+runtime_action go default system 400
+echo 'PASS APT and upstream choices, disabled actions and PHP alias protection'
+before=$(readlink -f /usr/bin/php)
+mv "$slots/8.5" /tmp/old-php
+page '/settings?tab=services'
+grep -q 'value="8.5">8.5 · CLI + FPM' /tmp/page
+runtime_action php add 8.5 200
+[[ $before == "$(readlink -f /usr/bin/php)" && "$slots/8.5/bin/php" -ef /usr/bin/php ]]
+echo 'PASS PHP dropdown registers a missing CLI slot without changing the host default'
 # A CLI-only slot must not be selectable, and an installed FPM must
 # remain selectable when the CLI slot is absent on an older installation.
-slots=$DATA_DIR/runtimes/php
 mv "$slots/8.5" "$slots/8.1"
 page /platforms/new
 grep -q 'value="8.5"' /tmp/page
@@ -95,3 +127,86 @@ done
 nginx -t
 page /profile
 echo 'PASS Nginx, real PHP-FPM pool, WordPress installation, persistent MariaDB data and wp-config protection'
+
+# Local mirror for the worker's apt-get download calls. No external network,
+# custom repository, replacement package index or relaxed signature policy.
+root=$DATA_DIR/runtimes
+echo "127.0.0.1 archive.ubuntu.com ports.ubuntu.com security.ubuntu.com" >>/etc/hosts
+echo 'server { listen 80; server_name archive.ubuntu.com ports.ubuntu.com security.ubuntu.com; root /mirror; }' >/etc/nginx/conf.d/local-mirror.conf
+nginx -t && nginx -s reload
+sleep 1
+[[ ! -e /usr/bin/node && ! -e /usr/bin/npm ]]
+orig=$(sha256sum /usr/bin/php /usr/bin/python3)
+page '/settings?tab=services'
+job=$(curl -fsS -b /tmp/jar -H 'Prefer: respond-async' --data-urlencode "_csrf=$(field _csrf)" -d version=go1.26.12 "$url/settings/runtime-versions/go/add" | python3 -c 'import sys,json;print(int(json.load(sys.stdin)["job"]))')
+for attempt in {1..240}; do
+ [[ $(sql "SELECT state FROM operation_jobs WHERE id=$job") == complete ]] && break
+ sleep .25
+done
+[[ $(sql "SELECT stage FROM operation_jobs WHERE id=$job AND state='complete'") == catalog ]]
+curl -fsS -b /tmp/jar "$url/settings/jobs" | grep -q '"kind":"runtime.install"'
+echo "PASS background Go install and history"
+runtime_action go add go1.27.5 200
+# Never replace a corrupt cached archive with a partial installation.
+cache=(/var/cache/deploycp/runtimes/node-v22.24.0-linux-*.tar.gz)
+mv "${cache[0]}" /tmp/saved-node
+printf 'incomplete' >"${cache[0]}"
+runtime_action node add node22.24.0 400
+[[ ! -e $root/node/node22.24.0 ]]
+mv /tmp/saved-node "${cache[0]}"
+runtime_action node add node22.99.99 400
+echo 'PASS damaged runtime archive and unknown exact version refused'
+for v in node22.24.0 node24.24.0 node26.15.1; do
+  runtime_action node add "$v" 200
+  bin="$root/node/$v/bin"
+  runuser -u deploycp-panel -- env PATH="$bin:/usr/bin:/bin" "$bin/npm" --version
+  runuser -u deploycp-panel -- "$bin/node" -e 'console.log(process.version, typeof require("node:http").createServer)'
+done
+dpkg-query -W -f='${db:Status-Status}' libatomic1 | grep -qx installed
+[[ ! -e /usr/bin/node && ! -e /usr/bin/npm ]]
+runtime_action python add python3.14 200
+runuser -u deploycp-panel -- "$root/go/go1.26.12/bin/go" version
+runuser -u deploycp-panel -- "$root/python/python3.14/bin/python3" -c 'import http.server, ssl, sqlite3,sys;print(sys.version)'
+runuser -u deploycp-panel -- "$root/node/node22.24.0/bin/node" -e 'console.log(process.version, typeof require("node:http").createServer)'
+page '/settings?tab=services'
+grep -q 'option value="node22.24.0"' /tmp/page
+grep -q 'option value="go1.26.12"' /tmp/page
+for k in go node;do
+ v=go1.26.12
+ if [[ $k == node ]];then v=node22.24.0;fi
+ runtime_action "$k" default "$v" 200
+ page '/settings?tab=services'
+ grep -q 'option value="system"' /tmp/page
+ runtime_action "$k" remove "$v" 400
+ runtime_action "$k" default system 200
+ runtime_action "$k" remove "$v" 200
+done
+runtime_action go remove go1.27.5 200
+# If the selected binary disappears, the worker can still prove ownership
+# of its default link and restore the underlying distribution command.
+mv "$root/node/node26.15.1/bin/npm" /tmp/npm-missing
+page /platforms/new
+if grep -q 'value="node26.15.1"' /tmp/page; then exit 1; fi
+grep -q 'value="node24.24.0"' /tmp/page
+runtime_action node default node26.15.1 400
+mv /tmp/npm-missing "$root/node/node26.15.1/bin/npm"
+echo 'PASS incomplete managed Node excluded from site and default choices'
+runtime_action node default node26.15.1 200
+mv "$root/node/node26.15.1/bin/node" /tmp/command-missing
+page '/settings?tab=services'
+grep -q 'The selected command is missing' /tmp/page
+grep -q 'option value="system"' /tmp/page
+runtime_action node default system 200
+[[ ! -L /usr/local/bin/node ]]
+mv /tmp/command-missing "$root/node/node26.15.1/bin/node"
+echo 'PASS restore a broken managed default'
+# An independent installation with the same version must survive removal.
+cp "$root/node/node26.15.1/bin/node" /usr/bin/node
+runtime_action node remove node26.15.1 200
+[[ $(/usr/bin/node --version) == v26.15.1 ]]
+unlink /usr/bin/node
+echo 'PASS independent host command with identical version preserved'
+runtime_action node remove node24.24.0 200
+runtime_action python remove python3.14 200
+[[ $orig == "$(sha256sum /usr/bin/php /usr/bin/python3)" ]]
+echo 'PASS Ubuntu Go, Python, Node and PHP versions, default commands, active default protection, removal and restored original binaries'

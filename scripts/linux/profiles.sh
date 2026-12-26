@@ -29,6 +29,18 @@ profile_has() {
 # update-alternatives and other PHP versions selected for individual sites.
 apt_php_packages=(php-cli php-mysql php-pgsql php-sqlite3 php-curl php-gd php-mbstring php-xml php-zip php-intl php-bcmath)
 
+rpm_php_packages=(php-cli php-mysqlnd php-pgsql php-xml php-mbstring php-gd php-intl php-bcmath)
+
+register_rpm_php() {
+  local version fpm
+  version=$(/usr/bin/php -n -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;') || return 1
+  fpm=$(/usr/sbin/php-fpm -n -v) || return 1
+  [[ "$version" =~ ^[0-9]+[.][0-9]+$ && "$fpm" == "PHP $version."* ]] || return 1
+  /usr/sbin/php-fpm -t || return 1
+  systemctl is-active --quiet php-fpm || return 1
+  register_package_php "$version" /usr/bin/php
+}
+
 apt_php_version() {
   local dependencies
   dependencies=$(dpkg-query -W -f='${Depends}' php-fpm) || return 1
@@ -89,6 +101,8 @@ register_package_php() (
   if [[ $binary == "/usr/bin/php$version" ]]; then
     # Match hostops.Package.marker so Settings can manage this version later.
     printf 'deploycp-managed-debian-v1 php %s\n' "$version" > "$stage/.deploycp-origin"
+  elif [[ $binary == /usr/bin/php ]]; then
+    printf 'deploycp-managed-v2 php %s\n' "$version" > "$stage/.deploycp-origin"
   else
     printf 'mode=package\nbinary=%s\nruntime=php\nversion=%s\n' "$binary" "$version" > "$stage/.deploycp-origin"
   fi
@@ -200,7 +214,7 @@ profile_expand() {
       php)
         case "$manager" in
           apt) packages+=("${apt_php_packages[@]}") ;;
-          dnf|yum) packages+=(php-cli php-mysqlnd php-pgsql) ;;
+          dnf|yum) packages+=("${rpm_php_packages[@]}") ;;
           zypper) packages+=(php8-cli php8-mysql php8-pgsql) ;;
           pacman) packages+=(php php-pgsql) ;;
         esac ;;
@@ -227,6 +241,8 @@ profile_expand() {
     if [[ "$manager" == apt && "$item" == php ]]; then
       php_version=$(apt_php_version)
       unit="php$php_version-fpm.service"
+    elif [[ $item == php && ( $manager == dnf || $manager == yum ) ]]; then
+      unit=php-fpm.service
     fi
     [[ -n "$unit" ]] || { echo "No service unit found for $item"; return 1; }
     if [[ "$item" == postgres && ! -f /var/lib/pgsql/data/PG_VERSION ]] && command -v postgresql-setup >/dev/null; then
@@ -252,6 +268,8 @@ profile_expand() {
       # A later service may fail. A retry only installs still-missing units.
       verify_apt_php "$php_version"
       register_package_php "$php_version" "/usr/bin/php$php_version"
+    elif [[ $item == php && ( $manager == dnf || $manager == yum ) ]]; then
+      register_rpm_php
     fi
     added+=("$unit")
   done

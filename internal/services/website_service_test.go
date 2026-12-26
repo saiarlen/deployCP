@@ -228,6 +228,9 @@ func TestUpdatePhpSettingsRewritesNginxSocket(t *testing.T) {
 		t.Fatalf("read unknown-host catchall: %v", err)
 	}
 	catchallText := string(catchall)
+	if _, err := os.Stat("/etc/redhat-release"); err == nil && strings.Contains(catchallText, "server_name _;") {
+		t.Fatal("catchall conflicts with the stock Enterprise Linux server name")
+	}
 	if !strings.Contains(catchallText, "listen 443 ssl default_server;") ||
 		(!strings.Contains(catchallText, "ssl_reject_handshake on;") &&
 			(!strings.Contains(catchallText, "ssl_certificate ") || !strings.Contains(catchallText, "return 444;"))) {

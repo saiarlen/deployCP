@@ -29,6 +29,7 @@ type RuntimeDefaultStatus struct {
 	Version string
 	Binary  string
 	Managed bool
+	Broken  bool
 }
 
 type RuntimeActionResult struct {
@@ -71,13 +72,16 @@ func (s *RuntimeService) runInstallVersion(ctx context.Context, runtime, version
 	if runtime == "" || version == "" {
 		return RuntimeActionResult{}, fmt.Errorf("runtime and version are required")
 	}
+	if !isValidRuntimeVersion(runtime, version) {
+		return RuntimeActionResult{}, fmt.Errorf("invalid runtime or version")
+	}
 	if s.cfg.App.Separated {
-		if len(held) != 1 || held[0] == nil || !isValidRuntimeVersion(runtime, version) {
+		if len(held) != 1 || held[0] == nil {
 			return RuntimeActionResult{}, fmt.Errorf("invalid or unlocked runtime operation")
 		}
 		req := hostops.Request{Operation: "runtime-install", Package: &hostops.Package{Kind: runtime, Version: version}}
 		if _, err := hostops.Call(ctx, req, held[0]); err != nil {
-			return RuntimeActionResult{}, fmt.Errorf("runtime operation refused. Check package availability, active platforms and version ownership: %w", err)
+			return RuntimeActionResult{}, fmt.Errorf("installation failed. Check download access or cached archives, repository packages, pending system updates and version ownership: %w", err)
 		}
 		s.audit.Record(actor, "runtime-install", "runtime_version", runtime+":"+version, ip, nil)
 		return RuntimeActionResult{Stdout: "Managed runtime " + version + " updated"}, nil
@@ -139,8 +143,11 @@ func (s *RuntimeService) runRemoveVersion(ctx context.Context, runtime, version 
 	if runtime == "" || version == "" {
 		return RuntimeActionResult{}, fmt.Errorf("runtime and version are required")
 	}
+	if !isValidRuntimeVersion(runtime, version) {
+		return RuntimeActionResult{}, fmt.Errorf("invalid runtime or version")
+	}
 	if s.cfg.App.Separated {
-		if len(held) != 1 || held[0] == nil || !isValidRuntimeVersion(runtime, version) {
+		if len(held) != 1 || held[0] == nil {
 			return RuntimeActionResult{}, fmt.Errorf("invalid or unlocked runtime operation")
 		}
 		req := hostops.Request{Operation: "runtime-remove", Package: &hostops.Package{Kind: runtime, Version: version}}
@@ -340,7 +347,7 @@ func (s *RuntimeService) runtimeHostChange(ctx context.Context, p hostops.Packag
 		return RuntimeActionResult{}, fmt.Errorf("runtime operation requires the host lock")
 	}
 	if _, err := hostops.Call(ctx, hostops.Request{Operation: op, Package: &p}, held[0]); err != nil {
-		return RuntimeActionResult{}, fmt.Errorf("runtime change refused. Check the managed version, existing command and configured APT sources: %w", err)
+		return RuntimeActionResult{}, fmt.Errorf("runtime change refused. Check the managed version, existing command and configured package repositories: %w", err)
 	}
 	s.audit.Record(actor, op, "runtime_version", p.Kind+":"+p.Version, ip, nil)
 	return RuntimeActionResult{}, nil
@@ -381,6 +388,9 @@ func (s *RuntimeService) runSetSystemDefaultVersion(ctx context.Context, runtime
 	if runtime == "" || version == "" {
 		return RuntimeActionResult{}, fmt.Errorf("runtime and version are required")
 	}
+	if !isValidRuntimeVersion(runtime, version) && !(s.cfg.App.Separated && version == "system" && (runtime == "node" || runtime == "go" || runtime == "php")) {
+		return RuntimeActionResult{}, fmt.Errorf("invalid runtime or version")
+	}
 	if s.cfg.App.Separated {
 		if version == "system" {
 			version = ""
@@ -406,16 +416,17 @@ func (s *RuntimeService) SystemDefaultVersion(runtime string) RuntimeDefaultStat
 	if command == "" {
 		return RuntimeDefaultStatus{Runtime: runtime}
 	}
+	// LookPath skips dangling links and can silently fall through to a
+	// distribution binary. Keep the override visible so an administrator
+	// can restore the system default. Only the worker can verify ownership.
+	if s.cfg.App.Separated && runtime != "python" {
+		if status, ok := s.defaultOverride(runtime, "/usr/local/bin/"+command); ok {
+			return status
+		}
+	}
 	binary, err := exec.LookPath(command)
 	if err != nil {
 		return RuntimeDefaultStatus{Runtime: runtime}
-	}
-	if s.cfg.App.Separated {
-		if link, e := os.Readlink(binary); e == nil {
-			if version := s.managedRuntimeVersionFromBinary(runtime, link); version != "" && s.VerifyInstalledVersion(runtime, version) {
-				return RuntimeDefaultStatus{Runtime: runtime, Version: version, Binary: binary, Managed: true}
-			}
-		}
 	}
 	resolvedBinary := binary
 	if resolved, err := filepath.EvalSymlinks(binary); err == nil && strings.TrimSpace(resolved) != "" {
@@ -435,6 +446,19 @@ func (s *RuntimeService) SystemDefaultVersion(runtime string) RuntimeDefaultStat
 		}
 	}
 	return status
+}
+
+func (s *RuntimeService) defaultOverride(kind, binary string) (RuntimeDefaultStatus, bool) {
+	link, err := os.Readlink(binary)
+	if err != nil {
+		return RuntimeDefaultStatus{}, false
+	}
+	v := s.managedRuntimeVersionFromBinary(kind, link)
+	if v == "" || link != filepath.Join(s.runtimeVersionDir(kind, v), "bin", defaultRuntimeCommand(kind)) {
+		return RuntimeDefaultStatus{}, false
+	}
+	_, err = exec.LookPath(binary)
+	return RuntimeDefaultStatus{Runtime: kind, Version: v, Binary: binary, Managed: true, Broken: err != nil}, true
 }
 
 func (s *RuntimeService) ImportSystemDefaultRuntime(runtime string) (string, error) {
@@ -1126,16 +1150,18 @@ func detectRuntimeVersion(runtime, binary string) string {
 	if binary == "" {
 		return ""
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	var cmd *exec.Cmd
 	switch runtime {
 	case "go":
-		cmd = exec.Command(binary, "version")
+		cmd = exec.CommandContext(ctx, binary, "version")
 	case "node":
-		cmd = exec.Command(binary, "--version")
+		cmd = exec.CommandContext(ctx, binary, "--version")
 	case "python":
-		cmd = exec.Command(binary, "--version")
+		cmd = exec.CommandContext(ctx, binary, "--version")
 	case "php":
-		cmd = exec.Command(binary, "-v")
+		cmd = exec.CommandContext(ctx, binary, "-v")
 	default:
 		return ""
 	}
@@ -1173,13 +1199,7 @@ func runtimeVersionMatches(runtime, selected, actual string) bool {
 		return false
 	}
 	switch runtime {
-	case "go":
-		return strings.HasPrefix(actual, selected)
-	case "node":
-		return strings.HasPrefix(actual, selected)
-	case "python":
-		return strings.HasPrefix(actual, selected)
-	case "php":
+	case "go", "node", "python", "php":
 		return actual == selected || strings.HasPrefix(actual, selected+".")
 	default:
 		return strings.EqualFold(actual, selected)

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"gorm.io/gorm"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/repositories"
 	"deploycp/internal/utils"
@@ -29,11 +31,12 @@ type SettingsService struct {
 }
 
 type RuntimeVersionState struct {
-	Version   string
-	Installed bool
-	Verified  bool
-	Imported  bool
-	Protected bool
+	Manageable bool
+	Version    string
+	Installed  bool
+	Verified   bool
+	Imported   bool
+	Protected  bool
 }
 
 var (
@@ -42,9 +45,9 @@ var (
 	runtimePythonRe = regexp.MustCompile(`^python[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 	runtimePHPRe    = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 	aptPHPPkgRe     = regexp.MustCompile(`^php([0-9]+\.[0-9]+)-(cli|fpm)$`)
-	aptPythonPkgRe  = regexp.MustCompile(`^python([0-9]+\.[0-9]+)$`)
+	aptPythonPkgRe  = regexp.MustCompile(`^python(3\.[0-9]+)-minimal$`)
 	aptGoPkgRe      = regexp.MustCompile(`^golang-(1\.[0-9]+)-go$`)
-	aptNodeMajorRe  = regexp.MustCompile(`([0-9]{2,})\.`)
+	aptNodeMajorRe  = regexp.MustCompile(`^(?:[0-9]+:)?([1-9][0-9])\.`)
 	rhelPHPModuleRe = regexp.MustCompile(`^php\s+([0-9]+\.[0-9]+)\b`)
 	rhelNodeModRe   = regexp.MustCompile(`^nodejs\s+([0-9]+)\b`)
 	rhelPythonPkgRe = regexp.MustCompile(`^python([0-9]+\.[0-9]+)$`)
@@ -186,10 +189,27 @@ func (s *SettingsService) RuntimeVersions(runtime string) []string {
 	return []string{}
 }
 
+// Keep broken versions visible for repair in Settings but out of the site
+// selector. PHP site choices are derived from FPM independently of the CLI.
+func (s *SettingsService) SiteRuntimeVersions(kind string) []string {
+	if !s.cfg.App.Separated || kind == "php" {
+		return s.RuntimeVersions(kind)
+	}
+	var ready []string
+	for _, v := range s.installedRuntimeVersions(kind) {
+		if s.verifyInstalledRuntimeVersion(kind, v) {
+			ready = append(ready, v)
+		}
+	}
+	return ready
+}
+
 // Compare numeric components so 8.10 follows 8.9, including patch versions.
-func sortPHPVersions(versions []string) {
+func sortPHPVersions(versions []string) { sortVersionSeries(versions, "") }
+
+func sortVersionSeries(versions []string, prefix string) {
 	sort.SliceStable(versions, func(i, j int) bool {
-		a, b := versions[i], versions[j]
+		a, b := strings.TrimPrefix(versions[i], prefix), strings.TrimPrefix(versions[j], prefix)
 		for a != "" || b != "" {
 			var x, y string
 			x, a, _ = strings.Cut(a, ".")
@@ -223,52 +243,19 @@ func (s *SettingsService) RuntimeVersionStates(runtime string) []RuntimeVersionS
 	installed := s.installedRuntimeVersions(runtime)
 	out := make([]RuntimeVersionState, 0, len(installed))
 	for _, v := range installed {
-		protected := s.ProtectedRuntimeVersion(runtime, v)
+		data, _ := os.ReadFile(s.runtimeVersionMetaPath(runtime, v))
+		protected := strings.Contains(string(data), "host-import")
+		manageable := !s.cfg.App.Separated || (hostops.Package{Kind: runtime, Version: v}).MatchesOrigin(data)
 		out = append(out, RuntimeVersionState{
-			Version:   v,
-			Installed: true,
-			Verified:  s.verifyInstalledRuntimeVersion(runtime, v),
-			Imported:  protected,
-			Protected: protected,
+			Version:    v,
+			Installed:  true,
+			Manageable: manageable,
+			Verified:   s.verifyInstalledRuntimeVersion(runtime, v),
+			Imported:   protected,
+			Protected:  protected,
 		})
 	}
 	return out
-}
-
-func (s *SettingsService) AvailableRuntimeVersions(runtime string) []string {
-	return s.availableRuntimeVersions(runtime, "recent")
-}
-
-func (s *SettingsService) OlderRuntimeVersions(runtime string) []string {
-	return s.availableRuntimeVersions(runtime, "maintained")
-}
-
-func (s *SettingsService) availableRuntimeVersions(runtime, profile string) []string {
-	runtime = strings.ToLower(strings.TrimSpace(runtime))
-	if runtime == "" {
-		return []string{}
-	}
-	installedSet := map[string]struct{}{}
-	for _, item := range s.installedRuntimeVersions(runtime) {
-		installedSet[item] = struct{}{}
-	}
-	if strings.EqualFold(strings.TrimSpace(s.cfg.Features.PlatformMode), "dryrun") {
-		return filterOutInstalledVersions(s.configuredRuntimeVersions(runtime), installedSet)
-	}
-	if runtime == "php" {
-		return filterOutFullyInstalledPHPVersions(s.phpInstallableRuntimeVersions(profile), s.installedRuntimeVersions(runtime), s.PHPFPMVersions())
-	}
-	if managed := s.managedAvailableRuntimeVersions(runtime, profile); len(managed) > 0 {
-		return filterOutInstalledVersions(managed, installedSet)
-	}
-	switch s.detectPackageManager() {
-	case "apt":
-		return filterOutInstalledVersions(s.aptAvailableRuntimeVersions(runtime), installedSet)
-	case "dnf", "yum":
-		return filterOutInstalledVersions(s.rhelAvailableRuntimeVersions(runtime), installedSet)
-	default:
-		return []string{}
-	}
 }
 
 func (s *SettingsService) managedAvailableRuntimeVersions(runtime, profile string) []string {
@@ -305,18 +292,6 @@ func (s *SettingsService) managedAvailableRuntimeVersions(runtime, profile strin
 		seen[version] = struct{}{}
 		versions = append(versions, version)
 	}
-	return versions
-}
-
-func (s *SettingsService) phpInstallableRuntimeVersions(profile string) []string {
-	versions := []string{}
-	switch s.detectPackageManager() {
-	case "apt":
-		versions = appendUniqueStrings(versions, s.aptAvailableRuntimeVersions("php")...)
-	case "dnf", "yum":
-		versions = appendUniqueStrings(versions, s.rhelAvailableRuntimeVersions("php")...)
-	}
-	sortPHPVersions(versions)
 	return versions
 }
 
@@ -359,8 +334,8 @@ func (s *SettingsService) configuredRuntimeVersions(runtime string) []string {
 
 func (s *SettingsService) installedRuntimeVersions(runtime string) []string {
 	runtime = strings.ToLower(strings.TrimSpace(runtime))
-	if runtime == "" {
-		return []string{}
+	if runtimeVersionKey(runtime) == "" {
+		return nil
 	}
 	out := make([]string, 0, 8)
 	seen := map[string]struct{}{}
@@ -386,11 +361,7 @@ func (s *SettingsService) installedRuntimeVersions(runtime string) []string {
 		}
 	}
 
-	if runtime == "php" {
-		sortPHPVersions(out)
-	} else {
-		sort.SliceStable(out, func(i, j int) bool { return out[i] > out[j] })
-	}
+	sortVersionSeries(out, runtime)
 	return out
 }
 
@@ -413,6 +384,9 @@ func (s *SettingsService) runtimeVersionMetaPath(runtime, version string) string
 }
 
 func (s *SettingsService) ProtectedRuntimeVersion(runtime, version string) bool {
+	if !isValidRuntimeVersion(runtime, version) {
+		return false
+	}
 	data, err := os.ReadFile(s.runtimeVersionMetaPath(runtime, version))
 	if err != nil {
 		return false
@@ -427,27 +401,11 @@ func (s *SettingsService) syncInstalledRuntimeCatalog(runtime string) error {
 	}
 	installed := s.installedRuntimeVersions(runtime)
 	configured := s.configuredRuntimeVersions(runtime)
-	if len(installed) == 0 {
-		if len(configured) == 0 {
-			return nil
-		}
-		return s.repo.Set(key, "", false)
-	}
-	merged := make([]string, 0, len(installed)+len(configured))
-	seen := map[string]struct{}{}
-	for _, version := range installed {
-		if _, ok := seen[version]; ok {
-			continue
-		}
-		seen[version] = struct{}{}
-		merged = append(merged, version)
-	}
-	for _, version := range configured {
-		if _, ok := seen[version]; ok {
-			continue
-		}
-		seen[version] = struct{}{}
-		merged = append(merged, version)
+	// On a separated host only on-disk versions belong in the catalog.
+	// Preserve the configured list for the legacy single-process installer.
+	merged := installed
+	if !s.cfg.App.Separated && len(installed) > 0 {
+		merged = appendUniqueStrings(installed, configured...)
 	}
 	current := strings.Join(configured, ",")
 	next := strings.Join(merged, ",")
@@ -471,6 +429,9 @@ func (s *SettingsService) AddRuntimeVersion(runtime, version string, actor *uint
 		}
 		versions := append([]string{v}, s.RuntimeVersions(runtime)...)
 		return s.saveRuntimeVersions(runtime, versions, actor, ip)
+	}
+	if s.cfg.App.Separated {
+		return fmt.Errorf("the installed %s command did not pass verification", v)
 	}
 	if available := s.AvailableRuntimeVersions(runtime); len(available) > 0 && !containsRuntimeVersion(available, v) {
 		return fmt.Errorf("%s is not available from the managed runtime catalog", v)
@@ -572,95 +533,6 @@ func (s *SettingsService) detectPackageManager() string {
 		return "yum"
 	}
 	return ""
-}
-
-func (s *SettingsService) aptAvailableRuntimeVersions(runtime string) []string {
-	switch runtime {
-	case "php":
-		return s.aptSearchMappedVersions(`^php[0-9]+\.[0-9]+-(cli|fpm)$`, func(pkg string) string {
-			matches := aptPHPPkgRe.FindStringSubmatch(pkg)
-			if len(matches) != 3 {
-				return ""
-			}
-			return matches[1]
-		})
-	case "python":
-		return s.aptSearchMappedVersions(`^python[0-9]+\.[0-9]+$`, func(pkg string) string {
-			matches := aptPythonPkgRe.FindStringSubmatch(pkg)
-			if len(matches) != 2 {
-				return ""
-			}
-			return "python" + matches[1]
-		})
-	case "go":
-		return s.aptSearchMappedVersions(`^golang-1\.[0-9]+-go$`, func(pkg string) string {
-			matches := aptGoPkgRe.FindStringSubmatch(pkg)
-			if len(matches) != 2 {
-				return ""
-			}
-			return "go" + matches[1]
-		})
-	case "node":
-		return s.aptNodeAvailableVersions()
-	default:
-		return []string{}
-	}
-}
-
-func (s *SettingsService) aptSearchMappedVersions(pattern string, mapper func(string) string) []string {
-	if strings.TrimSpace(pattern) == "" || mapper == nil {
-		return []string{}
-	}
-	out, err := exec.Command("apt-cache", "search", "--names-only", pattern).Output()
-	if err != nil {
-		return []string{}
-	}
-	seen := map[string]struct{}{}
-	versions := make([]string, 0, 8)
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(strings.TrimSpace(line))
-		if len(fields) == 0 {
-			continue
-		}
-		version := strings.TrimSpace(mapper(fields[0]))
-		if version == "" || !isValidRuntimeVersionGuess(version) {
-			continue
-		}
-		if _, ok := seen[version]; ok {
-			continue
-		}
-		seen[version] = struct{}{}
-		versions = append(versions, version)
-	}
-	sort.SliceStable(versions, func(i, j int) bool { return versions[i] > versions[j] })
-	return versions
-}
-
-func (s *SettingsService) aptNodeAvailableVersions() []string {
-	out, err := exec.Command("apt-cache", "policy", "nodejs").Output()
-	if err != nil {
-		return []string{}
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "Candidate:") {
-			continue
-		}
-		candidate := strings.TrimSpace(strings.TrimPrefix(line, "Candidate:"))
-		if candidate == "" || candidate == "(none)" {
-			return []string{}
-		}
-		matches := aptNodeMajorRe.FindStringSubmatch(candidate)
-		if len(matches) != 2 {
-			return []string{}
-		}
-		version := "node" + matches[1]
-		if !isValidRuntimeVersion("node", version) {
-			return []string{}
-		}
-		return []string{version}
-	}
-	return []string{}
 }
 
 func (s *SettingsService) rhelAvailableRuntimeVersions(runtime string) []string {
@@ -797,6 +669,13 @@ func (s *SettingsService) detectRPMPHPFPMVersions() []string {
 	manager := s.detectPackageManager()
 	if manager != "dnf" && manager != "yum" {
 		return []string{}
+	}
+	if s.cfg.App.Separated {
+		out, err := exec.Command("rpm", "-q", "--qf", "%{VERSION}", "php-fpm").Output()
+		if version := phpSystemPackageVersion(string(out)); err == nil && isValidRuntimeVersion("php", version) {
+			return []string{version}
+		}
+		return nil
 	}
 	out, err := exec.Command("rpm", "-qa").Output()
 	if err != nil {
@@ -937,41 +816,25 @@ func isValidRuntimeVersionGuess(version string) bool {
 }
 
 func (s *SettingsService) verifyInstalledRuntimeVersion(runtime, version string) bool {
-	runtime = strings.ToLower(strings.TrimSpace(runtime))
-	version = strings.TrimSpace(version)
-	if runtime == "" || version == "" {
+	if !isValidRuntimeVersion(runtime, version) {
 		return false
 	}
-	binary := ""
-	args := []string{}
-	expect := ""
-	switch runtime {
-	case "go":
-		binary = filepath.Join(s.cfg.Paths.RuntimeRoot, runtime, version, "bin", "go")
-		args = []string{"version"}
-		expect = version
-	case "node":
-		binary = filepath.Join(s.cfg.Paths.RuntimeRoot, runtime, version, "bin", "node")
-		args = []string{"--version"}
-		expect = strings.TrimPrefix(version, "node")
-	case "python":
-		binary = filepath.Join(s.cfg.Paths.RuntimeRoot, runtime, version, "bin", "python3")
-		args = []string{"--version"}
-		expect = strings.TrimPrefix(version, "python")
-	case "php":
-		binary = filepath.Join(s.cfg.Paths.RuntimeRoot, runtime, version, "bin", "php")
-		return runtimeVersionMatches("php", version, detectRuntimeVersion("php", binary))
-	default:
-		return false
+	binary := filepath.Join(s.cfg.Paths.RuntimeRoot, runtime, version, "bin", defaultRuntimeCommand(runtime))
+	if s.cfg.App.Separated && runtime == "node" {
+		// The v2 slot is self-contained. A working system npm must not
+		// mask a missing bundled npm. Legacy selectors can use host tools.
+		data, _ := os.ReadFile(s.runtimeVersionMetaPath(runtime, version))
+		if strings.HasPrefix(string(data), "deploycp-managed-v2 ") {
+			if _, err := exec.LookPath(filepath.Join(filepath.Dir(binary), "npm")); err != nil {
+				return false
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, binary, "-e", "require('http'); console.log(process.version)").Output()
+		return err == nil && runtimeVersionMatches(runtime, version, "node"+strings.TrimPrefix(strings.TrimSpace(string(out)), "v"))
 	}
-	if st, err := os.Stat(binary); err != nil || st.IsDir() {
-		return false
-	}
-	out, err := exec.Command(binary, args...).CombinedOutput()
-	if err != nil {
-		return false
-	}
-	return strings.Contains(string(out), expect)
+	return runtimeVersionMatches(runtime, version, detectRuntimeVersion(runtime, binary))
 }
 
 func containsRuntimeVersion(items []string, target string) bool {

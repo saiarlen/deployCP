@@ -14,6 +14,9 @@ import (
 )
 
 type Runtime struct {
+	// Persist the unit format so older records can still be checked and
+	// restored byte for byte until the next successful runtime edit.
+	PinPath                            bool   `json:",omitempty"`
 	WorkDir                            string `json:",omitempty"`
 	Vars                               map[string]string
 	Manager, WorkerClass, Requirements string
@@ -80,6 +83,8 @@ func (a Runtime) service(user string) string {
 	limits := ""
 	if a.Manager != "" || a.Requirements != "" {
 		start, limits = a.managerCommand(bin, dir)
+	} else if a.PinPath && a.Kind != "binary" {
+		limits = "Environment=PATH=" + strings.TrimSuffix(bin, "/") + ":/usr/local/bin:/usr/bin:/bin\n"
 	}
 	if len(a.Vars) > 0 {
 		limits += "EnvironmentFile=" + recordsDir + "/" + a.name() + ".env\n"
@@ -135,6 +140,7 @@ func (a Runtime) apply(ctx context.Context) response {
 			return denied
 		}
 		listener.Close()
+		a.PinPath = a.Kind != "binary"
 		if err = publish(file, a.service(s.User), 0644, 0); err != nil {
 			return err
 		}

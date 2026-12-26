@@ -132,7 +132,7 @@ func (s siteRecord) nginx() string {
  location ~* ^/wp-config[.]php { satisfy all; deny all; }
  location ~* ^/wp-content/uploads/.*[.]php { satisfy all; deny all; }`
 		}
-		body += "\n location ~ \\.php$ { try_files $uri =404; include /etc/nginx/fastcgi.conf; fastcgi_pass unix:/run/php/" + s.socketName() + ".sock; }"
+		body += "\n location ~ \\.php$ { try_files $uri =404; include /etc/nginx/fastcgi.conf; fastcgi_pass unix:" + s.socketPath() + "; }"
 	case s.Kind != "static":
 		// Source code must never be served while waiting for runtime attachment.
 		body = "location / { return 503; }"
@@ -336,14 +336,14 @@ func (s *siteRecord) create(ctx context.Context, password string) (err error) {
 		if err = publish(pool, data, 0644, 0); err != nil {
 			return err
 		}
-		service := "php" + s.PHP + "-fpm"
+		service := s.poolService()
 		defer func() {
 			if err != nil {
 				_ = os.Remove(pool)
 				rollback(func(c context.Context) { _ = system(c, "reload", service) })
 			}
 		}()
-		if command(ctx, "/usr/sbin/php-fpm"+s.PHP, "-t").Run() != nil || system(ctx, "reload", service) != nil {
+		if s.reloadPool(ctx) != nil {
 			return denied
 		}
 	}
@@ -378,7 +378,7 @@ func (s *siteRecord) create(ctx context.Context, password string) (err error) {
 		}
 	}
 	// PHP and application users must not be able to traverse another home.
-	if err = command(ctx, "/usr/bin/setfacl", "--set", "u::rwx,u:www-data:--x,g::r-x,m::r-x,o::---", s.Home()).Run(); err != nil {
+	if err = command(ctx, "/usr/bin/setfacl", "--set", "u::rwx,u:"+webAccount()+":--x,g::r-x,m::r-x,o::---", s.Home()).Run(); err != nil {
 		return err
 	}
 	return os.Chown(s.Home(), s.UID, s.GID)

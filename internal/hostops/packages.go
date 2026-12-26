@@ -3,7 +3,6 @@ package hostops
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -53,6 +52,18 @@ func (p Package) plan() (packagePlan, error) {
 	}
 	return packagePlan{}, denied
 }
+
+// RequiredPackages keeps read-only catalog discovery aligned with the worker.
+// The worker always recomputes and validates the plan on receipt.
+func (p Package) RequiredPackages() []string {
+	plan, _ := p.plan()
+	return plan.names
+}
+
+func (p Package) MatchesOrigin(data []byte) bool {
+	return string(data) == p.v2Marker() || string(data) == p.legacyMarker()
+}
+
 func (p Package) validate(op string) error {
 	switch op {
 	case "runtime-refresh":
@@ -67,7 +78,15 @@ func (p Package) validate(op string) error {
 		if p.Version == "" {
 			return nil
 		}
-	case "runtime-install", "runtime-remove":
+	case "runtime-install":
+		// Legacy APT clients select series. An exact upstream release must
+		// never fall back to a different build after its pin is retired.
+		if (p.Kind == "node" || p.Kind == "go") && strings.Count(p.Version, ".") == 2 {
+			if _, ok := p.official(); !ok {
+				return denied
+			}
+		}
+	case "runtime-remove":
 	default:
 		return denied
 	}
@@ -135,6 +154,9 @@ func (p Package) apply(ctx context.Context, op string) response {
 		return response{Failed: p.selectDefault(ctx) != nil}
 	}
 	if op == "runtime-refresh" {
+		if rpmHost() {
+			return response{Failed: command(ctx, "/usr/bin/dnf", "-q", "--refresh", "makecache").Run() != nil}
+		}
 		// Host administrators own sources and trust configuration.
 		cmd := command(ctx, "/usr/bin/apt-get", "-o", "Acquire::AllowInsecureRepositories=false", "-o", "APT::Update::Error-Mode=any", "update")
 		return response{Failed: cmd.Run() != nil}
@@ -161,7 +183,7 @@ func (p Package) apply(ctx context.Context, op string) response {
 		if os.IsNotExist(err) && op == "runtime-install" {
 			return nil
 		}
-		if rootDir(dest) != nil || !matchesConfig(dest+"/.deploycp-origin", marker, false) || p.inUse() || defaultPointsInto(dest, plan.command) {
+		if rootDir(dest) != nil || !p.ownsSlot(dest) || p.inUse() || defaultPointsInto(dest, plan.command) {
 			return denied
 		}
 		return nil
@@ -201,9 +223,15 @@ func (p Package) apply(ctx context.Context, op string) response {
 	return response{Failed: err != nil}
 }
 
-// Outside PHP-FPM, install side by side from APT's authenticated indexes.
-// dpkg-deb extracts payloads only. No maintainer scripts or alternatives run.
+// Resolve pinned archives before the distro-specific paths. Legacy APT
+// series and Debian Python use private extraction without changing alternatives.
 func (p Package) stage(ctx context.Context, plan packagePlan, stage string) error {
+	if d, ok := p.official(); ok {
+		return p.stageOfficial(ctx, plan, stage, d)
+	}
+	if rpmHost() {
+		return p.stageRPM(ctx, plan, stage)
+	}
 	if err := os.Mkdir(stage+"/bin", 0755); err != nil {
 		return err
 	}
@@ -278,54 +306,69 @@ func (p Package) stage(ctx context.Context, plan packagePlan, stage string) erro
 }
 
 func (p Package) verifyAsNobody(ctx context.Context, entry, check string) error {
-	nobody, err := user.Lookup("nobody")
-	if err != nil {
-		return err
+	args := []string{check}
+	if p.Kind == "node" {
+		args = []string{"-e", "require('http'); console.log(process.version)"}
 	}
-	uid, e := strconv.ParseUint(nobody.Uid, 10, 32)
-	gid, g := strconv.ParseUint(nobody.Gid, 10, 32)
-	if e != nil || g != nil || uid == 0 || gid == 0 {
-		return denied
-	}
-	cmd := command(ctx, entry, check)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}}
-	out, err := cmd.Output()
+	out, err := runRuntimeTool(ctx, entry, args...)
 	if err != nil || !p.matches(string(out)) {
 		return denied
 	}
 	return nil
 }
 
-func (p Package) installPHP(ctx context.Context, plan packagePlan) error {
-	if _, err := os.Stat(plan.binary); err == nil && system(ctx, "is-active", "--quiet", "php"+p.Version+"-fpm") == nil {
-		return nil
-	}
-	args := append([]string{"--no-remove", "--no-upgrade", "--no-install-recommends", "-y", "install"}, plan.names...)
-	dry := command(ctx, "/usr/bin/apt-get", append([]string{"-s"}, args...)...)
-	out, err := dry.Output()
+func (p Package) verifyTool(ctx context.Context, entry string, args ...string) error {
+	_, err := runRuntimeTool(ctx, entry, args...)
+	return err
+}
+
+func runRuntimeTool(ctx context.Context, entry string, args ...string) ([]byte, error) {
+	nobody, err := user.Lookup("nobody")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !newPackagesOnly(string(out)) {
-		return denied
+	uid, e := strconv.ParseUint(nobody.Uid, 10, 32)
+	gid, g := strconv.ParseUint(nobody.Gid, 10, 32)
+	if e != nil || g != nil || uid == 0 || gid == 0 {
+		return nil, denied
 	}
-	// Refuse a side effect on an existing PHP CLI selection.
+	cmd := command(ctx, entry, args...)
+	cmd.Env = append(cmd.Env, "HOME=/nonexistent", "NPM_CONFIG_UPDATE_NOTIFIER=false", "GOTOOLCHAIN=local")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}}
+	return cmd.Output()
+}
+
+func (p Package) installPHP(ctx context.Context, plan packagePlan) error {
+	unit := "php" + p.Version + "-fpm"
+	_, cliErr := os.Stat(plan.binary)
+	active := cliErr == nil && system(ctx, "is-active", "--quiet", unit) == nil
 	before, _ := filepath.EvalSymlinks("/usr/bin/php")
 	if before != "" && before != plan.binary {
+		// A preconfigured secondary CLI/FPM pair may be registered as is.
+		// Installing packages here could change the host alternatives.
+		if active {
+			return nil
+		}
 		return denied
 	}
-	cmd := command(ctx, "/usr/bin/apt-get", args...)
-	cmd.Env = append(cmd.Env, "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=l")
-	if err = cmd.Run(); err != nil {
+	names := plan.names
+	for _, ext := range []string{"mysql", "pgsql", "sqlite3", "curl", "gd", "mbstring", "xml", "zip", "intl", "bcmath"} {
+		names = append(names, "php"+p.Version+"-"+ext)
+	}
+	if err := installAPT(ctx, names); err != nil {
 		return err
 	}
-	return system(ctx, "is-active", "--quiet", fmt.Sprintf("php%s-fpm", p.Version))
+	if !active && system(ctx, "enable", "--now", unit) != nil {
+		return denied
+	}
+	return system(ctx, "is-active", "--quiet", unit)
 }
 
 // APT prints an old version immediately after the package name on
 // replacement. The architecture in brackets at the end is also present on
 // fresh installs. Only accept install lines starting with a new candidate.
 func newPackagesOnly(output string) bool {
+	installed := make(map[string]bool)
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
@@ -334,11 +377,18 @@ func newPackagesOnly(output string) bool {
 		switch fields[0] {
 		case "Remv", "Purg":
 			return false
+		case "Conf":
+			// Pending packages from interrupted host maintenance must be
+			// repaired separately before a runtime install is allowed.
+			if len(fields) < 2 || !installed[fields[1]] {
+				return false
+			}
 		case "Inst":
 			if len(fields) < 3 || !strings.HasPrefix(fields[2], "(") {
 				return false
 			}
+			installed[fields[1]] = true
 		}
 	}
-	return true
+	return len(installed) > 0
 }

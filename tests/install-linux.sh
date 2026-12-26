@@ -4,6 +4,10 @@
 set -euo pipefail
 [[ -f /.dockerenv && "${DEPLOYCP_DISPOSABLE_TEST:-}" == 1 && $EUID == 0 && ! -e /opt/deploycp && $(wc -l </proc/net/route) == 1 && ! -e /usr/local/bin/deploycp ]] || exit 2
 export DEPLOYCP_PROFILE="${1:?missing profile}" DEPLOYCP_COMPONENTS=redis,postgres
+if [[ ${DEPLOYCP_REAL_DNF:-} == 1 ]]; then
+  [[ $1 == custom && -f /etc/redhat-release ]]
+  export DEPLOYCP_COMPONENTS=php
+fi
 export PATH="/tmp/install-tools:$PATH"
 mkdir -p /tmp/install-tools /run/systemd/system /etc/systemd/system /etc/logrotate.d
 export DEPLOYCP_VERSION=${DEPLOYCP_VERSION:-v1.2.0}
@@ -25,8 +29,14 @@ exec 6>&-
 echo "$*" >> /tmp/services
 if [[ "$*" == 'is-active --quiet redis-server' && -f /tmp/stop-redis ]]; then exit 1; fi
 if [[ "$*" == 'reload-or-restart proftpd' && -f /tmp/stop-ftps ]]; then exit 1; fi
-if [[ -e /tmp/install-tools/ubuntu ]]; then
+if [[ -e /tmp/install-tools/native ]]; then
   case "$*" in
+    'enable --now php-fpm.service'|'enable --now php-fpm')
+      mkdir -p /run/php-fpm
+      [[ -S /run/php-fpm/www.sock ]] || exec /usr/sbin/php-fpm -D
+      exit 0 ;;
+    'is-active --quiet php-fpm') [[ -S /run/php-fpm/www.sock ]]; exit ;;
+    'reload php-fpm') exec kill -USR2 "$(cat /run/php-fpm/php-fpm.pid)" ;;
     'enable --now php8.5-fpm.service')
       mkdir -p /run/php
       exec /usr/sbin/php-fpm8.5 -D ;;
@@ -123,9 +133,13 @@ case "$*" in
   'get sshd action nftables port') sed -n 's/^port = //p' /etc/fail2ban/jail.d/deploycp.local ;;
 esac
 SH
+if [[ ${DEPLOYCP_REAL_DNF:-} == 1 ]]; then
+  unlink /tmp/install-tools/apt-get
+  touch /tmp/requests
+fi
 chmod 755 /tmp/install-tools/*
-if [[ ${DEPLOYCP_REAL_APT:-} == 1 ]]; then
-  touch /tmp/install-tools/ubuntu
+if [[ ${DEPLOYCP_REAL_APT:-} == 1 || ${DEPLOYCP_REAL_DNF:-} == 1 ]]; then
+  touch /tmp/install-tools/native
   mv /usr/bin/systemctl /usr/bin/systemctl.orig
   ln -s /tmp/install-tools/systemctl /usr/bin/systemctl
 else
@@ -212,7 +226,7 @@ if [[ $1 == full ]]; then
   [[ -s /var/lib/deploycp/db/deploycp.sqlite ]]
   unlink /tmp/stop-redis
   echo 'PASS rejected changed ingress, invalid configuration, unsafe FTPS key, missing token and inactive service'
-elif [[ $1 == custom ]]; then
+elif [[ $1 == custom && ${DEPLOYCP_REAL_DNF:-} != 1 ]]; then
   # Staging can be repeated without re-enrolling or replacing trust files.
   mv assets/adminer/adminer.php /tmp/adminer
   if "${installer[@]}" >/tmp/interrupted 2>&1; then exit 1; fi
@@ -242,7 +256,7 @@ if [[ $1 == full ]]; then
   cmp /tmp/original /var/lib/deploycp/db/setup-token
   [[ $initial == "$(stat -c %i /var/lib/deploycp/db/deploycp.sqlite)" ]]
   echo 'PASS service interruption, concurrency, unsafe checkpoint, SIGKILL and preserved database'
-elif [[ $1 == custom ]]; then
+elif [[ $1 == custom && ${DEPLOYCP_REAL_DNF:-} != 1 ]]; then
   sha256sum -c /tmp/trust
   echo 'PASS custom profile staging recovery'
 fi
@@ -333,7 +347,7 @@ case "$1" in
  minimal) want="" ;;
  standard) want="mariadb-server" ;;
  full) want="mariadb-server postgresql redis-server proftpd-basic varnish" ;;
- custom) want="postgresql redis-server" ;;
+ custom) want="postgresql redis-server"; if [[ ${DEPLOYCP_REAL_DNF:-} == 1 ]]; then want=""; fi ;;
 esac
 for package in mariadb-server postgresql redis-server proftpd-basic varnish;do
  if [[ " $want " == *" $package "* ]]; then

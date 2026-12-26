@@ -28,6 +28,9 @@ async function check(browser, width) {
       failures.push("Unexpected remote origin " + url.origin);
       return route.abort();
     }
+    if (url.pathname.startsWith("/settings/runtime-versions/")) {
+      return route.fulfill({status: 400, json: {ok:false, error:"Fixture request refused"}});
+    }
     if (req.resourceType() === "document") {
       return route.fulfill({path: path.join(fixtures, current + ".html")});
     }
@@ -63,6 +66,61 @@ async function check(browser, width) {
     }
     assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
     await page.screenshot({path: path.join(fixtures, view + width + ".png"), animations: "disabled"});
+    if (view === "services") {
+      const cards = page.locator("[data-runtime-card]");
+      assert.equal(await cards.count(), 4);
+      assert.equal(await cards.locator('select.runtime-version-select').count(), 4);
+      assert.equal(await cards.locator('input[name="version"]:not([type="hidden"])').count(), 0);
+      assert.equal(await page.locator('[data-runtime-card="python"] [data-runtime-action="set-default"]').count(), 0);
+      for (const form of await cards.locator(".runtime-controls").all()) {
+        const select = form.locator("select");
+        const options = select.locator('option:not([value=""])');
+        const count = await options.count();
+        assert.equal(await select.isDisabled(), count === 0);
+        assert.equal(await form.locator("button").isDisabled(), count === 0);
+        if (count) {
+          const value = await options.first().getAttribute("value");
+          await select.selectOption(value);
+          assert.equal(await form.evaluate(el => new FormData(el).get("version")), value);
+          if (width >= 1024) {
+            assert.equal((await select.boundingBox()).y, (await form.locator("button").boundingBox()).y);
+          }
+        }
+      }
+      const section = page.locator("#runtime-management").locator("..");
+      const target = width < 640 ? page.locator('[data-runtime-card="php"]') : section;
+      await target.evaluate(el => el.scrollIntoView({block:"center"}));
+      await target.screenshot({
+        path: path.join(fixtures, "runtimes" + width + ".png"), animations: "disabled"
+      });
+      // Exercise form serialization, async interception and retry after an error.
+      for (const form of await cards.locator('[data-runtime-action="install"]:has(select:enabled)').all()) {
+        const button = form.locator("button");
+        const action = await form.getAttribute("action");
+        const [req] = await Promise.all([
+          page.waitForRequest(r => new URL(r.url()).pathname === action, {timeout: 5000}),
+          button.click()
+        ]);
+        assert.equal(req.method(), "POST");
+        assert.equal(req.headers().prefer, "respond-async");
+        assert.equal(req.headers()["x-deploycp-async"], "runtime");
+        assert(req.postData().includes('name="_csrf"'));
+        assert(req.postData().includes('name="version"\r\n\r\n' + await form.locator("select").inputValue()));
+        await page.locator("#runtime-terminal-output").filter({hasText:"Fixture request refused"}).waitFor({timeout:5000});
+        await page.locator("#runtime-terminal-close").click();
+        assert(await button.isEnabled());
+      }
+    }
+    if (view === "security") {
+      assert.equal(await page.locator("[data-runtime-card]").count(), 0);
+      current = "services";
+      await Promise.all([
+        page.waitForEvent("domcontentloaded", {timeout: 5000}),
+        page.locator('.settings-tab[data-tab="services"]').click()
+      ]);
+      assert.equal(new URL(page.url()).searchParams.get("tab"), "services");
+      await page.locator('[data-runtime-card="node"]').waitFor({state:"visible", timeout:5000});
+    }
     if (view === "operations") {
       const edited = await page.evaluate(async () => {
         await new Promise((resolve, reject) =>

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,15 +78,13 @@ type SettingsHandler struct {
 	portInfoService    *services.PortInfoService
 }
 
-type runtimeSummary struct {
-	Runtime       string
-	SourceLabel   string
-	Installed     int
-	Ready         int
-	ChoiceCount   int
-	Default       string
-	DefaultBinary string
-	DefaultScope  string
+type runtimeCard struct {
+	Kind, Name     string
+	Default        services.RuntimeDefaultStatus
+	Catalog        services.RuntimeCatalog
+	DefaultChoices []string
+	CanRestore     bool
+	Current        string
 }
 
 func NewSettingsHandler(
@@ -132,10 +131,6 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	if err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	}
-	if err := h.service.SyncInstalledRuntimeCatalogs(); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
-	}
-
 	svcItems, svcErr := h.svcService.ListSystem(c.Context())
 	if svcErr != nil {
 		h.base.Sessions.SetFlash(c, svcErr.Error())
@@ -270,37 +265,12 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	if h.updateService != nil {
 		updateView = h.updateService.FooterView()
 	}
-	if h.runtimeService != nil {
-		for _, runtime := range []string{"go", "node", "python", "php"} {
-			if runtime == "php" && len(h.service.RuntimeVersionStates("php")) > 0 {
-				continue
-			}
-			if _, err := h.runtimeService.ImportSystemDefaultRuntime(runtime); err == nil {
-				_ = h.service.SyncInstalledRuntimeCatalogs()
-			}
-		}
+	// Package metadata and interpreter probes are only needed on Services.
+	// Do not write a catalog snapshot from a GET racing a background install.
+	var runtimeCards []runtimeCard
+	if activeTab == "services" {
+		runtimeCards = h.runtimeCards()
 	}
-
-	goEntries := h.service.RuntimeVersionStates("go")
-	nodeEntries := h.service.RuntimeVersionStates("node")
-	pythonEntries := h.service.RuntimeVersionStates("python")
-	phpEntries := h.service.RuntimeVersionStates("php")
-	goChoices := h.service.AvailableRuntimeVersions("go")
-	nodeChoices := h.service.AvailableRuntimeVersions("node")
-	pythonChoices := h.service.AvailableRuntimeVersions("python")
-	phpChoices := h.service.AvailableRuntimeVersions("php")
-	goOlderChoices := h.service.OlderRuntimeVersions("go")
-	nodeOlderChoices := h.service.OlderRuntimeVersions("node")
-	pythonOlderChoices := h.service.OlderRuntimeVersions("python")
-	phpOlderChoices := h.service.OlderRuntimeVersions("php")
-	goDefault := h.runtimeDefaultStatus("go")
-	nodeDefault := h.runtimeDefaultStatus("node")
-	pythonDefault := h.runtimeDefaultStatus("python")
-	phpDefault := h.runtimeDefaultStatus("php")
-	goEntries = ensureDefaultRuntimeEntry(goEntries, goDefault)
-	nodeEntries = ensureDefaultRuntimeEntry(nodeEntries, nodeDefault)
-	pythonEntries = ensureDefaultRuntimeEntry(pythonEntries, pythonDefault)
-	phpEntries = ensureDefaultRuntimeEntry(phpEntries, phpDefault)
 	portInfo := services.PortInfoView{}
 	if activeTab == "ports" && h.portInfoService != nil {
 		portInfo = h.portInfoService.View(c.Context(), c.Query("port"))
@@ -319,118 +289,106 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	factorPolicy, _ := h.service.FactorPolicy()
 	databaseAccess, accessErr := h.service.DatabaseAccess()
 	return h.base.Render(c, "settings_index", fiber.Map{
-		"FactorCoverage":            coverage,
-		"HTTPSRequired":             h.base.Config.Security.RequireHTTPS,
-		"ProxyValidation":           h.base.Config.Security.CheckProxy,
-		"BackupResult":              backupResult(h.base.Config.Paths.LogRoot),
-		"Install":                   h.service.ProfileView(c.Query("profile")),
-		"FactorPolicy":              factorPolicy,
-		"DBAccess":                  databaseAccess,
-		"DBAccessUnavailable":       accessErr != nil,
-		"Title":                     "Settings",
-		"Items":                     items,
-		"SvcItems":                  svcItems,
-		"Types":                     h.svcService.Types(),
-		"PlatformName":              h.svcService.PlatformName(),
-		"TotalCount":                total,
-		"RunningCount":              running,
-		"StoppedCount":              total - running,
-		"EnabledCount":              enabled,
-		"DisabledCount":             total - enabled,
-		"Users":                     userRows,
-		"PlatformOptions":           platformOptions,
-		"Events":                    events,
-		"EventsPage":                eventsPage,
-		"EventsPages":               eventsPages,
-		"EventsTotal":               eventsTotal,
-		"EventsStart":               eventsStart,
-		"EventsEnd":                 eventsEnd,
-		"PanelLogs":                 h.panelLogsForView(),
-		"SSHProtectionAvailable":    h.base.Config.App.Separated,
-		"FirewallRules":             firewallRules,
-		"FirewallBackend":           firewallBackend,
-		"FirewallHostActive":        firewallHostActive,
-		"FirewallUnavailable":       firewallUnavailable,
-		"CustomDomain":              customDomain,
-		"ProftpdMasqueradeAddress":  proftpdMasqueradeAddress,
-		"PanelTimezone":             panelTimezone,
-		"SupportedTimezones":        h.service.SupportedTimezones(),
-		"PanelBasicEnabled":         basicAuthEnabled,
-		"PanelBasicUser":            basicAuthUsername,
-		"PanelRobotsBlocked":        panelRobotsBlocked,
-		"PanelIPAllowlist":          panelIPAllowlist,
-		"PanelIPDenylist":           panelIPDenylist,
-		"PanelUserAgentDenylist":    panelUserAgentDenylist,
-		"PanelRateLimitEnabled":     panelRateLimitEnabled,
-		"PanelRateLimitPerMinute":   panelRateLimitPerMinute,
-		"GoRuntimeEntries":          goEntries,
-		"NodeRuntimeEntries":        nodeEntries,
-		"PythonRuntimeEntries":      pythonEntries,
-		"PHPRuntimeEntries":         phpEntries,
-		"GoRuntimeChoices":          goChoices,
-		"NodeRuntimeChoices":        nodeChoices,
-		"PythonRuntimeChoices":      pythonChoices,
-		"PHPRuntimeChoices":         phpChoices,
-		"GoRuntimeOlderChoices":     subtractRuntimeChoices(goOlderChoices, goChoices),
-		"NodeRuntimeOlderChoices":   subtractRuntimeChoices(nodeOlderChoices, nodeChoices),
-		"PythonRuntimeOlderChoices": subtractRuntimeChoices(pythonOlderChoices, pythonChoices),
-		"PHPRuntimeOlderChoices":    subtractRuntimeChoices(phpOlderChoices, phpChoices),
-		"GoVersions":                h.service.RuntimeVersions("go"),
-		"NodeVersions":              h.service.RuntimeVersions("node"),
-		"PythonVersions":            h.service.RuntimeVersions("python"),
-		"PHPVersions":               h.service.RuntimeVersions("php"),
-		"GoRuntimeDefault":          goDefault,
-		"NodeRuntimeDefault":        nodeDefault,
-		"PythonRuntimeDefault":      pythonDefault,
-		"PHPRuntimeDefault":         phpDefault,
-		"GoRuntimeSummary":          buildRuntimeSummary("go", goEntries, goChoices, goDefault),
-		"NodeRuntimeSummary":        buildRuntimeSummary("node", nodeEntries, nodeChoices, nodeDefault),
-		"PythonRuntimeSummary":      buildRuntimeSummary("python", pythonEntries, pythonChoices, pythonDefault),
-		"PHPRuntimeSummary":         buildRuntimeSummary("php", phpEntries, phpChoices, phpDefault),
-		"PortInfo":                  portInfo,
-		"ActiveTab":                 activeTab,
-		"UpdateView":                updateView,
+		"FactorCoverage":           coverage,
+		"HTTPSRequired":            h.base.Config.Security.RequireHTTPS,
+		"ProxyValidation":          h.base.Config.Security.CheckProxy,
+		"BackupResult":             backupResult(h.base.Config.Paths.LogRoot),
+		"Install":                  h.service.ProfileView(c.Query("profile")),
+		"FactorPolicy":             factorPolicy,
+		"DBAccess":                 databaseAccess,
+		"DBAccessUnavailable":      accessErr != nil,
+		"Title":                    "Settings",
+		"Items":                    items,
+		"SvcItems":                 svcItems,
+		"Types":                    h.svcService.Types(),
+		"PlatformName":             h.svcService.PlatformName(),
+		"TotalCount":               total,
+		"RunningCount":             running,
+		"StoppedCount":             total - running,
+		"EnabledCount":             enabled,
+		"DisabledCount":            total - enabled,
+		"Users":                    userRows,
+		"PlatformOptions":          platformOptions,
+		"Events":                   events,
+		"EventsPage":               eventsPage,
+		"EventsPages":              eventsPages,
+		"EventsTotal":              eventsTotal,
+		"EventsStart":              eventsStart,
+		"EventsEnd":                eventsEnd,
+		"PanelLogs":                h.panelLogsForView(),
+		"SSHProtectionAvailable":   h.base.Config.App.Separated,
+		"FirewallRules":            firewallRules,
+		"FirewallBackend":          firewallBackend,
+		"FirewallHostActive":       firewallHostActive,
+		"FirewallUnavailable":      firewallUnavailable,
+		"CustomDomain":             customDomain,
+		"ProftpdMasqueradeAddress": proftpdMasqueradeAddress,
+		"PanelTimezone":            panelTimezone,
+		"SupportedTimezones":       h.service.SupportedTimezones(),
+		"PanelBasicEnabled":        basicAuthEnabled,
+		"PanelBasicUser":           basicAuthUsername,
+		"PanelRobotsBlocked":       panelRobotsBlocked,
+		"PanelIPAllowlist":         panelIPAllowlist,
+		"PanelIPDenylist":          panelIPDenylist,
+		"PanelUserAgentDenylist":   panelUserAgentDenylist,
+		"PanelRateLimitEnabled":    panelRateLimitEnabled,
+		"PanelRateLimitPerMinute":  panelRateLimitPerMinute,
+		"RuntimeCards":             runtimeCards,
+		"GoVersions":               h.service.RuntimeVersions("go"),
+		"NodeVersions":             h.service.RuntimeVersions("node"),
+		"PythonVersions":           h.service.RuntimeVersions("python"),
+		"PHPVersions":              h.service.RuntimeVersions("php"),
+		"PortInfo":                 portInfo,
+		"ActiveTab":                activeTab,
+		"UpdateView":               updateView,
 	})
 }
 
-func subtractRuntimeChoices(all, current []string) []string {
-	if len(all) == 0 {
-		return []string{}
-	}
-	seen := map[string]struct{}{}
-	for _, item := range current {
-		seen[strings.TrimSpace(item)] = struct{}{}
-	}
-	out := make([]string, 0, len(all))
-	for _, item := range all {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
+func (h *SettingsHandler) runtimeCards() []runtimeCard {
+	kinds := []string{"go", "node", "python", "php"}
+	if h.runtimeService != nil && !h.base.Config.App.Separated {
+		for _, kind := range kinds {
+			if kind == "php" && len(h.service.RuntimeVersions(kind)) > 0 {
+				continue
+			}
+			_, _ = h.runtimeService.ImportSystemDefaultRuntime(kind)
 		}
-		if _, ok := seen[item]; ok {
-			continue
-		}
-		out = append(out, item)
+		_ = h.service.SyncInstalledRuntimeCatalogs()
 	}
-	return out
+	catalogs := h.service.RuntimeCatalogs(kinds...)
+	cards := make([]runtimeCard, 0, len(kinds))
+	for _, kind := range kinds {
+		cards = append(cards, h.runtimeCard(kind, catalogs[kind]))
+	}
+	return cards
 }
 
-func ensureDefaultRuntimeEntry(entries []services.RuntimeVersionState, def services.RuntimeDefaultStatus) []services.RuntimeVersionState {
-	if strings.TrimSpace(def.Version) == "" {
-		return entries
+// A distribution PHP binary reports a patch (8.5.4), but its registered
+// CLI/FPM slot uses a series (8.5). Never synthesize an actionable slot.
+func currentRuntime(kind, version string, def services.RuntimeDefaultStatus) bool {
+	if version == "" {
+		return false
 	}
-	for _, item := range entries {
-		if strings.TrimSpace(item.Version) == strings.TrimSpace(def.Version) {
-			return entries
+	if def.Managed {
+		return version == def.Version
+	}
+	// A matching system Node or Go release is independent of our copy.
+	return kind == "php" && (version == def.Version || strings.HasPrefix(def.Version, version+"."))
+
+}
+
+func (h *SettingsHandler) runtimeCard(kind string, c services.RuntimeCatalog) runtimeCard {
+	def := h.runtimeDefaultStatus(kind)
+	card := runtimeCard{Kind: kind, Name: map[string]string{"go": "Go", "node": "Node.js", "python": "Python", "php": "PHP"}[kind], Default: def, Catalog: c}
+	card.CanRestore = h.base.Config.App.Separated && def.Managed && def.Binary == "/usr/local/bin/"+kind
+	for _, v := range c.Entries {
+		if currentRuntime(kind, v.Version, def) {
+			card.Current = v.Version
+		} else if kind != "python" && v.Verified && v.Manageable {
+			card.DefaultChoices = append(card.DefaultChoices, v.Version)
 		}
 	}
-	return append([]services.RuntimeVersionState{{
-		Version:   strings.TrimSpace(def.Version),
-		Installed: true,
-		Verified:  true,
-		Imported:  !def.Managed,
-		Protected: !def.Managed,
-	}}, entries...)
+	return card
 }
 
 func (h *SettingsHandler) Update(c *fiber.Ctx) error {
@@ -766,6 +724,9 @@ func (h *SettingsHandler) RuntimeVersionAdd(c *fiber.Ctx) error {
 
 func (h *SettingsHandler) installVersion(ctx context.Context, runtime, version string, actor *uint, ip string, lock *os.File) (services.RuntimeActionResult, error) {
 	var result services.RuntimeActionResult
+	if h.base.Config.App.Separated && runtime == "php" && !slices.Contains(h.service.AvailableRuntimeVersions(runtime), version) {
+		return result, fmt.Errorf("version is unavailable or already installed. Refresh the repository and select an available version")
+	}
 	if h.runtimeService != nil {
 		jobs.Stage(ctx, "install")
 		var err error
@@ -784,7 +745,7 @@ func (h *SettingsHandler) installVersion(ctx context.Context, runtime, version s
 func (h *SettingsHandler) RuntimeVersionRemove(c *fiber.Ctx) error {
 	runtime := strings.ToLower(strings.TrimSpace(c.Params("runtime")))
 	version := strings.TrimSpace(c.FormValue("version"))
-	if current := h.runtimeDefaultStatus(runtime); strings.TrimSpace(current.Version) == version {
+	if currentRuntime(runtime, version, h.runtimeDefaultStatus(runtime)) {
 		return h.runtimeActionError(c, fmt.Errorf("cannot remove %s while it is the current system default for %s", version, runtime), services.RuntimeActionResult{})
 	}
 	if h.service.ProtectedRuntimeVersion(runtime, version) && h.service.VerifyInstalledRuntimeVersion(runtime, version) {
@@ -835,13 +796,8 @@ func (h *SettingsHandler) RuntimeVersionDefault(c *fiber.Ctx) error {
 	if version == "" {
 		return h.runtimeActionError(c, fmt.Errorf("version is required"), services.RuntimeActionResult{})
 	}
-	ready := h.base.Config.App.Separated && version == "system"
-	for _, item := range h.service.RuntimeVersionStates(runtime) {
-		if strings.TrimSpace(item.Version) == version && item.Verified {
-			ready = true
-			break
-		}
-	}
+	card := h.runtimeCard(runtime, services.RuntimeCatalog{Entries: h.service.RuntimeVersionStates(runtime)})
+	ready := (version == "system" && card.CanRestore) || slices.Contains(card.DefaultChoices, version)
 	if !ready {
 		return h.runtimeActionError(c, fmt.Errorf("selected %s runtime %s is not ready; repair or reinstall it first", runtime, version), services.RuntimeActionResult{})
 	}
@@ -866,7 +822,7 @@ func (h *SettingsHandler) RuntimePHPRepositoryRefresh(c *fiber.Ctx) error {
 		return h.runtimeActionError(c, err, result)
 	}
 	_ = h.service.SyncInstalledRuntimeCatalogs()
-	return h.runtimeActionSuccess(c, "PHP package repository refreshed", result)
+	return h.runtimeActionSuccess(c, "Package repositories refreshed", result)
 }
 
 func (h *SettingsHandler) runtimeActionError(c *fiber.Ctx, err error, result services.RuntimeActionResult) error {
@@ -906,33 +862,6 @@ func (h *SettingsHandler) runtimeDefaultStatus(runtime string) services.RuntimeD
 		return services.RuntimeDefaultStatus{Runtime: runtime}
 	}
 	return h.runtimeService.SystemDefaultVersion(runtime)
-}
-
-func buildRuntimeSummary(runtime string, entries []services.RuntimeVersionState, choices []string, def services.RuntimeDefaultStatus) runtimeSummary {
-	ready := 0
-	for _, item := range entries {
-		if item.Verified {
-			ready++
-		}
-	}
-	scope := "host binary"
-	if def.Managed {
-		scope = "deploycp managed"
-	}
-	source := "Managed runtime catalog"
-	if len(choices) == 0 {
-		source = "Installed versions only"
-	}
-	return runtimeSummary{
-		Runtime:       runtime,
-		SourceLabel:   source,
-		Installed:     len(entries),
-		Ready:         ready,
-		ChoiceCount:   len(choices),
-		Default:       strings.TrimSpace(def.Version),
-		DefaultBinary: strings.TrimSpace(def.Binary),
-		DefaultScope:  scope,
-	}
 }
 
 func (h *SettingsHandler) SyncSSHProtection(c *fiber.Ctx) error {
@@ -1522,7 +1451,7 @@ func (h *SettingsHandler) runtimeVersionUsage(runtime, version string) (int, []s
 
 	if h.runtimeService != nil {
 		current := h.runtimeDefaultStatus(rt)
-		if strings.EqualFold(strings.TrimSpace(current.Version), ver) {
+		if currentRuntime(rt, ver, current) {
 			usage["system default"] = struct{}{}
 		}
 	}

@@ -11,12 +11,13 @@ if [[ -x ./prior-controller ]]; then
   mv ./deploycp ./candidate
   mv ./prior-controller ./deploycp
 fi
+export DEPLOYCP_VERSION=v1.2.2
 source tests/install-linux.sh minimal
 if [[ -x "$release/candidate" ]]; then
   mv "$release/candidate" "$release/deploycp"
   echo "Testing upgrade between different controller builds"
 fi
-export DEPLOYCP_VERSION=v1.2.1
+export DEPLOYCP_VERSION=v1.2.3
 sqlite3() { command sqlite3 -cmd '.timeout 10000' "$@"; }
 scratch=$(mktemp -d)
 old_tree=$(stat -c '%d:%i' "$CORE_DIR")
@@ -125,7 +126,7 @@ if [[ ${prior_build:-false} == true ]]; then
 else
   page /profile
 fi
-grep -qx APP_VERSION=v1.2.1 "$ENV_FILE"
+grep -qx APP_VERSION=v1.2.3 "$ENV_FILE"
 echo 'PASS upgrade, login and version'
 cd "$CORE_DIR"
 bin/deploycp inventory > "$scratch/inventory"
@@ -168,7 +169,7 @@ grep -q '^failed ' "$LOG_DIR/system/backup.status"
 echo 'PASS missing database refusal'
 # Prepare a failed snapshot without modifying the panel database.
 ln -s /bin/false "/tmp/install-tools/sqlite3"
-if DEPLOYCP_VERSION=v1.2.2 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
+if DEPLOYCP_VERSION=v1.2.4 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
 grep -i snapshot "$scratch/snapshot.log"
 mv "/tmp/install-tools/sqlite3" "$scratch/failed-snapshot"
 check_data

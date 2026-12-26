@@ -173,7 +173,7 @@ func (s *ServiceService) Catalog() []ServiceCatalogItem {
 			Key:         "php-fpm-" + keyVer,
 			Title:       "PHP-FPM " + version,
 			Description: "PHP FastCGI process manager pool",
-			Name:        "php" + version + "-fpm",
+			Name:        s.phpUnit(version),
 			Type:        "php-fpm",
 			Priority:    60,
 		})
@@ -511,7 +511,21 @@ func (s *ServiceService) findByRef(ref string) (*models.ManagedService, error) {
 	return nil, err
 }
 
+// Separated Enterprise Linux hosts use one native PHP-FPM stream.
+// Service actions and dependency checks must target its actual unit.
+func (s *ServiceService) phpUnit(version string) string {
+	if s.cfg != nil && s.cfg.App.Separated {
+		if _, err := os.Stat("/etc/redhat-release"); err == nil {
+			return "php-fpm"
+		}
+	}
+	return "php" + version + "-fpm"
+}
+
 func (s *ServiceService) phpVersions() []string {
+	if s.cfg != nil && s.cfg.App.Separated {
+		return (&SettingsService{cfg: s.cfg}).PHPFPMVersions()
+	}
 	seen := map[string]struct{}{}
 	found := make([]string, 0, 6)
 	for _, v := range s.aptPHPFPMVersions() {
@@ -628,7 +642,7 @@ func (s *ServiceService) coreSystemServices() []models.ManagedService {
 		{Name: "varnish", Type: "cache", PlatformName: platformName, Enabled: false, Tags: "cache,varnish", Description: "Varnish HTTP accelerator cache."},
 	}
 	for _, version := range s.phpVersions() {
-		name := "php" + version + "-fpm"
+		name := s.phpUnit(version)
 		services = append(services, models.ManagedService{
 			Name:         name,
 			Type:         "php-fpm",

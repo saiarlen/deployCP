@@ -8,6 +8,20 @@ import (
 )
 
 func (p Package) marker() string {
+	if _, official := p.official(); official || rpmHost() {
+		return p.v2Marker()
+	}
+	return p.legacyMarker()
+}
+
+func (p Package) v2Marker() string { return "deploycp-managed-v2 " + p.Kind + " " + p.Version + "\n" }
+
+func (p Package) ownsSlot(dir string) bool {
+	file := dir + "/.deploycp-origin"
+	return matchesConfig(file, p.legacyMarker(), false) || matchesConfig(file, p.v2Marker(), false)
+}
+
+func (p Package) legacyMarker() string {
 	return "deploycp-managed-debian-v1 " + p.Kind + " " + p.Version + "\n"
 }
 
@@ -47,7 +61,7 @@ func (p Package) selectDefault(ctx context.Context) error {
 		}
 		slot := runtimeRoot + "/" + name + "/" + p.Version
 		entry := slot + "/bin/" + name
-		if trustedParent(entry) != nil || !matchesConfig(slot+"/.deploycp-origin", p.marker(), false) {
+		if trustedParent(entry) != nil || !p.ownsSlot(slot) {
 			return denied
 		}
 		actual, err := filepath.EvalSymlinks(entry)
@@ -55,6 +69,9 @@ func (p Package) selectDefault(ctx context.Context) error {
 			return denied
 		}
 		if name == "php" {
+			if rpmHost() {
+				plan.binary = "/usr/bin/php"
+			}
 			if actual != plan.binary {
 				return denied
 			}

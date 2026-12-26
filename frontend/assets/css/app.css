@@ -1021,22 +1021,48 @@ body.light-theme .settings-tab-active { color: var(--primary-dark); }
   color: var(--danger);
   background: var(--danger-soft);
 }
-.runtime-summary-grid {
+.runtime-card {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
 }
-.runtime-summary-pill {
-  display: inline-flex;
+.runtime-card .runtime-version-list {
+  min-height: 1.875rem;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.35rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+}
+.runtime-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7.5rem;
+  gap: var(--space-2);
+}
+.runtime-controls .field {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.runtime-controls .settings-field-error {
+  grid-column: 1 / -1;
+  order: 1;
+}
+.runtime-controls .settings-field-error:empty {
+  display: none;
+}
+.runtime-controls :disabled {
+  cursor: not-allowed;
+}
+.runtime-controls .btn:disabled {
   background: var(--bg-subtle);
   color: var(--text-sec);
-  font-size: 0.75rem;
-  line-height: 1.2;
+  border-color: var(--border);
+  box-shadow: none;
+}
+.runtime-default {
+  border-top: 1px solid var(--border);
+  margin-top: auto;
+  padding-top: var(--space-3);
+}
+@media (max-width: 640px) {
+  .runtime-controls { grid-template-columns: minmax(0, 1fr); }
 }
 .confirm-modal-card.runtime-terminal-card {
   width: min(32rem, calc(100vw - 2rem));

@@ -105,3 +105,15 @@ func TestSiteDependencies(t *testing.T) {
 		t.Fatal("followed symlink")
 	}
 }
+
+func TestSelectedRuntimePathForChildCommands(t *testing.T) {
+	for kind, ver := range map[string]string{"node": "node26.15.1", "go": "go1.27.5", "python": "python3.12"} {
+		r := Runtime{Kind: kind, Version: ver, Entry: "app", Port: 8888}
+		legacy := r.service("tenant")
+		r.PinPath = true
+		path := "Environment=PATH=" + runtimeRoot + "/" + kind + "/" + ver + "/bin:/usr/local/bin:/usr/bin:/bin\n"
+		if updated := r.service("tenant"); !strings.Contains(updated, path) || strings.Replace(updated, path, "", 1) != legacy {
+			t.Fatal(updated)
+		}
+	}
+}

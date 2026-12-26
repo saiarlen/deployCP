@@ -123,7 +123,31 @@ func (e SiteEdit) validate(op string) error {
 
 var versionSelector = regexp.MustCompile("^(python|go|node)[0-9]{1,3}([.][0-9]{1,3}){0,2}$")
 
+func webAccount() string {
+	if rpmHost() {
+		return "nginx"
+	}
+	return "www-data"
+}
+
+func (s siteRecord) poolService() string {
+	if rpmHost() {
+		return "php-fpm"
+	}
+	return "php" + s.PHP + "-fpm"
+}
+
+func (s siteRecord) socketPath() string {
+	if rpmHost() {
+		return "/run/php-fpm/" + s.socketName() + ".sock"
+	}
+	return "/run/php/" + s.socketName() + ".sock"
+}
+
 func (s siteRecord) poolFile() string {
+	if rpmHost() {
+		return "/etc/php-fpm.d/" + s.name() + ".conf"
+	}
 	return "/etc/php/" + s.PHP + "/fpm/pool.d/" + s.name() + ".conf"
 }
 func (s siteRecord) socketName() string {
@@ -133,7 +157,7 @@ func (s siteRecord) socketName() string {
 	return s.name()
 }
 func (s siteRecord) poolText() string {
-	text := fmt.Sprintf("[%s]\nuser = %s\ngroup = %s\nlisten = /run/php/%s.sock\nlisten.owner = www-data\nlisten.mode = 0600\npm = ondemand\npm.max_children = 4\npm.process_idle_timeout = 10s\n", s.name(), s.User, s.User, s.socketName())
+	text := fmt.Sprintf("[%s]\nuser = %s\ngroup = %s\nlisten = %s\nlisten.owner = %s\nlisten.mode = 0600\npm = ondemand\npm.max_children = 4\npm.process_idle_timeout = 10s\n", s.name(), s.User, s.User, s.socketPath(), webAccount())
 	if p := s.Settings; p != nil {
 		text += fmt.Sprintf("php_admin_value[memory_limit] = %s\nphp_admin_value[max_execution_time] = %s\nphp_admin_value[max_input_time] = %s\nphp_admin_value[max_input_vars] = %s\nphp_admin_value[post_max_size] = %s\nphp_admin_value[upload_max_filesize] = %s\n", p.Memory, p.Execution, p.Input, p.Variables, p.Post, p.Upload)
 	}
@@ -146,10 +170,17 @@ func (s siteRecord) poolText() string {
 	return text
 }
 func (s siteRecord) reloadPool(ctx context.Context) error {
-	if command(ctx, "/usr/sbin/php-fpm"+s.PHP, "-t").Run() != nil {
+	bin := "/usr/sbin/php-fpm" + s.PHP
+	if rpmHost() {
+		bin = "/usr/sbin/php-fpm"
+		if !rpmFPMMatches(ctx, s.PHP) {
+			return denied
+		}
+	}
+	if command(ctx, bin, "-t").Run() != nil {
 		return denied
 	}
-	return system(ctx, "reload", "php"+s.PHP+"-fpm")
+	return system(ctx, "reload", s.poolService())
 }
 func (s siteRecord) ownsPool() bool {
 	return s.Kind == "php" && phpVersion.MatchString(s.PHP) && trustedParent(s.poolFile()) == nil && matchesConfig(s.poolFile(), s.poolText(), false)
@@ -243,7 +274,7 @@ func (s siteRecord) switchPool(ctx context.Context, next siteRecord) (err error)
 	if migrate {
 		// A reload request can return before FPM has bound the new listener.
 		for attempt := 0; ; attempt++ {
-			info, e := os.Lstat("/run/php/" + next.socketName() + ".sock")
+			info, e := os.Lstat(next.socketPath())
 			if e == nil && info.Mode()&os.ModeSocket != 0 {
 				break
 			}

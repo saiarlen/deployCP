@@ -2227,7 +2227,7 @@ func (h *WebsiteHandler) validatePHPFPMSelection(in *services.WebsiteInput) erro
 }
 
 func (h *WebsiteHandler) runtimeVersions(runtime string) []string {
-	return h.settings.RuntimeVersions(runtime)
+	return h.settings.SiteRuntimeVersions(runtime)
 }
 
 func lockedWebsiteRuntime(site *models.Website) string {

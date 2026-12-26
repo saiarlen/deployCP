@@ -112,7 +112,7 @@ func TestPHPInstallationPlan(t *testing.T) {
 	if !newPackagesOnly(fresh) {
 		t.Fatal("architecture was mistaken for a replacement")
 	}
-	for _, line := range []string{"Inst php8.2-cli [8.2.32] (8.2.37 Debian [arm64])", "Remv php8.1", "Purg php8.1", "Inst php8.2-cli unknown", "Inst"} {
+	for _, line := range []string{"Inst php8.2-cli [8.2.32] (8.2.37 Debian [arm64])", "Remv php8.1", "Purg php8.1", "Inst php8.2-cli unknown", "Inst", "Conf other (1.2.3 Debian [arm64])", "Conf"} {
 		if newPackagesOnly(fresh + line) {
 			t.Errorf("unsafe APT plan %q", line)
 		}

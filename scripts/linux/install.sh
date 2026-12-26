@@ -184,7 +184,9 @@ install_packages() {
       apt_get_install install -y nginx certbot curl tar sqlite3 ca-certificates openssl procps cron sudo bubblewrap util-linux "${extra[@]}" ufw fail2ban logrotate acl
       ;;
     dnf)
-      dnf install -y nginx certbot curl tar sqlite sqlite-libs ca-certificates openssl procps-ng cronie openssh-clients sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
+      # EL minimal images provide curl-minimal, which conflicts with curl.
+      command -v curl >/dev/null || extra+=(curl)
+      dnf install -y nginx certbot tar sqlite sqlite-libs ca-certificates openssl procps-ng cronie openssh-clients sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
       ;;
     yum)
       yum install -y nginx certbot curl tar sqlite ca-certificates openssl procps-ng cronie openssh-clients sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
@@ -310,7 +312,7 @@ install_backup_tool_packages() {
 }
 
 install_default_php_runtime() {
-  local manager=$1 version digits binary
+  local manager=$1 version
   case "$manager" in
     apt)
       version=$(apt_php_version)
@@ -320,19 +322,12 @@ install_default_php_runtime() {
       register_package_php "$version" "/usr/bin/php$version"
       ;;
     dnf|yum)
-      # Preserve support for parallel, versioned Remi packages.
-      while read -r digits; do
-        package_available "$manager" "php$digits-php-cli" || continue
-        install_named_packages "$manager" "php$digits-php-cli" "php$digits-php-fpm" || continue
-        binary="/opt/remi/php$digits/root/usr/bin/php"
-        [[ -x "$binary" ]] || binary=$(rpm -ql "php$digits-php-cli" | awk '/\/bin\/php$/ {print;exit}')
-        [[ -x "$binary" ]] || continue
-        version=$("$binary" -n -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')
-        [[ "$version" =~ ^[0-9]+[.][0-9]+$ ]] || return 1
-        systemctl enable --now "php$digits-php-fpm"
-        register_package_php "$version" "$binary"
-        return
-      done < <("$manager" -q list 'php*-php-fpm' 2>/dev/null | sed -nE 's/^php([0-9]+)-php-fpm[.].*/\1/p' | sort -urn)
+      # The separated worker manages the active native stream and its
+      # php-fpm.service. Never silently select a parallel repository tree.
+      install_named_packages "$manager" php-fpm "${rpm_php_packages[@]}"
+      systemctl daemon-reload
+      systemctl enable --now php-fpm.service
+      register_rpm_php
       ;;
   esac
 }
