@@ -35,5 +35,9 @@ fi
 if grep -Fq "$CORE_DIR/scripts/linux/backup.sh" /etc/cron.d/deploycp-backup 2>/dev/null; then
   unlink /etc/cron.d/deploycp-backup
 fi
+if [[ -f /etc/cron.d/deploycp-catalog && ! -L /etc/cron.d/deploycp-catalog ]] &&
+   [[ $(cat /etc/cron.d/deploycp-catalog) == "41 4 * * * root $CORE_DIR/bin/deploycp refresh-runtime-catalogs" ]]; then
+  unlink /etc/cron.d/deploycp-catalog
+fi
 echo "Removed panel services and scheduled panel backups. Site services and tenant accounts remain."
 echo "Retained $CORE_DIR, $CONFIG_DIR, $DATA_DIR, $SITES_DIR and $LOG_DIR."

@@ -15,6 +15,7 @@ require (
 	github.com/shirou/gopsutil/v4 v4.26.3
 	github.com/valyala/fasthttp v1.70.0
 	golang.org/x/crypto v0.60.0
+	golang.org/x/mod v0.44.0
 	golang.org/x/sys v0.50.0
 	gorm.io/driver/mysql v1.5.7
 	gorm.io/driver/postgres v1.5.9

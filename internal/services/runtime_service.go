@@ -347,6 +347,9 @@ func (s *RuntimeService) runtimeHostChange(ctx context.Context, p hostops.Packag
 		return RuntimeActionResult{}, fmt.Errorf("runtime operation requires the host lock")
 	}
 	if _, err := hostops.Call(ctx, hostops.Request{Operation: op, Package: &p}, held[0]); err != nil {
+		if op == "runtime-refresh" {
+			return RuntimeActionResult{}, fmt.Errorf("Some catalogs could not refresh. Check the package repositories and upstream connections. Previously verified versions remain available.")
+		}
 		return RuntimeActionResult{}, fmt.Errorf("runtime change refused. Check the managed version, existing command and configured package repositories: %w", err)
 	}
 	s.audit.Record(actor, op, "runtime_version", p.Kind+":"+p.Version, ip, nil)

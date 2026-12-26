@@ -3,6 +3,7 @@ package hostops
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -81,7 +82,7 @@ func (p Package) validate(op string) error {
 	case "runtime-install":
 		// Legacy APT clients select series. An exact upstream release must
 		// never fall back to a different build after its pin is retired.
-		if (p.Kind == "node" || p.Kind == "go") && strings.Count(p.Version, ".") == 2 {
+		if (p.Kind == "node" || p.Kind == "go" || p.Kind == "python") && strings.Count(p.Version, ".") == 2 {
 			if _, ok := p.official(); !ok {
 				return denied
 			}
@@ -154,12 +155,13 @@ func (p Package) apply(ctx context.Context, op string) response {
 		return response{Failed: p.selectDefault(ctx) != nil}
 	}
 	if op == "runtime-refresh" {
+		catalogErr := RefreshCatalogs(ctx)
 		if rpmHost() {
-			return response{Failed: command(ctx, "/usr/bin/dnf", "-q", "--refresh", "makecache").Run() != nil}
+			return response{Failed: command(ctx, "/usr/bin/dnf", "-q", "--refresh", "makecache").Run() != nil || catalogErr != nil}
 		}
 		// Host administrators own sources and trust configuration.
 		cmd := command(ctx, "/usr/bin/apt-get", "-o", "Acquire::AllowInsecureRepositories=false", "-o", "APT::Update::Error-Mode=any", "update")
-		return response{Failed: cmd.Run() != nil}
+		return response{Failed: cmd.Run() != nil || catalogErr != nil}
 	}
 	plan, err := p.plan()
 	if err != nil {
@@ -183,6 +185,9 @@ func (p Package) apply(ctx context.Context, op string) response {
 		if os.IsNotExist(err) && op == "runtime-install" {
 			return nil
 		}
+		if op == "runtime-install" && p.Kind == "php" && PrivatePHP(p.Version) {
+			return denied
+		}
 		if rootDir(dest) != nil || !p.ownsSlot(dest) || p.inUse() || defaultPointsInto(dest, plan.command) {
 			return denied
 		}
@@ -196,6 +201,11 @@ func (p Package) apply(ctx context.Context, op string) response {
 			if check() != nil {
 				return denied
 			}
+			if p.Kind == "php" && PrivatePHP(p.Version) {
+				if err := stopPrivatePHP(ctx, p.Version); err != nil {
+					return err
+				}
+			}
 			return os.RemoveAll(dest)
 		})
 		return response{Failed: err != nil}
@@ -206,7 +216,11 @@ func (p Package) apply(ctx context.Context, op string) response {
 	}
 	defer os.RemoveAll(stage)
 	if err = p.stage(ctx, plan, stage); err != nil {
+		fmt.Fprintf(os.Stderr, "staging %s %s failed: %v\n", p.Kind, p.Version, err)
 		return response{Failed: true}
+	}
+	if p.Kind == "php" && matchesConfig(stage+"/.deploycp-fpm", p.Version+"\n", false) {
+		marker = p.v2Marker()
 	}
 	if publish(stage+"/.deploycp-origin", marker, 0644, 0) != nil {
 		return response{Failed: true}
@@ -216,7 +230,20 @@ func (p Package) apply(ctx context.Context, op string) response {
 			return denied
 		}
 		if _, e := os.Lstat(dest); os.IsNotExist(e) {
-			return os.Rename(stage, dest)
+			if err := os.Rename(stage, dest); err != nil {
+				return err
+			}
+			if p.Kind == "php" && PrivatePHP(p.Version) {
+				if err := startPrivatePHP(ctx, p.Version); err != nil {
+					rollback(func(c context.Context) { _ = stopPrivatePHP(c, p.Version) })
+					_ = os.Rename(dest, stage)
+					return err
+				}
+			}
+			return nil
+		}
+		if p.Kind == "php" && (PrivatePHP(p.Version) || matchesConfig(stage+"/.deploycp-fpm", p.Version+"\n", false)) {
+			return denied
 		}
 		return exchangeDirs(stage, dest)
 	})
@@ -226,8 +253,18 @@ func (p Package) apply(ctx context.Context, op string) response {
 // Resolve pinned archives before the distro-specific paths. Legacy APT
 // series and Debian Python use private extraction without changing alternatives.
 func (p Package) stage(ctx context.Context, plan packagePlan, stage string) error {
-	if d, ok := p.official(); ok {
+	if p.Kind == "php" {
+		if p.privatePHP(ctx) {
+			d, ok := p.official()
+			if !ok {
+				return denied
+			}
+			return p.buildPHP(ctx, stage, d)
+		}
+	} else if d, ok := p.official(); ok {
 		return p.stageOfficial(ctx, plan, stage, d)
+	} else if strings.Count(p.Version, ".") == 2 {
+		return denied
 	}
 	if rpmHost() {
 		return p.stageRPM(ctx, plan, stage)
@@ -346,8 +383,8 @@ func (p Package) installPHP(ctx context.Context, plan packagePlan) error {
 	if before != "" && before != plan.binary {
 		// A preconfigured secondary CLI/FPM pair may be registered as is.
 		// Installing packages here could change the host alternatives.
-		if active {
-			return nil
+		if cliErr == nil && (active || system(ctx, "enable", "--now", unit) == nil) {
+			return system(ctx, "is-active", "--quiet", unit)
 		}
 		return denied
 	}

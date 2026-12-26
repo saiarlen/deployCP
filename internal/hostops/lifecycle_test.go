@@ -10,7 +10,7 @@ func TestRuntimePackageSelectors(t *testing.T) {
 	for _, test := range []struct{ kind, selector, first, match, wrong string }{
 		{"go", "go1.22", "golang-1.22-go", "go version go1.22.4 linux/arm64", "go version go1.220 linux/arm64"},
 		{"node", "node18", "nodejs", "v18.20.4", "v180.1"},
-		{"python", "python3.11.2", "python3.11-minimal", "Python 3.11.2", "Python 3.11.20"},
+		{"python", "python3.11", "python3.11-minimal", "Python 3.11.2", "Python 3.110.2"},
 		{"php", "8.5", "php8.5-cli", "PHP 8.5.4 (cli)", "PHP 8.50.0 (cli)"},
 		{"php", "9.0", "php9.0-cli", "PHP 9.0.0 (cli)", "PHP 8.5.4 (cli)"},
 		{"php", "8.2", "php8.2-cli", "PHP 8.2.12 (cli)", "PHP 8.3.0 (cli)"},

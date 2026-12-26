@@ -60,7 +60,7 @@ type Request struct {
 	Cron       *CronJob `json:",omitempty"`
 }
 
-var service = regexp.MustCompile("^(nginx|mariadb|mysql|postgresql|redis-server|redis|php[0-9]{1,2}[.][0-9]{1,2}-fpm|php-fpm|varnish|proftpd|fail2ban|cron)$")
+var service = regexp.MustCompile("^(nginx|mariadb|mysql|postgresql|redis-server|redis|(deploycp-)?php[0-9]{1,2}[.][0-9]{1,2}-fpm|php-fpm|varnish|proftpd|fail2ban|cron)$")
 var appUnit = regexp.MustCompile("^deploycp-app-[a-z0-9][a-z0-9-]{0,120}$")
 var denied = errors.New("unsupported host operation")
 
@@ -335,6 +335,12 @@ func execute(r Request, lock *os.File) response {
 	defer cancel()
 	if r.Log != nil {
 		return r.siteLog(ctx)
+	}
+	if strings.HasPrefix(r.Unit, "deploycp-php") {
+		v := strings.TrimSuffix(strings.TrimPrefix(r.Unit, "deploycp-php"), "-fpm")
+		if !PrivatePHP(v) || !matchesConfig(privateUnitFile(v), phpUnitText(v), false) {
+			return response{Failed: true}
+		}
 	}
 	if appUnit.MatchString(r.Unit) && !managedApp(ctx, r.Unit) {
 		return response{Failed: true}

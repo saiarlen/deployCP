@@ -327,6 +327,7 @@ systemctl is-active --quiet "${SERVICE_NAME}"
 verify_panel_http
 systemctl status "${SERVICE_NAME}" --no-pager
 record_stage committed
+install_catalog_schedule || echo "WARNING: Could not schedule daily runtime catalogs." >&2
 
 # A host protection repair is independent of the panel release transaction.
 # Never alter sshd, socket units, the firewall or administrator-managed jails.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +16,9 @@ type RuntimeCatalog struct {
 	Choices     []string
 	Source      string
 	Unavailable bool
-	BlockedPHP  []string
+	Builds      map[string]bool
+	Portable    map[string]bool
+	Updated     string
 	MissingFPM  bool
 }
 
@@ -75,6 +76,33 @@ func (s *SettingsService) RuntimeCatalogs(kinds ...string) map[string]RuntimeCat
 				c.Unavailable = true
 			}
 		}
+		if !dry && s.cfg.App.Separated {
+			c.Updated = hostops.CatalogUpdated(kind)
+			if kind == "python" || kind == "php" {
+				extra := hostops.OfficialVersions(kind)
+				if len(extra) > 0 {
+					if c.Source == "" {
+						c.Source = "System"
+					}
+					c.Unavailable = false
+					if kind == "python" {
+						c.Source += " + Astral"
+						c.Portable = map[string]bool{}
+						for _, v := range extra {
+							c.Portable[v] = true
+						}
+					} else {
+						c.Source += " + PHP.net"
+						c.Builds = map[string]bool{}
+						for _, v := range extra {
+							c.Builds[v] = !slices.Contains(c.Choices, v)
+						}
+					}
+					c.Choices = appendUniqueStrings(c.Choices, extra...)
+					sortVersionSeries(c.Choices, kind)
+				}
+			}
+		}
 		if kind == "php" && !dry {
 			fpm := s.PHPFPMVersions()
 			for _, entry := range c.Entries {
@@ -87,11 +115,12 @@ func (s *SettingsService) RuntimeCatalogs(kinds ...string) map[string]RuntimeCat
 				slots = append(slots, v)
 			}
 			c.Choices = filterOutFullyInstalledPHPVersions(c.Choices, slots, fpm)
-			// Match the worker's restriction against replacing the distribution
-			// PHP CLI. An existing second CLI/FPM pair can still be registered.
-			if s.cfg.App.Separated && manager == "apt" {
-				current, _ := filepath.EvalSymlinks("/usr/bin/php")
-				c.Choices, c.BlockedPHP = compatiblePHPChoices(current, c.Choices, fpm)
+			if s.cfg.App.Separated && len(fpm) > 0 {
+				for _, v := range c.Choices {
+					if !slices.Contains(fpm, v) && c.Builds != nil {
+						c.Builds[v] = true
+					}
+				}
 			}
 			sortPHPVersions(c.Choices)
 		} else {
@@ -100,17 +129,6 @@ func (s *SettingsService) RuntimeCatalogs(kinds ...string) map[string]RuntimeCat
 		result[kind] = c
 	}
 	return result
-}
-
-func compatiblePHPChoices(current string, choices, fpm []string) (available, blocked []string) {
-	for _, v := range choices {
-		if current != "" && current != "/usr/bin/php"+v && !slices.Contains(fpm, v) {
-			blocked = append(blocked, v)
-		} else {
-			available = append(available, v)
-		}
-	}
-	return
 }
 
 func (s *SettingsService) AvailableRuntimeVersions(kind string) []string {

@@ -509,7 +509,8 @@
         {{ if Install.Available && !Install.Running }}
         <form action="/settings#installation" method="get" class="flex flex-wrap items-center gap-2">
           <input type="hidden" name="tab" value="services">
-          <select name="profile" class="field" style="width:auto" aria-label="Target profile">
+          <select name="profile" class="field" style="width:auto" aria-label="Target profile" required>
+            <option value="" disabled {{ if Install.Target == "" }}selected{{ end }}>Choose additions</option>
             <option value="standard" {{ if Install.Target == "standard" }}selected{{ end }}>Standard</option>
             <option value="full" {{ if Install.Target == "full" }}selected{{ end }}>Full</option>
             <optgroup label="Individual components">
@@ -521,7 +522,7 @@
               <option value="varnish" {{ if Install.Target == "varnish" }}selected{{ end }}>Varnish</option>
             </optgroup>
           </select>
-          <button class="btn" type="submit">Preview additions</button>
+          <button class="btn" type="submit" {{ if Install.Target == "" }}disabled{{ end }}>Preview additions</button>
         </form>
         {{ end }}
       </div>
@@ -554,11 +555,11 @@
       <div class="flex flex-wrap items-start justify-between gap-3" id="runtime-management">
         <div>
           <h2 class="text-lg font-semibold">Runtime Version Management</h2>
-          <p class="text-sm opacity-70 mt-1">DeployCP installs required dependencies automatically. Each site keeps its selected version.</p>
+          <p class="text-sm opacity-70 mt-1">Catalogs refresh daily. Adding a version installs its dependencies and keeps existing sites on their selected versions.</p>
         </div>
         <form action="/settings/runtime-versions/php/repository" method="post" class="runtime-version-action-form" data-runtime-action="refresh-repo" data-runtime-kind="php">
           <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-          <button class="btn btn-ghost btn-sm" type="submit"><i data-lucide="refresh-cw"></i>Refresh repository</button>
+          <button class="btn btn-ghost btn-sm" type="submit"><i data-lucide="refresh-cw"></i>Refresh catalogs</button>
         </form>
       </div>
       <div class="grid gap-4 lg:grid-cols-2 mt-4">
@@ -566,7 +567,7 @@
         <div class="runtime-card rounded-lg border border-[var(--border)] p-4" data-runtime-card="{{ card.Kind }}">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="font-semibold">{{ card.Name }}</h3>
-            {{ if card.Catalog.Unavailable }}<span class="badge badge-danger">Catalog unavailable</span>{{ else }}<span class="text-xs opacity-70">{{ card.Catalog.Source }}</span>{{ end }}
+            {{ if card.Catalog.Unavailable }}<span class="badge badge-danger">Catalog unavailable</span>{{ else }}<span class="text-xs opacity-70" {{ if card.Catalog.Updated }}title="Last refreshed {{ card.Catalog.Updated }}"{{ end }}>{{ card.Catalog.Source }}</span>{{ end }}
           </div>
           <div class="runtime-version-list">
             {{ range _, v := card.Catalog.Entries }}
@@ -594,11 +595,11 @@
               {{ else }}
               <option value="" selected disabled>Select {{ card.Name }}{{ if card.Kind == "php" }} CLI + FPM{{ end }} version</option>
               {{ range _, v := card.Catalog.Choices }}
-              <option value="{{ v }}">{{ v }}{{ if card.Kind == "node" && card.Catalog.Source == "Official releases" }} · LTS{{ else if card.Kind == "python" }} for sites{{ else if card.Kind == "php" }} · CLI + FPM{{ end }}</option>
+              <option value="{{ v }}">{{ v }}{{ if card.Kind == "node" && card.Catalog.Source == "Official releases" }} · LTS{{ else if card.Kind == "python" }} for sites{{ if card.Catalog.Portable && card.Catalog.Portable[v] }} · Astral{{ end }}{{ else if card.Kind == "php" }} · CLI + FPM{{ if card.Catalog.Builds && card.Catalog.Builds[v] }} · Build{{ end }}{{ end }}</option>
               {{ end }}
               {{ end }}
             </select>
-            <button class="btn btn-primary" type="submit" {{ if len(card.Catalog.Choices) == 0 }}disabled{{ end }}>Add Version</button>
+            <button class="btn btn-primary" type="submit" disabled>Add Version</button>
           </form>
           {{ if card.Catalog.Unavailable }}
           <p class="text-xs opacity-80">Check the configured repositories and refresh the package index.</p>
@@ -606,10 +607,10 @@
           <p class="text-xs opacity-80">Each Node.js release includes its own npm. Adding a version leaves the system default unchanged.</p>
           {{ else if card.Kind == "php" }}
           {{ if card.Catalog.MissingFPM }}<p class="text-xs opacity-80">A CLI entry is missing its FPM package. Only installed FPM versions appear when creating sites.</p>{{ end }}
-          {{ if len(card.Catalog.BlockedPHP) > 0 }}
-          <p class="text-xs opacity-80">PHP {{ range _, v := card.Catalog.BlockedPHP }}{{ v }} {{ end }}requires a separate host installation to preserve the current CLI.</p>
-          {{ else if len(card.Catalog.Choices) == 0 }}
-          <p class="text-xs opacity-80">No additional PHP CLI and FPM pairs are available from the configured repositories.</p>
+          {{ if len(card.Catalog.Choices) == 0 }}
+          <p class="text-xs opacity-80">No additional PHP versions are available.</p>
+          {{ else if card.Catalog.Builds }}
+          <p class="text-xs opacity-80">Builds compile PHP in the background with a separate FPM service. This can take several minutes.</p>
           {{ end }}
           {{ end }}
           <div class="runtime-default">
@@ -630,7 +631,7 @@
                 {{ if card.CanRestore }}<option value="system">Restore system default</option>{{ end }}
                 {{ end }}
               </select>
-              <button class="btn btn-primary" type="submit" {{ if !card.CanRestore && len(card.DefaultChoices) == 0 }}disabled{{ end }}>Set Default</button>
+              <button class="btn btn-primary" type="submit" disabled>Set Default</button>
             </form>
             {{ end }}
           </div>
@@ -1331,6 +1332,16 @@ $(function () {
     throw new Error('Check the installed versions before retrying.');
   }
 
+  function syncVersionActions() {
+    document.querySelectorAll('.runtime-controls select[name="version"], #installation select[name="profile"]').forEach(function (select) {
+      var submit = select.form.querySelector('button[type="submit"]');
+      if (submit && !submit.querySelector('.app-update-check-spinner')) submit.disabled = select.disabled || !select.value;
+    });
+  }
+  $(document).on('change', '.runtime-controls select, #installation select', syncVersionActions);
+  window.addEventListener('pageshow', syncVersionActions);
+  syncVersionActions();
+
   function runtimeSetProgress(text) {
     if (!runtimeTerminalProgressText) return;
     runtimeTerminalProgressText.textContent = text || 'Running runtime operation...';
@@ -1359,7 +1370,7 @@ $(function () {
       }
       return;
     }
-    var title = action === 'refresh-repo' ? 'Refresh repository' : (action === 'remove' ? 'Remove ' : action === 'set-default' ? 'Set Default ' : 'Install ') + runtime.toUpperCase() + ' ' + version;
+    var title = action === 'refresh-repo' ? 'Refresh catalogs' : (action === 'remove' ? 'Remove ' : action === 'set-default' ? 'Set Default ' : 'Install ') + runtime.toUpperCase() + ' ' + version;
     if (action === 'install') {
       var label = {go: 'Go', node: 'Node.js', php: 'PHP', python: 'Python'}[runtime] || runtime;
       title = 'Install ' + label + ' ' + version.replace(/^(go|node|python|php)(?=[0-9])/i, '');

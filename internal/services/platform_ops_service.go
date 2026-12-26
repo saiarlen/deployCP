@@ -414,6 +414,9 @@ func (s *PlatformOpsService) RestartRuntime(ctx context.Context, websiteID uint,
 			return fmt.Errorf("PHP-FPM version is not configured")
 		}
 		serviceName := "php" + version + "-fpm"
+		if s.cfg.App.Separated {
+			serviceName = hostops.PHPUnit(version)
+		}
 		if err := s.adapter.Services().Restart(ctx, serviceName); err != nil {
 			return err
 		}

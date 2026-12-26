@@ -37,6 +37,11 @@ func main() {
 	}
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
+		case "refresh-runtime-catalogs":
+			if err := hostops.RefreshCatalogs(context.Background()); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "--version":
 			fmt.Println(version.Release)
 			return

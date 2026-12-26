@@ -822,7 +822,7 @@ func (h *SettingsHandler) RuntimePHPRepositoryRefresh(c *fiber.Ctx) error {
 		return h.runtimeActionError(c, err, result)
 	}
 	_ = h.service.SyncInstalledRuntimeCatalogs()
-	return h.runtimeActionSuccess(c, "Package repositories refreshed", result)
+	return h.runtimeActionSuccess(c, "Runtime catalogs refreshed", result)
 }
 
 func (h *SettingsHandler) runtimeActionError(c *fiber.Ctx, err error, result services.RuntimeActionResult) error {

@@ -8,12 +8,13 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 )
 
-// The signed DeployCP release pins both the version and digest. There is
+// The release provides offline pins. The worker refreshes newer pins. There is
 // no URL, executable, checksum or package name supplied by the controller.
 // See docs/separated-panel.md for the release verification procedure.
 //
@@ -21,31 +22,6 @@ import (
 var runtimeSums string
 
 type distribution struct{ version, file, url, digest string }
-
-func distributions(kind, arch string) []distribution {
-	var releases []distribution
-	for line := range strings.Lines(runtimeSums) {
-		sum, name, ok := strings.Cut(strings.TrimSpace(line), "  ")
-		if !ok || len(sum) != 64 {
-			continue
-		}
-		switch kind {
-		case "node":
-			cpu := map[string]string{"amd64": "x64", "arm64": "arm64", "arm": "armv7l"}[arch]
-			ver, match := strings.CutSuffix(strings.TrimPrefix(name, "node-v"), "-linux-"+cpu+".tar.gz")
-			if cpu != "" && match && nodePackage.MatchString("node"+ver) {
-				releases = append(releases, distribution{"node" + ver, name, "https://nodejs.org/dist/v" + ver + "/" + name, sum})
-			}
-		case "go":
-			cpu := map[string]string{"amd64": "amd64", "arm64": "arm64", "arm": "armv6l"}[arch]
-			ver, match := strings.CutSuffix(name, ".linux-"+cpu+".tar.gz")
-			if cpu != "" && match && goPackage.MatchString(ver) {
-				releases = append(releases, distribution{ver, name, "https://dl.google.com/go/" + name, sum})
-			}
-		}
-	}
-	return releases
-}
 
 func OfficialVersions(kind string) []string {
 	var versions []string
@@ -80,7 +56,12 @@ func (d distribution) source(ctx context.Context) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if len(via) == 1 && strings.HasPrefix(d.url, "https://github.com/astral-sh/python-build-standalone/") && next.URL.Scheme == "https" && next.URL.Host == "release-assets.githubusercontent.com" && next.URL.User == nil {
+			return nil
+		}
+		return http.ErrUseLastResponse
+	}}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -102,23 +83,32 @@ func (d distribution) verifiedCopy(dst *os.File, src io.Reader) error {
 	return err
 }
 
-func (p Package) stageOfficial(ctx context.Context, plan packagePlan, stage string, d distribution) error {
+func (d distribution) archive(ctx context.Context) (*os.File, error) {
 	in, err := d.source(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer in.Close()
 	archive, err := os.CreateTemp("", "deploycp-runtime-*")
 	if err != nil {
+		return nil, err
+	}
+	if err = os.Remove(archive.Name()); err == nil {
+		err = d.verifiedCopy(archive, in)
+	}
+	if err != nil {
+		archive.Close()
+		return nil, err
+	}
+	return archive, nil
+}
+
+func (p Package) stageOfficial(ctx context.Context, plan packagePlan, stage string, d distribution) error {
+	archive, err := d.archive(ctx)
+	if err != nil {
 		return err
 	}
 	defer archive.Close()
-	if err = os.Remove(archive.Name()); err != nil {
-		return err
-	}
-	if err = d.verifiedCopy(archive, in); err != nil {
-		return err
-	}
 	// Only exact, approved upstream archives may reach tar. The staging
 	// directory is private, empty and discarded on any verification error.
 	cmd := command(ctx, "/usr/bin/tar", "--extract", "--gzip", "--file=-", "--strip-components=1", "--no-same-owner", "--no-same-permissions", "--no-overwrite-dir", "--directory="+stage)
@@ -135,6 +125,13 @@ func (p Package) stageOfficial(ctx context.Context, plan packagePlan, stage stri
 		return err
 	}
 	entry := stage + "/bin/" + plan.command
+	if p.Kind == "python" {
+		actual, err := filepath.EvalSymlinks(entry)
+		if err != nil || !strings.HasPrefix(actual, stage+"/bin/") || !trustedReleaseFile(actual) || p.verifyAsNobody(ctx, entry, plan.check) != nil {
+			return denied
+		}
+		return p.verifyTool(ctx, entry, "-I", "-c", "import ssl,sqlite3,venv,ensurepip,pip")
+	}
 	if !trustedReleaseFile(entry) || p.verifyAsNobody(ctx, entry, plan.check) != nil {
 		return denied
 	}

@@ -77,10 +77,11 @@ async function check(browser, width) {
         const options = select.locator('option:not([value=""])');
         const count = await options.count();
         assert.equal(await select.isDisabled(), count === 0);
-        assert.equal(await form.locator("button").isDisabled(), count === 0);
+        assert(await form.locator("button").isDisabled());
         if (count) {
           const value = await options.first().getAttribute("value");
           await select.selectOption(value);
+          assert(await form.locator("button").isEnabled());
           assert.equal(await form.evaluate(el => new FormData(el).get("version")), value);
           if (width >= 1024) {
             assert.equal((await select.boundingBox()).y, (await form.locator("button").boundingBox()).y);

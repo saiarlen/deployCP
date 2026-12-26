@@ -226,6 +226,15 @@ func sortVersionSeries(versions []string, prefix string) {
 
 func (s *SettingsService) PHPFPMVersions() []string {
 	out := appendUniqueStrings(s.detectRPMPHPFPMVersions(), s.detectAptPHPFPMVersions()...)
+	if s.cfg.App.Separated {
+		for _, v := range s.installedRuntimeVersions("php") {
+			if hostops.PrivatePHP(v) {
+				if _, e := exec.LookPath(filepath.Join(s.cfg.Paths.RuntimeRoot, "php", v, "bin/php-fpm")); e == nil {
+					out = appendUniqueStrings(out, v)
+				}
+			}
+		}
+	}
 	sortPHPVersions(out)
 	return out
 }

@@ -131,20 +131,46 @@ func webAccount() string {
 }
 
 func (s siteRecord) poolService() string {
-	if rpmHost() {
-		return "php-fpm"
-	}
-	return "php" + s.PHP + "-fpm"
+	return PHPUnit(s.PHP)
 }
 
 func (s siteRecord) socketPath() string {
+	if PrivatePHP(s.PHP) {
+		return "/run/" + privateUnit(s.PHP) + "-" + s.socketName() + ".sock"
+	}
 	if rpmHost() {
 		return "/run/php-fpm/" + s.socketName() + ".sock"
 	}
 	return "/run/php/" + s.socketName() + ".sock"
 }
 
+// The first pool uses the site name. After migration it also includes
+// the PHP series. Inspect the active vhost instead of guessing from the CLI.
+func (ref SiteRef) HasPHPListener(version string, enabled bool) bool {
+	if ref.ID == 0 || !phpVersion.MatchString(version) {
+		return false
+	}
+	data, err := os.ReadFile(ref.config())
+	if err != nil {
+		return false
+	}
+	for _, migrated := range []bool{true, false} {
+		s := siteRecord{SiteRef: ref, PHP: version, VersionedPool: migrated}
+		path := s.socketPath()
+		if enabled && !strings.Contains(string(data), "fastcgi_pass unix:"+path+";") {
+			continue
+		}
+		if st, e := os.Stat(path); e == nil && st.Mode()&os.ModeSocket != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (s siteRecord) poolFile() string {
+	if PrivatePHP(s.PHP) {
+		return phpSlot(s.PHP) + "/etc/pool.d/" + s.name() + ".conf"
+	}
 	if rpmHost() {
 		return "/etc/php-fpm.d/" + s.name() + ".conf"
 	}
@@ -170,6 +196,12 @@ func (s siteRecord) poolText() string {
 	return text
 }
 func (s siteRecord) reloadPool(ctx context.Context) error {
+	if PrivatePHP(s.PHP) {
+		if command(ctx, phpSlot(s.PHP)+"/bin/php-fpm", "-t", "-y", phpSlot(s.PHP)+"/etc/fpm.conf").Run() != nil {
+			return denied
+		}
+		return system(ctx, "reload", s.poolService())
+	}
 	bin := "/usr/sbin/php-fpm" + s.PHP
 	if rpmHost() {
 		bin = "/usr/sbin/php-fpm"

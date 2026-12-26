@@ -59,6 +59,8 @@ func TestSharedServiceDependencies(t *testing.T) {
 	insert(&models.Website{Type: "php", PHPVersion: "8.2", Enabled: true})
 	check("nginx", true)
 	check("php8.2-fpm", true)
+	check("deploycp-php8.2-fpm", true)
+	check("deploycp-php8.3-fpm", false)
 	check("php-fpm", true)
 	check("php8.3-fpm", false)
 	if err := db.Model(&models.Website{}).Where("type = ?", "php").Update("enabled", false).Error; err != nil {

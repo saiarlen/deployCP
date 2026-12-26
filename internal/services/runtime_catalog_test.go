@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -40,10 +41,16 @@ func TestSeparatedCatalogDoesNotImportHostOrOfferUnownedDefaults(t *testing.T) {
 	}
 }
 
-func TestCompatiblePHPChoices(t *testing.T) {
-	got, blocked := compatiblePHPChoices("/usr/bin/php8.5", []string{"8.5", "8.4", "8.3"}, []string{"8.3"})
-	if !reflect.DeepEqual(got, []string{"8.5", "8.3"}) || !reflect.DeepEqual(blocked, []string{"8.4"}) {
-		t.Fatalf("choices %v blocked %v", got, blocked)
+func TestSeparatedCatalogIncludesIndependentRuntimes(t *testing.T) {
+	s, _ := testSettingsService(t)
+	s.cfg.App.Separated = true
+	t.Setenv("PATH", t.TempDir())
+	c := s.RuntimeCatalogs("php", "python")
+	if len(c["php"].Choices) < 2 || !c["php"].Builds["8.4"] || c["php"].Unavailable {
+		t.Fatal(c["php"])
+	}
+	if (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") && (len(c["python"].Choices) < 2 || c["python"].Unavailable) {
+		t.Fatal(c["python"])
 	}
 }
 

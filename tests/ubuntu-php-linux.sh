@@ -5,10 +5,10 @@ set -euo pipefail
 grep -qx 'VERSION_ID="26.04"' /etc/os-release
 [[ ! -d /etc/php && ! -d /var/lib/mysql && -s /tmp/wordpress.deb ]]
 if command -v php; then exit 1; fi
-export DEPLOYCP_REAL_APT=1 DEPLOYCP_VERSION=v1.2.3
+export DEPLOYCP_REAL_APT=1 DEPLOYCP_VERSION=v1.2.4
 source tests/install-linux.sh standard
-[[ $(deploycp --version) == v1.2.3 ]]
-grep -qx APP_VERSION=v1.2.3 "$ENV_FILE"
+[[ $(deploycp --version) == v1.2.4 ]]
+grep -qx APP_VERSION=v1.2.4 "$ENV_FILE"
 php -r 'echo "PHP ",PHP_VERSION,PHP_EOL; exit(PHP_MAJOR_VERSION == 8 && PHP_MINOR_VERSION == 5 ? 0 : 1);'
 php-fpm8.5 -t
 grep -Fxq 'deploycp-managed-debian-v1 php 8.5' "$DATA_DIR/runtimes/php/8.5/.deploycp-origin"
@@ -42,7 +42,7 @@ def check(kind, action, enabled):
     form = page.split(f'action="/settings/runtime-versions/{kind}/{action}"', 1)[1].split('</form>', 1)[0]
     for tag in ['select', 'button']:
         attrs = re.search(f'<{tag} ([^>]*)>', form)[1]
-        assert ('disabled' not in attrs) == enabled, (kind, action, attrs)
+        assert ('disabled' not in attrs) == (enabled and tag == 'select'), (kind, action, attrs)
     return form
 for kind in ['go','node','php']:
     assert 'value="system"' not in check(kind, 'default', False)
@@ -50,7 +50,9 @@ assert 'go1.26.12' in check('go','add',True)
 assert 'python3.14 for sites' in check('python','add',True)
 for version in ['node22.24.0','node24.24.0','node26.15.1']:
     assert version in check('node','add',True)
-assert 'No additional versions' in check('php','add',False)
+assert 'value="8.4">8.4 · CLI + FPM · Build' in check('php','add',True)
+assert 'python3.13.' in check('python','add',True)
+assert 'Choose additions' in page and 'Refresh catalogs' in page
 assert 'PHP CLI · 8.5.' in page and page.count('runtime-version-badge">8.5') == 1
 assert '/php/remove' not in page and '/python/default' not in page
 CHECK

@@ -190,7 +190,9 @@ func (s *WebsiteService) RuntimeInspection(site *models.Website) RuntimeInspecti
 	}
 	serviceVersion := phpFPMRuntimeVersion(selected)
 	serviceName := "php" + serviceVersion + "-fpm"
-	if s.packages != nil {
+	if s.cfg != nil && s.cfg.App.Separated {
+		serviceName = hostops.PHPUnit(serviceVersion)
+	} else if s.packages != nil {
 		serviceName = s.packages.ResolveServiceUnit(context.Background(), serviceName)
 	}
 	inspection.ServiceBinary = serviceName
@@ -199,6 +201,14 @@ func (s *WebsiteService) RuntimeInspection(site *models.Website) RuntimeInspecti
 		if err != nil || !status.Active {
 			inspection.Issues = append(inspection.Issues, fmt.Sprintf("PHP-FPM service %s is not active.", serviceName))
 		}
+	}
+	if s.cfg != nil && s.cfg.App.Separated {
+		ref := hostops.SiteRef{ID: site.ID}
+		if !ref.HasPHPListener(serviceVersion, site.Enabled) {
+			inspection.Issues = append(inspection.Issues, "Check the site’s PHP-FPM socket and Nginx configuration.")
+		}
+		inspection.Healthy = len(inspection.Issues) == 0
+		return inspection
 	}
 	socketPath := phpFPMSocketPathForPlatform(selected, s.cfg)
 	if socketPath == "" {

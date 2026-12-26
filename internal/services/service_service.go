@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
 	"deploycp/internal/repositories"
@@ -511,13 +512,11 @@ func (s *ServiceService) findByRef(ref string) (*models.ManagedService, error) {
 	return nil, err
 }
 
-// Separated Enterprise Linux hosts use one native PHP-FPM stream.
+// Distribution and private PHP builds use independent FPM units.
 // Service actions and dependency checks must target its actual unit.
 func (s *ServiceService) phpUnit(version string) string {
 	if s.cfg != nil && s.cfg.App.Separated {
-		if _, err := os.Stat("/etc/redhat-release"); err == nil {
-			return "php-fpm"
-		}
+		return hostops.PHPUnit(version)
 	}
 	return "php" + version + "-fpm"
 }

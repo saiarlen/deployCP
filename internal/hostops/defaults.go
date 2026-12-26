@@ -8,7 +8,7 @@ import (
 )
 
 func (p Package) marker() string {
-	if _, official := p.official(); official || rpmHost() {
+	if _, official := p.official(); (official && p.Kind != "php") || rpmHost() {
 		return p.v2Marker()
 	}
 	return p.legacyMarker()
@@ -69,7 +69,9 @@ func (p Package) selectDefault(ctx context.Context) error {
 			return denied
 		}
 		if name == "php" {
-			if rpmHost() {
+			if PrivatePHP(p.Version) {
+				plan.binary = slot + "/bin/php"
+			} else if rpmHost() {
 				plan.binary = "/usr/bin/php"
 			}
 			if actual != plan.binary {

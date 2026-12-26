@@ -132,7 +132,11 @@ add_path /etc/nginx/deploycp-auth
 add_path /etc/varnish/deploycp.d/deploycp.vcl
 add_path /etc/systemd/system/varnish.service.d/50-deploycp.conf
 add_path /var/lib/deploycp/cron
-for path in /etc/cron.d/deploycp-website-[0-9]* /etc/systemd/system/deploycp-redis-[0-9]*.service \
+add_path /etc/cron.d/deploycp-catalog
+for path in /var/lib/deploycp/runtimes/php/[0-9]*; do
+  [[ -f "$path/.deploycp-fpm" && ! -L "$path" ]] && add_path "$path"
+done
+for path in /etc/systemd/system/deploycp-php*-fpm.service /etc/php-fpm.d/dcp-[0-9]*.conf /etc/cron.d/deploycp-website-[0-9]* /etc/systemd/system/deploycp-redis-[0-9]*.service \
   /etc/systemd/system/deploycp-app-*.service /etc/php/*/fpm/pool.d/dcp-[0-9]*.conf \
   /etc/proftpd/conf.d/deploycp.conf /etc/proftpd/conf.d/deploycp-virtual.conf; do
   [[ -f "$path" && ! -L "$path" ]] && add_path "$path"

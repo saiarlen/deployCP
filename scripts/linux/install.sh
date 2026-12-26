@@ -899,6 +899,7 @@ if [[ $phase == configure ]]; then
   fi
   check_install_config
   write_separated_units /etc/systemd/system
+  install_catalog_schedule || echo "WARNING: Could not schedule daily runtime catalogs." >&2
   bash "${CORE_DIR}/scripts/linux/harden-host.sh"
 
   ensure_firewall_access

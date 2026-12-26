@@ -655,6 +655,9 @@ type ManagedServiceRepository struct{ db *gorm.DB }
 // Dependency checks the shared unit before a generic stop or disable. Dedicated
 // app and Redis units have their own lifecycle and do not use the shared daemon.
 func (r *ManagedServiceRepository) Dependency(unit string) (string, error) {
+	if strings.HasPrefix(unit, "deploycp-php") {
+		unit = strings.TrimPrefix(unit, "deploycp-")
+	}
 	const local = "lower(trim(host)) IN ('', 'localhost', '127.0.0.1', '::1')"
 	var query *gorm.DB
 	var reason string

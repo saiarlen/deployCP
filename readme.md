@@ -22,7 +22,7 @@ DeployCP v1.2 requires a fresh Linux server with systemd. The v1.2 updater accep
 2. Replace the example tag below with the intended release. Omit `--profile minimal` for Standard, which adds PHP and MariaDB. [Full and Custom](docs/production-readiness.md#installation-profiles) are also available.
 
    ```bash
-   tag=v1.2.3
+   tag=v1.2.4
    curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/saiarlen/deployCP/releases/download/$tag/deploycp-install.sh" -o deploycp-install.sh &&
    sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal
    sudo deploycp verify-host
@@ -75,7 +75,7 @@ Create the platform, upload the application to `htdocs`, then choose the entry p
 
 In **Settings → Services → Runtime Version Management**, choose **Add Version** to install a runtime. Node.js includes npm. DeployCP checks for missing runtime libraries and installs them automatically when the package manager can do so safely. Node.js and Go versions can run side by side. Changing a command default leaves each site on its selected version.
 
-The signed release pins official Node.js and Go archives. Python and PHP choices depend on the host’s configured APT or DNF repositories. The PHP dropdown shows compatible CLI and FPM pairs. For example, PHP CLI 8.5.4 appears as the 8.5 series for sites. The dropdown is disabled when all compatible pairs are installed. Linux keeps control of system Python. See [runtime setup and offline installation](docs/separated-panel.md#runtime-setup).
+DeployCP checks upstream catalogs daily. **Refresh catalogs** also updates APT or DNF metadata. Sites keep their existing versions until you switch them. Linux retains its system Python. Select a distribution interpreter or a standalone Python build for each site. For PHP, choose a CLI and FPM pair. Additional series marked **Build** compile in the background and run their own FPM service. Allow several minutes and keep the host up to date. See [runtime setup and offline installation](docs/separated-panel.md#runtime-setup).
 
 ## Production Readiness and Security
 
@@ -429,7 +429,7 @@ Local builds require Go, Node.js with npm, Python 3 and the target C compiler. U
 
 ```bash
 # Build only Linux ARM64
-VERSION=v1.2.3 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+VERSION=v1.2.4 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
 
 # Build all three targets
 bash scripts/linux/build-release.sh

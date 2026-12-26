@@ -60,3 +60,19 @@ EOF
   chmod 0755 "$tmp"
   mv -T "$tmp" "$wrapper"
 )
+
+# Use the same daily job for fresh installations and existing v1.2 hosts.
+# Preserve an administrator's custom schedule or disabled job.
+install_catalog_schedule() {
+  local path=/etc/cron.d/deploycp-catalog
+  [[ -d /etc/cron.d ]] || return 1
+  [[ ! -e $path && ! -L $path ]] || return 0
+  local tmp
+  tmp=$(mktemp /etc/cron.d/.deploycp-catalog.XXXXXXXX) || return 1
+  if ! printf '41 4 * * * root %s/bin/deploycp refresh-runtime-catalogs\n' "$CORE_DIR" >"$tmp" ||
+     ! chmod 0644 "$tmp" || ! ln -T "$tmp" "$path"; then
+    unlink "$tmp"
+    return 1
+  fi
+  unlink "$tmp"
+}
