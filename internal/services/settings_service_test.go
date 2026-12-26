@@ -219,3 +219,16 @@ func TestPanelTimezoneIsolatedFromServerClock(t *testing.T) {
 		t.Fatal("failed edit changed timezone")
 	}
 }
+
+func TestPHPVersionBoundaries(t *testing.T) {
+	versions := []string{"8.1", "8.9", "8.10", "8.2", "9.0", "8.10.1"}
+	sortPHPVersions(versions)
+	for i, want := range []string{"9.0", "8.10.1", "8.10", "8.9", "8.2", "8.1"} {
+		if versions[i] != want {
+			t.Fatalf("unexpected version ordering %v", versions)
+		}
+	}
+	if runtimeVersionMatches("php", "8.1", "8.10.1") || !runtimeVersionMatches("php", "8.1", "8.1.17") {
+		t.Fatal("PHP major and minor must match exactly")
+	}
+}

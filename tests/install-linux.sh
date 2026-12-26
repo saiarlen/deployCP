@@ -1,21 +1,43 @@
 #!/usr/bin/env bash
-# Disposable offline Debian only. Exercise the actual installer with recorded
+# Disposable offline Linux only. Exercise the actual installer with recorded
 # package requests, real Nginx and a simulated service manager.
 set -euo pipefail
 [[ -f /.dockerenv && "${DEPLOYCP_DISPOSABLE_TEST:-}" == 1 && $EUID == 0 && ! -e /opt/deploycp && $(wc -l </proc/net/route) == 1 && ! -e /usr/local/bin/deploycp ]] || exit 2
 export DEPLOYCP_PROFILE="${1:?missing profile}" DEPLOYCP_COMPONENTS=redis,postgres
 export PATH="/tmp/install-tools:$PATH"
 mkdir -p /tmp/install-tools /run/systemd/system /etc/systemd/system /etc/logrotate.d
-export DEPLOYCP_VERSION=v1.2.0
+export DEPLOYCP_VERSION=${DEPLOYCP_VERSION:-v1.2.0}
 release=$PWD
 cat >/tmp/install-tools/apt-get <<'SH'
 #!/usr/bin/env bash
 echo "$*" >> /tmp/requests
+if [[ $* == "install -y postgresql-client" && -f /tmp/fail-db-client ]]; then
+  echo 'Simulated DB client install failure' >&2
+  exit 1
+fi
+if [[ ${DEPLOYCP_REAL_APT:-} == 1 ]]; then exec /usr/bin/apt-get "$@"; fi
 SH
 cat >/tmp/install-tools/systemctl <<'SH'
 #!/usr/bin/env bash
 set -eu
 echo "$*" >> /tmp/services
+if [[ -e /tmp/install-tools/ubuntu ]]; then
+  case "$*" in
+    'enable --now php8.5-fpm.service')
+      mkdir -p /run/php
+      exec /usr/sbin/php-fpm8.5 -D ;;
+    'is-active --quiet php8.5-fpm.service')
+      kill -0 "$(cat /run/php/php8.5-fpm.pid)" && [[ -S /run/php/php8.5-fpm.sock ]] || exit 1
+      exit 0 ;;
+    'start mariadb')
+      install -d -o mysql -g mysql /run/mysqld
+      mariadbd --user=mysql --skip-networking </dev/null >/tmp/mariadb.log 2>&1 &
+      for i in {1..100}; do if mariadb-admin ping >/dev/null 2>&1; then exit 0; fi; sleep .1; done
+      exit 1 ;;
+    'reload php8.5-fpm') exec kill -USR2 "$(cat /run/php/php8.5-fpm.pid)" ;;
+    'reload nginx') exec nginx -s reload ;;
+  esac
+fi
 panel_active() {
   local role pid
   for role in controller ingress; do
@@ -90,8 +112,18 @@ case "$1" in
 esac
 SH
 chmod 755 /tmp/install-tools/*
-ln -s /bin/false /tmp/install-tools/apt-cache
-ln -s /bin/true /tmp/install-tools/ufw
+if [[ ${DEPLOYCP_REAL_APT:-} == 1 ]]; then
+  touch /tmp/install-tools/ubuntu
+  mv /usr/bin/systemctl /usr/bin/systemctl.orig
+  ln -s /tmp/install-tools/systemctl /usr/bin/systemctl
+else
+  ln -s /bin/false /tmp/install-tools/apt-cache
+fi
+cat >/tmp/install-tools/ufw <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>/tmp/firewall-requests
+SH
+chmod 755 /tmp/install-tools/ufw
 # ProFTPD requires a resolvable local hostname even with Docker networking disabled.
 getent hosts "$(hostname)" >/dev/null || printf '127.0.0.1 %s\n' "$(hostname)" >> /etc/hosts
 # Equivalent to unpacking the release in private staging with umask 077.
@@ -99,6 +131,16 @@ chmod -R go-rwx frontend assets docs scripts/linux
 installer=(bash scripts/linux/install.sh)
 if [[ ${DEPLOYCP_TEST_REMOTE_INSTALL:-} == 1 ]]; then
   installer=(bash scripts/linux/install-remote.sh --profile "$DEPLOYCP_PROFILE")
+fi
+if [[ $1 == standard && ${DEPLOYCP_REAL_APT:-} != 1 ]]; then
+  # A failed optional client download must not leave a partial installation.
+  ln -sf /bin/true /tmp/install-tools/apt-cache
+  touch /tmp/fail-db-client
+  if "${installer[@]}" >/tmp/failed-install.log 2>&1; then exit 1; fi
+  grep -q 'Simulated DB client install failure' /tmp/failed-install.log
+  [[ ! -e /var/lib/deploycp && ! -e /etc/deploycp/config.env && ! -e /opt/deploycp ]]
+  unlink /tmp/fail-db-client
+  echo 'PASS failed database dependency leaves installer ready to retry'
 fi
 if ! "${installer[@]}" >/tmp/install.log 2>&1; then
  ls -ln /var/lib/deploycp/db 2>/dev/null || :
@@ -111,6 +153,9 @@ require_managed_install
 [[ $(stat -c '%u:%g:%a' /etc/deploycp/release-public.pem) == 0:0:644 ]]
 bash "$release/scripts/linux/install-remote.sh" --print-public-key | cmp - /etc/deploycp/release-public.pem
 echo 'PASS automatic root-owned release key'
+grep -qx 'allow 443/tcp' /tmp/firewall-requests
+if grep -qx 'allow 2024/tcp' /tmp/firewall-requests; then exit 1; fi
+echo 'PASS loopback panel port excluded from public firewall rules'
 [[ $(stat -c %a "$DATA_DIR/backups") == 700 ]]
 curl -fsS http://127.0.0.1:2024/setup >/dev/null
 for asset in utilities.css jquery.min.js lucide.min.js notyf.min.{js,css} chart.umd.min.js \
@@ -193,13 +238,22 @@ case "$1" in
 esac
 for package in mariadb-server postgresql redis-server proftpd-basic varnish;do
  if [[ " $want " == *" $package "* ]]; then
-   grep -qw "$package" /tmp/requests
- elif grep -qw "$package" /tmp/requests; then
+   grep -Eq "(^| )$package( |$)" /tmp/requests
+ elif grep -Eq "(^| )$package( |$)" /tmp/requests; then
    echo "Unexpected package $package"; exit 1
  fi
 done
 if [[ "$1" == minimal ]]; then
  if grep -Eq '^start (mariadb|mysql|postgresql|redis|proftpd|varnish)' /tmp/services; then exit 1; fi
+fi
+if [[ $1 == standard || $1 == full ]]; then
+  version=$(php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')
+  [[ "$("$DATA_DIR/runtimes/php/$version/bin/php" -r 'echo PHP_VERSION;')" == "$(php -r 'echo PHP_VERSION;')" ]]
+  grep -qw php-fpm /tmp/requests
+  grep -qx "is-active --quiet php$version-fpm.service" /tmp/services
+  echo "PASS distribution PHP $version CLI and FPM registration"
+elif grep -qw php-fpm /tmp/requests; then
+  echo 'Unexpected PHP-FPM installation'; exit 1
 fi
 echo "PASS fresh install $1"
 logrotate -d /etc/logrotate.d/deploycp >/tmp/rotation 2>&1

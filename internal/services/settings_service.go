@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -71,7 +72,7 @@ func (s *SettingsService) Defaults() map[string]string {
 		"default_site_root":          s.cfg.Paths.DefaultSiteRoot,
 		"adminer_url":                s.cfg.Integrations.AdminerURL,
 		"restricted_shell_path":      s.cfg.Paths.RestrictedShellPath,
-		"php_versions":               "8.4,8.3,8.2,8.1,8.0,7.4",
+		"php_versions":               "8.5,8.4,8.3,8.2,8.1,8.0,7.4",
 		"go_versions":                "go1.25,go1.24,go1.23,go1.22,go1.21",
 		"python_versions":            "python3.13,python3.12,python3.11,python3.10,python3.9",
 		"node_versions":              "node24,node22,node20,node18",
@@ -185,49 +186,37 @@ func (s *SettingsService) RuntimeVersions(runtime string) []string {
 	return []string{}
 }
 
+// Compare numeric components so 8.10 follows 8.9, including patch versions.
+func sortPHPVersions(versions []string) {
+	sort.SliceStable(versions, func(i, j int) bool {
+		a, b := versions[i], versions[j]
+		for a != "" || b != "" {
+			var x, y string
+			x, a, _ = strings.Cut(a, ".")
+			y, b, _ = strings.Cut(b, ".")
+			m, _ := strconv.Atoi(x)
+			n, _ := strconv.Atoi(y)
+			if m != n {
+				return m > n
+			}
+		}
+		return false
+	})
+}
+
 func (s *SettingsService) PHPFPMVersions() []string {
-	seen := map[string]struct{}{}
-	out := make([]string, 0, 8)
-	for _, version := range s.detectRPMPHPFPMVersions() {
-		if _, ok := seen[version]; ok {
-			continue
-		}
-		seen[version] = struct{}{}
-		out = append(out, version)
-	}
-	for _, version := range s.detectAptPHPFPMVersions() {
-		if _, ok := seen[version]; ok {
-			continue
-		}
-		seen[version] = struct{}{}
-		out = append(out, version)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i] > out[j] })
+	out := appendUniqueStrings(s.detectRPMPHPFPMVersions(), s.detectAptPHPFPMVersions()...)
+	sortPHPVersions(out)
 	return out
 }
 
 func (s *SettingsService) PHPFPMVersionChoices() []string {
 	installed := s.PHPFPMVersions()
-	seen := map[string]struct{}{}
-	out := make([]string, 0, len(installed)+6)
-	for _, version := range installed {
-		if _, ok := seen[version]; ok {
-			continue
-		}
-		seen[version] = struct{}{}
-		out = append(out, version)
-	}
 	if strings.EqualFold(strings.TrimSpace(s.cfg.Features.PlatformMode), "dryrun") {
-		for _, version := range s.RuntimeVersions("php") {
-			if _, ok := seen[version]; ok {
-				continue
-			}
-			seen[version] = struct{}{}
-			out = append(out, version)
-		}
+		installed = appendUniqueStrings(installed, s.RuntimeVersions("php")...)
+		sortPHPVersions(installed)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i] > out[j] })
-	return out
+	return installed
 }
 
 func (s *SettingsService) RuntimeVersionStates(runtime string) []RuntimeVersionState {
@@ -327,7 +316,8 @@ func (s *SettingsService) phpInstallableRuntimeVersions(profile string) []string
 	case "dnf", "yum":
 		versions = appendUniqueStrings(versions, s.rhelAvailableRuntimeVersions("php")...)
 	}
-	return sortRuntimeVersionsDesc(versions)
+	sortPHPVersions(versions)
+	return versions
 }
 
 func (s *SettingsService) SyncInstalledRuntimeCatalogs() error {
@@ -396,7 +386,11 @@ func (s *SettingsService) installedRuntimeVersions(runtime string) []string {
 		}
 	}
 
-	sort.SliceStable(out, func(i, j int) bool { return out[i] > out[j] })
+	if runtime == "php" {
+		sortPHPVersions(out)
+	} else {
+		sort.SliceStable(out, func(i, j int) bool { return out[i] > out[j] })
+	}
 	return out
 }
 
@@ -966,8 +960,7 @@ func (s *SettingsService) verifyInstalledRuntimeVersion(runtime, version string)
 		expect = strings.TrimPrefix(version, "python")
 	case "php":
 		binary = filepath.Join(s.cfg.Paths.RuntimeRoot, runtime, version, "bin", "php")
-		args = []string{"-v"}
-		expect = version
+		return runtimeVersionMatches("php", version, detectRuntimeVersion("php", binary))
 	default:
 		return false
 	}

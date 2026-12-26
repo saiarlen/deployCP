@@ -9,7 +9,7 @@ prefix="deploycp-tests:$(basename "$scratch" | tr '[:upper:]' '[:lower:]')"
 trial=
 cleanup() {
   if [[ -n $trial ]]; then docker rm -f "$trial" >/dev/null || true; fi
-  for stage in recovery databases host compiler; do
+  for stage in recovery databases php host compiler; do
     docker image rm "$prefix-$stage" >/dev/null 2>&1 || true
   done
   rm -rf -- "$scratch"
@@ -32,7 +32,7 @@ if [[ -n ${DEPLOYCP_PRIOR_SOURCE:-} ]]; then
   COPYFILE_DISABLE=1 tar -C "$DEPLOYCP_PRIOR_SOURCE" -cf - go.mod go.sum main.go cmd/ingress internal scripts/linux/embed.go scripts/linux/profiles.sh | tar -C "$scratch/prior" -xf -
   (cd "$scratch/prior" && GOWORK=off GOPROXY=off GOCACHE="$scratch/cache" go mod vendor)
 fi
-for stage in compiler host databases recovery; do
+for stage in compiler host php databases recovery; do
   docker build --target "$stage" -t "$prefix-$stage" - <tests/testdata/isolated.Dockerfile
 done
 
@@ -53,7 +53,9 @@ host_check() {
     'install-linux minimal') limit=1g ;;
     'install-linux full') limit=4g ;;
   esac
-  start_trial host pkg "$limit"
+  local stage=host
+  case "$*" in 'install-linux standard'|'install-linux full'|profile-dashboard-linux) stage=php ;; esac
+  start_trial "$stage" pkg "$limit"
   docker exec -w /lab "$trial" bash "tests/$1.sh" "${@:2}"
   finish_trial
 }
@@ -64,7 +66,7 @@ docker exec -w /lab "$trial" bash -ec '
   go build -o /tmp/channel ./cmd/release-channel
   go build -ldflags="-s -w" -o /tmp/deploycp .
   CGO_ENABLED=0 go build -ldflags="-s -w" -o /tmp/deploycp-ingress ./cmd/ingress
-  [[ $(/tmp/deploycp --version) == "v1.2.0" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
+  [[ $(/tmp/deploycp --version) == "v1.2.1" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
   /tmp/deploycp --self-test
   /tmp/deploycp-ingress --self-test
 '

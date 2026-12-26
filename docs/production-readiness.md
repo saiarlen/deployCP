@@ -11,6 +11,27 @@ See the [v1.2 systemd and recovery report](v1.2-systemd-readiness.md) for the fr
 | Full | Standard plus PostgreSQL, Redis, ProFTPD with required TLS and Varnish |
 | Custom | Minimal plus selected components from `php,mariadb,postgres,redis,ftp,varnish` |
 
+### PHP on Debian and Ubuntu
+
+Starting with v1.2.1, Standard, Full and custom profiles that include PHP request the distribution's `php-fpm` and `php-cli` packages. The installer reads the installed `php-fpm` dependency and starts the corresponding service. Before registering the runtime, it checks that the service is active and that both CLI and FPM have the expected PHP version and required database and WordPress extensions.
+
+Adding PHP to a Minimal installation through **Settings → Services** uses the same checks. A conflicting runtime at the same version stops registration and is left intact for review. A normal panel update leaves installed PHP packages and site selections alone. **Create Platform** lists installed PHP-FPM versions, so adding a CLI binary alone will not make a version available for websites.
+
+On Ubuntu 26.04, verify that `php8.5-fpm` and `mariadb-server` have APT candidates. The PHP packages require the Ubuntu Universe repository. Check a fresh Standard install with `sudo systemctl is-active php8.5-fpm mariadb nginx deploycp deploycp-ingress` and `sudo deploycp verify-host`. In **Create Platform**, confirm PHP 8.5 is selectable. A PHP or WordPress platform still needs its own site content and database setup.
+
+To repeat the Ubuntu Docker check, build a trusted v1.2.1 archive for the Docker host architecture. For ARM64, run the following from the source root.
+
+```bash
+VERSION=v1.2.1 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+bash tests/ubuntu-php-docker.sh dist/deploycp-v1.2.1-linux-arm64.tar.gz
+```
+
+The image preparation downloads Ubuntu packages and WordPress. The fresh container has no network or host mounts and starts without PHP or MariaDB. APT uses the cached Ubuntu indexes and archives, so offline index refresh warnings are expected. Service management, socket activation and firewall commands are simulated. Nginx, PHP-FPM, MariaDB, WordPress and both panel processes run as real processes. This check does not validate boot under systemd or public HTTPS.
+
+The v1.2.1 ARM64 Docker run on Ubuntu 26.04.1 selected PHP 8.5.4 and MariaDB 11.8.6. The panel provisioned a WordPress platform, and the test loaded Ubuntu's WordPress package into its document root. Nginx and the per-site FPM pool handled installation and a second request. Both requests returned the value stored in MariaDB, and a request for `wp-config.php` returned 403. A separate Minimal install added PHP 8.5 through the dashboard.
+
+### Profile selection
+
 System packages may bring additional dependencies, including database clients. Minimal can use an upstream service or serve static content. The optional managed SQL browser needs PHP CLI and its drivers. Site runtimes must be installed before selection. On a fresh host, choose **one** of these examples from a verified extracted release that includes profile support.
 
 ```bash

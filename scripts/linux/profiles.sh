@@ -25,6 +25,79 @@ profile_has() {
   return 1
 }
 
+# Resolve the installed distribution metapackage, independent of PATH,
+# update-alternatives and other PHP versions selected for individual sites.
+apt_php_packages=(php-cli php-mysql php-pgsql php-sqlite3 php-curl php-gd php-mbstring php-xml php-zip php-intl php-bcmath)
+
+apt_php_version() {
+  local dependencies
+  dependencies=$(dpkg-query -W -f='${Depends}' php-fpm) || return 1
+  if [[ $dependencies =~ (^|[,[:space:]])php(([7-9]|[1-9][0-9])[.](0|[1-9][0-9]?))-fpm([[:space:],:]|$) ]]; then
+    echo "${BASH_REMATCH[2]}"
+  else
+    echo "Cannot identify the distribution PHP-FPM version from php-fpm" >&2
+    return 1
+  fi
+}
+
+verify_apt_php() {
+  local version=$1 php="/usr/bin/php$1"
+  [[ -x "$php" && -x "/usr/sbin/php-fpm$version" ]] || {
+    echo "Missing PHP $version CLI or FPM binary" >&2; return 1;
+  }
+  systemctl is-active --quiet "php$version-fpm.service" || {
+    echo "PHP $version FPM is not active" >&2; return 1;
+  }
+  local program modules module
+  for program in "$php" "/usr/sbin/php-fpm$version"; do
+    [[ $("$program" -n -v) == "PHP $version."* ]] || {
+      echo "Unexpected PHP version from $program" >&2; return 1;
+    }
+    modules=$("$program" -m) || return 1
+    for module in mysqli pdo_mysql pdo_pgsql pdo_sqlite curl gd mbstring dom zip intl bcmath; do
+      grep -Fxq "$module" <<< "$modules" || {
+        echo "Missing PHP extension $module in $program" >&2; return 1;
+      }
+    done
+  done
+}
+
+# Publish one complete runtime. Never replace a manually selected runtime.
+register_package_php() (
+  local version=$1 binary=$2 root=/var/lib/deploycp/runtimes/php dir stage
+  umask 022
+  for dir in /var/lib/deploycp /var/lib/deploycp/runtimes "$root"; do
+    if [[ ! -e $dir ]]; then mkdir "$dir"; fi
+    [[ -d $dir && ! -L $dir && $(stat -c %u "$dir") == 0 && -z $(find "$dir" -maxdepth 0 -perm /022 -print -quit) ]] || {
+      echo "Unsafe runtime directory: $dir" >&2; exit 1;
+    }
+  done
+  if [[ -e "$root/$version" || -L "$root/$version" ]]; then
+    # Do not run a pre-existing wrapper as root or accept a mismatched binary.
+    if [[ ! -L "$root/$version" && ! -L "$root/$version/bin" &&
+          -f "$root/$version/bin/php" && -x "$root/$version/bin/php" &&
+          "$root/$version/bin/php" -ef "$binary" ]]; then
+      return 0
+    fi
+    echo "Existing PHP $version runtime needs review. It was left unchanged." >&2
+    exit 1
+  fi
+  stage=$(mktemp -d "$root/.php-XXXXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  mkdir "$stage/bin"
+  ln -s "$binary" "$stage/bin/php"
+  if [[ $binary == "/usr/bin/php$version" ]]; then
+    # Match hostops.Package.marker so Settings can manage this version later.
+    printf 'deploycp-managed-debian-v1 php %s\n' "$version" > "$stage/.deploycp-origin"
+  else
+    printf 'mode=package\nbinary=%s\nruntime=php\nversion=%s\n' "$binary" "$version" > "$stage/.deploycp-origin"
+  fi
+  chmod 0755 "$stage"
+  mv -Tn "$stage" "$root/$version"
+  [[ ! -d $stage ]]
+  echo "Registered PHP $version with PHP-FPM"
+)
+
 profile_package() {
   case "$1:$2" in
     *:php) echo php-fpm ;;
@@ -95,7 +168,7 @@ profile_review() {
 # For dashboards, the caller supplies only validated component identifiers.
 # Preserve installed services even when inactive or deliberately disabled.
 profile_expand() {
-  local target="$1" expected="$2" manager="" item pkg unit pattern
+  local target="$1" expected="$2" manager="" item pkg unit pattern php_version=""
   local units packages=() components=() missing=() added=()
   local VARNISH_CONFIG_DIR=/etc/varnish/deploycp.d VARNISH_MAIN_VCL=/etc/varnish/default.vcl
   local VARNISH_INCLUDE_VCL="$VARNISH_CONFIG_DIR/deploycp.vcl"
@@ -126,7 +199,7 @@ profile_expand() {
         fi ;;
       php)
         case "$manager" in
-          apt) packages+=(php-cli php-mysql php-pgsql) ;;
+          apt) packages+=("${apt_php_packages[@]}") ;;
           dnf|yum) packages+=(php-cli php-mysqlnd php-pgsql) ;;
           zypper) packages+=(php8-cli php8-mysql php8-pgsql) ;;
           pacman) packages+=(php php-pgsql) ;;
@@ -148,6 +221,10 @@ profile_expand() {
   for item in "${missing[@]}"; do
     pattern="$(profile_unit "$item")"
     unit="$(awk -v pattern="^($pattern)[.]service$" '$1 ~ pattern {print $1; exit}' <<< "$units")"
+    if [[ "$manager" == apt && "$item" == php ]]; then
+      php_version=$(apt_php_version)
+      unit="php$php_version-fpm.service"
+    fi
     [[ -n "$unit" ]] || { echo "No service unit found for $item"; return 1; }
     if [[ "$item" == postgres && ! -f /var/lib/pgsql/data/PG_VERSION ]] && command -v postgresql-setup >/dev/null; then
       postgresql-setup --initdb
@@ -168,6 +245,11 @@ profile_expand() {
     fi
     if [[ $item == ftp ]]; then configure_managed_ftps; fi
     systemctl enable --now "$unit"
+    if [[ $item == php && -n $php_version ]]; then
+      # A later service may fail. A retry only installs still-missing units.
+      verify_apt_php "$php_version"
+      register_package_php "$php_version" "/usr/bin/php$php_version"
+    fi
     added+=("$unit")
   done
   # Type=simple can report active briefly even if the new daemon exits at startup.

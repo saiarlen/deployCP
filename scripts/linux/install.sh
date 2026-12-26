@@ -45,7 +45,7 @@ resolved_release_version() {
     echo "${BASH_REMATCH[1]}"
     return
   fi
-  echo "v1.2.0"
+  "$PACKAGE_ROOT/deploycp" --version
 }
 
 set_env_value() {
@@ -211,6 +211,7 @@ install_packages() {
   case "$manager" in
     apt)
       extra+=(openssh-client)
+      if profile_has php; then extra+=(php-fpm "${apt_php_packages[@]}"); fi
       if profile_has ftp; then extra+=(proftpd-mod-crypto); fi
       apt_get_install update -y
       apt_get_install install -y nginx certbot curl tar sqlite3 ca-certificates openssl procps cron sudo bubblewrap util-linux "${extra[@]}" ufw fail2ban logrotate acl
@@ -292,10 +293,8 @@ install_db_ui_helper_packages() {
   local manager="$1"
   case "$manager" in
     apt)
-      install_first_available_package "$manager" php-cli php8.4-cli php8.3-cli php8.2-cli php8.1-cli php8-cli php
-      install_first_available_package "$manager" php-mysql php8.4-mysql php8.3-mysql php8.2-mysql php8.1-mysql
-      install_first_available_package "$manager" php-pgsql php8.4-pgsql php8.3-pgsql php8.2-pgsql php8.1-pgsql
-      install_first_available_package "$manager" php-sqlite3 php8.4-sqlite3 php8.3-sqlite3 php8.2-sqlite3 php8.1-sqlite3
+      # The distribution PHP packages are installed together in install_packages.
+      return 0
       ;;
     dnf|yum)
       install_first_available_package "$manager" php-cli php
@@ -344,114 +343,31 @@ install_backup_tool_packages() {
 }
 
 install_default_php_runtime() {
-  local manager=""
-  local candidate=""
-  local runtime_root="${DATA_DIR}/runtimes"
-  manager="$(detect_pkg_manager)"
-
-  mkdir -p "$runtime_root"
-  for candidate in 8.4 8.3 8.2 8.1; do
-    if install_package_php_runtime "$manager" "$candidate" "$runtime_root"; then
-      chown -R "$release_owner" "$runtime_root"
-      return 0
-    fi
-  done
-  return 0
-}
-
-install_package_php_runtime() {
-  local manager="$1"
-  local version="$2"
-  local runtime_root="$3"
-  local cli_pkg=""
-  local fpm_pkg=""
-  local fpm_unit=""
-  local php_bin=""
-  local version_dir="${runtime_root}/php/${version}"
-  local bin_dir="${version_dir}/bin"
-
+  local manager=$1 version digits binary
   case "$manager" in
     apt)
-      cli_pkg="php${version}-cli"
-      fpm_pkg="php${version}-fpm"
-      fpm_unit="php${version}-fpm"
+      version=$(apt_php_version)
+      systemctl daemon-reload
+      systemctl enable --now "php$version-fpm.service"
+      verify_apt_php "$version"
+      register_package_php "$version" "/usr/bin/php$version"
       ;;
     dnf|yum)
-      local digits="${version//./}"
-      if package_available "$manager" "php${digits}-php-cli" && package_available "$manager" "php${digits}-php-fpm"; then
-        cli_pkg="php${digits}-php-cli"
-        fpm_pkg="php${digits}-php-fpm"
-        fpm_unit="php${digits}-php-fpm"
-      else
-        return 1
-      fi
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-
-  package_available "$manager" "$cli_pkg" || return 1
-  package_available "$manager" "$fpm_pkg" || return 1
-  install_named_packages "$manager" "$cli_pkg" "$fpm_pkg" || return 1
-
-  php_bin="$(find_php_package_binary "$manager" "$version" "$cli_pkg")"
-  [[ -x "$php_bin" ]] || return 1
-
-  mkdir -p "$bin_dir"
-  cat >"${bin_dir}/php" <<EOF
-#!/bin/sh
-exec $(printf '%q' "$php_bin") "\$@"
-EOF
-  chmod 0755 "${bin_dir}/php"
-  cat >"${version_dir}/.deploycp-origin" <<EOF
-mode=package
-binary=${php_bin}
-runtime=php
-version=${version}
-EOF
-
-  if command -v systemctl >/dev/null 2>&1 && [[ -n "$fpm_unit" ]]; then
-    systemctl enable "$fpm_unit" >/dev/null 2>&1 || true
-    systemctl start "$fpm_unit" >/dev/null 2>&1 || true
-  fi
-  return 0
-}
-
-find_php_package_binary() {
-  local manager="$1"
-  local version="$2"
-  local cli_pkg="$3"
-  local candidate=""
-  for candidate in "php${version}" "php${version//./}" "/usr/bin/php${version}" "/usr/local/bin/php${version}" "/bin/php${version}"; do
-    if command -v "$candidate" >/dev/null 2>&1; then
-      command -v "$candidate"
-      return 0
-    fi
-    if [[ -x "$candidate" ]]; then
-      echo "$candidate"
-      return 0
-    fi
-  done
-  case "$manager" in
-    apt)
-      while IFS= read -r candidate; do
-        if [[ -x "$candidate" && "$(basename "$candidate")" == "php${version}" ]]; then
-          echo "$candidate"
-          return 0
-        fi
-      done < <(dpkg-query -L "$cli_pkg" 2>/dev/null || true)
-      ;;
-    dnf|yum)
-      while IFS= read -r candidate; do
-        if [[ -x "$candidate" && "$(basename "$candidate")" == "php" ]]; then
-          echo "$candidate"
-          return 0
-        fi
-      done < <(rpm -ql "$cli_pkg" 2>/dev/null || true)
+      # Preserve support for parallel, versioned Remi packages.
+      while read -r digits; do
+        package_available "$manager" "php$digits-php-cli" || continue
+        install_named_packages "$manager" "php$digits-php-cli" "php$digits-php-fpm" || continue
+        binary="/opt/remi/php$digits/root/usr/bin/php"
+        [[ -x "$binary" ]] || binary=$(rpm -ql "php$digits-php-cli" | awk '/\/bin\/php$/ {print;exit}')
+        [[ -x "$binary" ]] || continue
+        version=$("$binary" -n -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')
+        [[ "$version" =~ ^[0-9]+[.][0-9]+$ ]] || return 1
+        systemctl enable --now "php$digits-php-fpm"
+        register_package_php "$version" "$binary"
+        return
+      done < <("$manager" -q list 'php*-php-fpm' 2>/dev/null | sed -nE 's/^php([0-9]+)-php-fpm[.].*/\1/p' | sort -urn)
       ;;
   esac
-  return 1
 }
 
 command_path() {
@@ -743,19 +659,14 @@ read_env_value() {
 }
 
 ensure_firewall_access() {
-  local env_file="${ENV_FILE}"
-  local app_port ssh_port ufw_status
-  app_port="$(read_env_value "$env_file" "APP_PORT")"
-  if [[ -z "$app_port" ]]; then
-    app_port="${APP_PORT:-2024}"
-  fi
+  # The panel listens only on loopback. Public HTTPS goes through Nginx.
+  local ssh_port ufw_status
   ssh_port="$(detect_ssh_port)"
 
   if command -v "$UFW_BINARY" >/dev/null 2>&1; then
     "$UFW_BINARY" allow "${ssh_port}/tcp" >/dev/null 2>&1 || true
     "$UFW_BINARY" allow "80/tcp" >/dev/null 2>&1 || true
     "$UFW_BINARY" allow "443/tcp" >/dev/null 2>&1 || true
-    "$UFW_BINARY" allow "${app_port}/tcp" >/dev/null 2>&1 || true
     ufw_status="$("$UFW_BINARY" status 2>/dev/null || true)"
     if printf '%s' "$ufw_status" | grep -qi "Status: inactive"; then
       "$UFW_BINARY" --force enable >/dev/null 2>&1 || true
@@ -769,7 +680,6 @@ ensure_firewall_access() {
     "$FIREWALLCMD_BINARY" --permanent --add-port="${ssh_port}/tcp" >/dev/null 2>&1 || true
     "$FIREWALLCMD_BINARY" --permanent --add-port="80/tcp" >/dev/null 2>&1 || true
     "$FIREWALLCMD_BINARY" --permanent --add-port="443/tcp" >/dev/null 2>&1 || true
-    "$FIREWALLCMD_BINARY" --permanent --add-port="${app_port}/tcp" >/dev/null 2>&1 || true
     "$FIREWALLCMD_BINARY" --reload >/dev/null 2>&1 || true
     return
   fi
@@ -778,7 +688,6 @@ ensure_firewall_access() {
     "$IPTABLES_BINARY" -C INPUT -p tcp --dport "$ssh_port" -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport "$ssh_port" -j ACCEPT >/dev/null 2>&1 || true
     "$IPTABLES_BINARY" -C INPUT -p tcp --dport 80 -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport 80 -j ACCEPT >/dev/null 2>&1 || true
     "$IPTABLES_BINARY" -C INPUT -p tcp --dport 443 -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport 443 -j ACCEPT >/dev/null 2>&1 || true
-    "$IPTABLES_BINARY" -C INPUT -p tcp --dport "$app_port" -j ACCEPT >/dev/null 2>&1 || "$IPTABLES_BINARY" -I INPUT -p tcp --dport "$app_port" -j ACCEPT >/dev/null 2>&1 || true
   fi
 }
 
@@ -869,10 +778,14 @@ if profile_has varnish && [[ $pkg_manager == apt && ! -e /etc/varnish && ! -L /e
   new_varnish=yes
 fi
 install_packages "$pkg_manager"
-if profile_has php; then install_db_ui_helper_packages "$pkg_manager"; fi
 if profile_has mariadb || profile_has postgres; then install_backup_tool_packages "$pkg_manager"; fi
 configure_platform_defaults
 initialize_databases
+if profile_has php; then
+  install_db_ui_helper_packages "$pkg_manager"
+  # Fail before reserving panel users or writing configuration if PHP is unusable.
+  install_default_php_runtime "$pkg_manager"
+fi
 
 release_owner=root:root
 useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$APP_USER"
@@ -990,7 +903,6 @@ BACKUP_INCLUDE_PLATFORM_LOGS=false
 BACKUP_PRE_HOOK=
 BACKUP_POST_HOOK=
 EOF
-if profile_has php; then install_default_php_runtime; fi
 install_separated_units
 bash "${CORE_DIR}/scripts/linux/harden-host.sh"
 

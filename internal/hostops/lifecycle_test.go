@@ -11,6 +11,8 @@ func TestRuntimePackageSelectors(t *testing.T) {
 		{"go", "go1.22", "golang-1.22-go", "go version go1.22.4 linux/arm64", "go version go1.220 linux/arm64"},
 		{"node", "node18", "nodejs", "v18.20.4", "v180.1"},
 		{"python", "python3.11.2", "python3.11-minimal", "Python 3.11.2", "Python 3.11.20"},
+		{"php", "8.5", "php8.5-cli", "PHP 8.5.4 (cli)", "PHP 8.50.0 (cli)"},
+		{"php", "9.0", "php9.0-cli", "PHP 9.0.0 (cli)", "PHP 8.5.4 (cli)"},
 		{"php", "8.2", "php8.2-cli", "PHP 8.2.12 (cli)", "PHP 8.3.0 (cli)"},
 	} {
 		p := Package{test.kind, test.selector}
@@ -25,7 +27,7 @@ func TestRuntimePackageSelectors(t *testing.T) {
 			}
 		}
 	}
-	for _, p := range []Package{{"go", "go1.22/../go"}, {"node", "node18 -y"}, {"node", "node18\n"}, {"python", "python3.11=*"}, {"php", "php8.2"}, {"ruby", "3.2"}, {"node", "python3.11"}} {
+	for _, p := range []Package{{"go", "go1.22/../go"}, {"node", "node18 -y"}, {"node", "node18\n"}, {"python", "python3.11=*"}, {"php", "php8.2"}, {"php", "08.5"}, {"php", "8.05"}, {"php", "8.5-fpm"}, {"ruby", "3.2"}, {"node", "python3.11"}} {
 		if p.validate("runtime-install") == nil {
 			t.Errorf("accepted %v", p)
 		}

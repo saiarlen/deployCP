@@ -22,12 +22,14 @@ DeployCP v1.2 requires a fresh Linux server with systemd. The v1.2 updater accep
 2. Replace the example tag below with the intended release. Omit `--profile minimal` for Standard, which adds PHP and MariaDB. [Full and Custom](docs/production-readiness.md#installation-profiles) are also available.
 
    ```bash
-   tag=v1.2.0
+   tag=v1.2.1
    curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/saiarlen/deployCP/releases/download/$tag/deploycp-install.sh" -o deploycp-install.sh &&
    sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal
    sudo deploycp verify-host
    sudo cat /var/lib/deploycp/db/setup-token
    ```
+
+   For WordPress, select `--profile standard`. Starting with v1.2.1, fresh Debian and Ubuntu installs use the distribution's default PHP packages, including PHP-FPM and the matching CLI. On Ubuntu 26.04 this selects PHP 8.5. No separate PHP installation is needed. The installer checks the service and required extensions and registers the version in DeployCP. If the checks fail, resolve the reported package or service issue before continuing.
 
 3. Keep the one-time token private. On your workstation, replace `user@your-server` with your SSH destination and leave this tunnel open.
 
@@ -423,7 +425,7 @@ Local builds require Go, Node.js with npm, Python 3 and the target C compiler. U
 
 ```bash
 # Build only Linux ARM64
-VERSION=v1.2.0 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+VERSION=v1.2.1 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
 
 # Build all three targets
 bash scripts/linux/build-release.sh

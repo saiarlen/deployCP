@@ -33,20 +33,7 @@ for pkg in "$@"; do
 done
 SH
 chmod 755 /usr/sbin/{apt-get,systemctl}
-python3 - <<'SOCKET' &
-import os,pwd,socket,subprocess
-path='/run/deploycp/host.sock'
-uid=pwd.getpwnam('deploycp-panel').pw_uid
-with socket.socket(socket.AF_UNIX) as server:
-    server.bind(path)
-    os.chmod(path,0o600)
-    os.chown(path,uid,-1)
-    server.listen()
-    while True:
-        conn,_=server.accept()
-        with conn:
-            subprocess.run(['/opt/deploycp/bin/deploycp','host-action'],stdin=conn,cwd='/')
-SOCKET
+python3 "$release/tests/testdata/host-socket.py" &
 for i in {1..50}; do [[ ! -S /run/deploycp/host.sock ]] || break; sleep .1; done
 state() { sql "SELECT value FROM settings WHERE key='$1'"; }
 wait_profile() {
@@ -69,6 +56,9 @@ request_profile standard php
 request_profile standard 'php mariadb'
 if flock -n "$db.operations.lock" true; then exit 1; fi
 wait_profile complete
+[[ -x /var/lib/deploycp/runtimes/php/8.2/bin/php ]]
+page /platforms/new
+grep -q 'value="8.2"' /tmp/page
 page '/settings?tab=services&profile=standard'
 [[ -z $(field components) && $(state installed_profile) == standard ]]
 plan='postgres redis ftp varnish'

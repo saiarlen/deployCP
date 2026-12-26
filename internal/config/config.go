@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"deploycp/internal/version"
+
 	"github.com/joho/godotenv"
 )
 
@@ -164,7 +166,7 @@ func Read() (*Config, error) {
 			Host:        getEnv("APP_HOST", "127.0.0.1"),
 			Port:        getEnvInt("APP_PORT", 2024),
 			BaseURL:     getEnv("APP_BASE_URL", "http://localhost:2024"),
-			Version:     getEnv("APP_VERSION", "v1.2.0"),
+			Version:     getEnv("APP_VERSION", version.Release),
 			ReleaseRepo: getEnv("DEPLOYCP_REPO", "saiarlen/deployCP"),
 		},
 		Database: DatabaseConfig{

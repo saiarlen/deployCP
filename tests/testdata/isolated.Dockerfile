@@ -6,8 +6,11 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bu
 RUN DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends restic
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends proftpd-basic proftpd-mod-crypto
 
-FROM host AS databases
-RUN DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends php-cli php-mysql php-pgsql mariadb-server mariadb-client postgresql postgresql-client gcc libc6-dev
+FROM host AS php
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends php-fpm php-cli php-mysql php-pgsql php-sqlite3 php-curl php-gd php-mbstring php-xml php-zip php-intl php-bcmath
+
+FROM php AS databases
+RUN DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mariadb-server mariadb-client postgresql postgresql-client gcc libc6-dev
 COPY --from=compiler /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:/usr/sbin:/usr/bin:/sbin:/bin
 

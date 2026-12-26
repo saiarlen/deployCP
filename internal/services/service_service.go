@@ -529,7 +529,7 @@ func (s *ServiceService) phpVersions() []string {
 		found = append(found, v)
 	}
 	if len(found) > 0 {
-		sort.SliceStable(found, func(i, j int) bool { return found[i] > found[j] })
+		sortPHPVersions(found)
 		return found
 	}
 	return []string{}

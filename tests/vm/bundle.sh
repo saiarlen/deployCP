@@ -2,7 +2,7 @@
 # Build only the guest test clients. Install the actual package supplied by the operator.
 set -euo pipefail
 : "${LAB:?set LAB to the private VM workspace}"
-archive=${1:?pass the trusted ARM64 DeployCP v1.2.0 release archive}
+archive=${1:?pass the trusted ARM64 DeployCP v1.2 release archive}
 [[ $LAB == /* && -d $LAB && ! -L $LAB && ! -e $LAB/bundle && -f $archive ]]
 [[ $(uname -sm) == "Darwin arm64" ]]
 umask 077

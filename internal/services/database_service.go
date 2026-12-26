@@ -648,11 +648,6 @@ func (s *DatabaseService) adminerIdentity() (*syscall.Credential, error) {
 
 func (s *DatabaseService) startAdminerHelper(port int) error {
 	phpBinary := firstExistingPath(
-		"/usr/bin/php8.4",
-		"/usr/bin/php8.3",
-		"/usr/bin/php8.2",
-		"/usr/bin/php8.1",
-		"/usr/bin/php8.0",
 		"/usr/bin/php",
 		"/usr/local/bin/php",
 	)

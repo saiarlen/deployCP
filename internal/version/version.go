@@ -2,4 +2,4 @@
 package version
 
 // Release is set by the release builder. Direct builds use the source version.
-var Release = "v1.2.0"
+var Release = "v1.2.1"

@@ -139,7 +139,7 @@ func (h *AppHandler) SitesApps(c *fiber.Ctx) error {
 }
 
 func (h *AppHandler) SitesAppsNew(c *fiber.Ctx) error {
-	phpVersions := h.runtimeVersions("php")
+	phpVersions := h.settings.PHPFPMVersionChoices()
 	goVersions := h.runtimeVersions("go")
 	pythonVersions := h.runtimeVersions("python")
 	nodeVersions := h.runtimeVersions("node")

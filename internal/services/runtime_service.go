@@ -1180,7 +1180,7 @@ func runtimeVersionMatches(runtime, selected, actual string) bool {
 	case "python":
 		return strings.HasPrefix(actual, selected)
 	case "php":
-		return strings.HasPrefix(actual, selected)
+		return actual == selected || strings.HasPrefix(actual, selected+".")
 	default:
 		return strings.EqualFold(actual, selected)
 	}

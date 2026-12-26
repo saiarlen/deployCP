@@ -2,6 +2,17 @@
 # Offline checks only. Never invoke the package manager or service controller.
 set -euo pipefail
 source scripts/linux/profiles.sh
+(
+  dpkg-query() { echo "$dependency"; }
+  for version in 8.2 8.3 8.4 8.5 8.10 9.0; do
+    dependency="php$version-fpm (>= 1)"
+    [[ $(apt_php_version) == "$version" ]]
+  done
+  for dependency in '' 'php-cli' 'php8.5-fpm-other' 'php8.5-fpm/../x' 'unknown-php8.5-fpm'; do
+    if apt_php_version 2>/dev/null; then exit 1; fi
+  done
+)
+echo 'PASS distribution PHP detection and invalid dependency refusal'
 profile_select minimal
 [[ ${#components[@]} -eq 0 ]]
 profile_select standard

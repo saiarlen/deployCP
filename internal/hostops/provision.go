@@ -52,7 +52,7 @@ type siteRecord struct {
 }
 
 var dnsName = regexp.MustCompile("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
-var phpVersion = regexp.MustCompile("^[78][.][0-9]$")
+var phpVersion = regexp.MustCompile("^([7-9]|[1-9][0-9])[.](0|[1-9][0-9]?)$")
 
 func (s SiteRef) Home() string { return sites + s.Domain }
 func (s SiteRef) valid() bool {
