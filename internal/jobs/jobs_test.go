@@ -3,9 +3,13 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"deploycp/internal/models"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -62,7 +66,7 @@ func TestNoReplay(t *testing.T) {
 	s, ctx := lab(t)
 	stale, _ := s.enqueue("site.restore", time.Minute)
 	running, _ := s.enqueue("git.deploy", time.Minute)
-	if err := running.transition("queued", "running"); err != nil {
+	if err := running.transition("queued", "running", nil); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -92,6 +96,64 @@ func TestNoReplay(t *testing.T) {
 	for i, state := range []string{"interrupted", "interrupted", "timeout", "failed", "complete"} {
 		if rows[i].State != state {
 			t.Fatal(rows[i])
+		}
+	}
+}
+
+func TestRecoverInterruptedBackups(t *testing.T) {
+	scope, _ := lab(t)
+	db := scope.DB
+	if err := db.AutoMigrate(&models.PlatformBackup{}); err != nil {
+		t.Fatal(err)
+	}
+	rows := []models.PlatformBackup{
+		{WebsiteID: 1, Status: "running", Kind: "manual"},
+		{WebsiteID: 2, Status: "running", Kind: "pre-restore-files"},
+		{WebsiteID: 2, Status: "completed", Kind: "manual"},
+		{WebsiteID: 3, Status: "running", Kind: "files"},
+	}
+	records := []Record{
+		{ResourceID: 1, State: "running", Kind: "site.backup"},
+		{ResourceID: 2, State: "running", Kind: "site.restore"},
+		{ResourceID: 3, State: "running", Kind: "git.deploy"},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&records).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := Recover(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []models.PlatformBackup
+	if err := db.Order("id").Find(&got).Error; err != nil || len(got) != 4 {
+		t.Fatal(err, got)
+	}
+	for i, want := range []string{"interrupted", "interrupted", "completed", "running"} {
+		if got[i].Status != want {
+			t.Errorf("backup %d: got %s, want %s", got[i].ID, got[i].Status, want)
+		}
+	}
+}
+
+func TestRestoreOutcome(t *testing.T) {
+	s, ctx := lab(t)
+	for _, incomplete := range []bool{false, true} {
+		result := RestoreFailure{SafetyID: 42, Incomplete: incomplete}
+		err := Run(ctx, "site.restore", func(context.Context) error {
+			cause := fmt.Errorf("private worker output: %w", result)
+			if incomplete {
+				return errors.Join(cause, context.DeadlineExceeded)
+			}
+			return cause
+		})
+		var r Record
+		if err == nil || s.DB.Last(&r).Error != nil || r.Detail != result.Error() || !strings.Contains(r.Detail, "#42") ||
+			(r.State == "timeout") != incomplete || strings.Contains(r.Detail, "private") {
+			t.Fatalf("unexpected journal result %+v", r)
 		}
 	}
 }

@@ -93,7 +93,7 @@ func TestPreviousPoolAndMaintenance(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"ID":5,"Domain":"one.test","Kind":"php","User":"member","PHP":"8.2"}`), &s); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(s.nginx(), "fastcgi_pass unix:/run/php/dcp-5.sock;") || strings.Contains(s.nginx(), "client_max_body_size") || strings.Contains(s.poolText(), "php_admin_value") {
+	if !strings.Contains(s.nginx(), "fastcgi_pass unix:/run/php/dcp-5.sock;") || strings.Contains(s.nginxConfig(false), "client_max_body_size") || !strings.Contains(s.nginx(), "client_max_body_size 5M;") || strings.Contains(s.poolText(), "php_admin_value") {
 		t.Fatal("legacy manifest changed")
 	}
 	s.Disabled = true

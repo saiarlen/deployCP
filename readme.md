@@ -22,7 +22,7 @@ DeployCP v1.2 requires a fresh Linux server with systemd. The v1.2 updater accep
 2. Replace the example tag below with the intended release. Omit `--profile minimal` for Standard, which adds PHP and MariaDB. [Full and Custom](docs/production-readiness.md#installation-profiles) are also available.
 
    ```bash
-   tag=v1.2.7
+   tag=v1.2.8
    curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/saiarlen/deployCP/releases/download/$tag/deploycp-install.sh" -o deploycp-install.sh &&
    sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal
    sudo deploycp verify-host
@@ -53,16 +53,24 @@ The [Debian 12 ARM64 lab report](docs/v1.2-systemd-readiness.md) covers fresh in
 | **Nginx** | Config generation, validation, reload, SSL termination, cleanup |
 | **SSL** | Let's Encrypt via Certbot, imported certificates, self-signed certs |
 | **Processes** | Site-owned systemd services for linked application runtimes |
-| **Cron** | Real `/etc/cron.d` entries with generated wrapper scripts |
+| **Cron** | Jobs run as the site owner through `/etc/cron.d` with generated wrappers that follow runtime changes |
 | **Firewall** | Managed UFW rules for individual ports and specific IPv4 sources |
 | **Databases** | MariaDB and PostgreSQL provisioning (create DB, user, grants, drop) |
-| **FTP** | Virtual ProFTPD users with required TLS on new installations, scoped to the site's document root |
+| **FTP** | Virtual ProFTPD users with required TLS on new installations, scoped to htdocs or an existing subfolder |
 | **Redis** | Dedicated managed instances with per-platform config |
-| **Varnish** | Shared policy include, validation and reload |
+| **Varnish** | Shared policy include, validation, reload and purges scoped to a website or path |
 | **Logs** | Per-site Nginx access and error logs, runtime journal and service details |
 | **Operations** | Per-platform health history, Git sync, deploy keys, backups, file recovery, alerts and repair |
 | **Port Info** | Admin-only managed runtime port availability plus per-service CPU, RAM, and disk visibility |
 | **Host Hardening** | Automatic firewall bootstrap, fail2ban, logrotate, backup cron, SSH-safe install flow |
+
+### Managing services
+
+Open **Settings → Services** to view installed units, check recent logs and change autostart. Starting or stopping a service affects it immediately. Autostart controls what happens on the next boot. The panel explains when a dependency prevents stopping a service or disabling autostart.
+
+Existing and new dedicated local Redis connections appear automatically. Remove an instance through its connection settings. **Untrack** only removes a manually added entry and leaves the service installed. See [approving a custom service](docs/separated-panel.md#approving-a-custom-service) for host administrator setup.
+
+Runtime cards show installed, ready and available versions. Clear **Show older maintained versions** to narrow each install menu to its first available series. This filter leaves installed versions, defaults and existing site selections unchanged. It only uses releases already offered by the catalog.
 
 ### Runtime Setup
 
@@ -178,11 +186,25 @@ Runtime-backed platform workflow:
 5. The worker checks that the site account owns the listener before switching the proxy.
 6. Use the panel controls to manage the service. Runtime changes can briefly interrupt requests.
 
+**Managed status pages in v1.2.8**
+
+Nginx serves three built-in pages without writing to the document root or depending on the panel, a running app or external assets.
+
+| What visitors see | When | HTTP status |
+| --- | --- | --- |
+| Awaiting deployment | A Go, Node.js or Python site has no attached application service | 503 |
+| Application unavailable | Nginx cannot connect to the configured app or PHP-FPM, or the upstream times out | 502 or 504 |
+| Scheduled maintenance | Maintenance is enabled and the visitor has no IP exemption | 503 |
+
+Once a service responds, the next request reaches it automatically. The app keeps its own error responses. Existing site access rules still apply. In **Security → Maintenance Access**, save an optional public message of up to 200 characters. Leave it blank for the standard text. The maintenance switch controls when the message is shown.
+
+The [upgrade procedure](docs/upgrade-recovery.md#managed-status-pages-in-v128) covers existing managed sites and manually edited Nginx files.
+
 Operations workflow:
 
 1. Open a platform's Operations tab.
 2. Run a health check to record service, HTTP, SSL, and disk status.
-3. Configure Git deploy with the repository URL, branch and optional SSH key. The first checkout needs an empty document root. Later syncs require a clean working tree and fast-forward history.
+3. Configure Git deploy with the repository URL, branch and optional SSH key. The first checkout needs an empty document root. Later syncs require a clean working tree and fast-forward history. For trusted Node.js or Go repositories, optionally select a [build preset and subfolder](docs/separated-panel.md#managed-website-settings-in-v128). Existing sites keep the default of no build.
 4. Trigger deploy from the panel, or from GitHub Actions using `deploycp deploy --platform <id-or-domain>`.
 5. Restart the runtime from the panel, or from automation using `deploycp runtime restart --platform <id-or-domain>`.
 6. Create and restore per-platform backups from the Operations tab. Choose files only or include attached MariaDB, PostgreSQL and Redis data. Restore files takes a safety backup, then replaces the document root. Use [Restore data](docs/upgrade-recovery.md#platform-data-recovery) for eligible managed connections.
@@ -379,7 +401,7 @@ If the main domain was created incorrectly, the recommended operational flow is:
 
 ## Varnish Behavior
 
-The controller manages a shared policy include at `/etc/varnish/deploycp.d/deploycp.vcl`. The helper generates the include from the site registry, validates the resulting configuration and reloads Varnish. The origin traffic path still needs separate configuration. Disable the policy before changing aliases, access rules, maintenance status or retiring the site.
+The controller manages a shared policy include at `/etc/varnish/deploycp.d/deploycp.vcl`. The helper generates the include from the site registry, validates the resulting configuration and reloads Varnish. Purge one exact path and its query variants or clear the site and its aliases. Check traffic routing separately. A running Varnish service and enabled policy alone do not establish that traffic passes through the cache. A stopped or failed Varnish service allows policy removal after configuration validation. Enabling or purging requires the service to be active. Disable the policy before changing aliases, access rules, maintenance status or retiring the site.
 
 ## Database tools
 
@@ -432,7 +454,7 @@ Local builds require Go, Node.js with npm, Python 3 and the target C compiler. U
 
 ```bash
 # Build only Linux ARM64
-VERSION=v1.2.7 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+VERSION=v1.2.8 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
 
 # Build all three targets
 bash scripts/linux/build-release.sh

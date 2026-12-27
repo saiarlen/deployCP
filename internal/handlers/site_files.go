@@ -40,15 +40,8 @@ func proxySiteFiles(c *fiber.Ctx, site *models.Website, root string) error {
 	if site.SiteUser == nil || !site.SiteUser.IsActive || root != site.SiteUser.HomeDirectory {
 		return fiber.ErrForbidden
 	}
-	if c.Method() == fiber.MethodGet {
-		switch c.Query("cmd") {
-		case "open", "tree", "parents", "ls", "get", "search", "size", "file":
-		default:
-			return fiber.ErrMethodNotAllowed
-		}
-		if len(c.Body()) != 0 {
-			return fiber.ErrBadRequest
-		}
+	if err := validateFileRequest(c); err != nil {
+		return err
 	}
 	files := &hostops.SiteArchive{User: site.SiteUser.Username, Home: root}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

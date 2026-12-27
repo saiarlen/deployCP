@@ -18,6 +18,7 @@ import (
 
 	"deploycp/internal/config"
 	"deploycp/internal/hostops"
+	"deploycp/internal/jobs"
 	"deploycp/internal/middleware"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
@@ -268,7 +269,9 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 			linkedAppStatus, _ = h.appService.Status(c.Context(), linkedApp.ID)
 			if linkedAppStatus != nil && linkedAppStatus.App != nil {
 				linkedRuntimeVersion = envVarValue(linkedAppStatus.App.EnvVars, "RUNTIME_VERSION")
-				linkedRuntimeHealth = h.appService.RuntimeInspection(linkedAppStatus.App)
+				if !h.base.Config.App.Separated {
+					linkedRuntimeHealth = h.appService.RuntimeInspection(linkedAppStatus.App)
+				}
 			}
 		}
 	} else if item.Type == "php" {
@@ -278,8 +281,18 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 	scopedSSL := websiteSSLItems(item, sslItems)
 	serverAddress := displayServerAddress(h.base.Config, c.Hostname())
 	sshCommand := ""
-	if item.SiteUser != nil && item.SiteUser.SSHEnabled && item.SiteUser.IsActive {
-		sshCommand = siteSSHCommand(sshCommandPrefix(c.Context(), h.base.Config.App.Separated), item.SiteUser.Username, serverAddress)
+	sshCommands := map[string]string{}
+	if len(sshUsers) > 0 {
+		prefix := sshCommandPrefix(c.Context(), h.base.Config.App.Separated)
+		for _, u := range sshUsers {
+			sshCommands[u.Username] = ""
+			if u.IsActive && u.SSHEnabled {
+				sshCommands[u.Username] = siteSSHCommand(prefix, u.Username, serverAddress)
+			}
+		}
+		if item.SiteUser != nil {
+			sshCommand = sshCommands[item.SiteUser.Username]
+		}
 	}
 	runtimeSetupRuntime := lockedWebsiteRuntime(item)
 	opsView := services.PlatformOpsView{}
@@ -287,57 +300,136 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		opsView = h.ops.View(c.Context(), id)
 	}
 
+	cacheReady := false
+	cacheStatus := "Service status unverified"
+	if h.base.Config.App.Separated && h.platform != nil {
+		ctx, cancel := context.WithTimeout(c.Context(), 2*time.Second)
+		status, err := h.platform.Services().Status(ctx, "varnish")
+		cancel()
+		if err == nil {
+			switch {
+			case status.Active:
+				cacheReady = true
+				cacheStatus = "Service active"
+			case status.LoadState == "not-found":
+				cacheStatus = "Varnish is not installed"
+			case status.ActiveState == "inactive" || status.ActiveState == "failed":
+				cacheStatus = "Service stopped. You can disable the policy. Start Varnish to enable or purge."
+			}
+		}
+	}
+	var runtimeInfo *hostops.RuntimeInfo
+	if h.base.Config.App.Separated && (linkedApp != nil || len(item.Domains) > 1) {
+		runtimeInfo = h.service.ManagedRuntimeInfo(c.Context(), item)
+		if linkedAppStatus != nil {
+			linkedRuntimeHealth = h.appService.RuntimeInspection(linkedAppStatus.App, runtimeInfo)
+		}
+	}
+	var failure, retry *time.Time
+	var coverage []struct{ Domain, Status string }
+	for _, cert := range scopedSSL {
+		if cert.Domain == primaryDomain && cert.Status == "active" && cert.AutoRenew && cert.Issuer == "Let's Encrypt" {
+			failure = h.sslRepo.LastRenewFailure(cert)
+			if failure != nil {
+				next := failure.Add(time.Hour)
+				retry = &next
+			}
+		}
+	}
+	for _, d := range item.Domains {
+		state := "No certificate"
+		if runtimeInfo != nil || len(scopedSSL) > 0 {
+			state = "Unverified"
+			if runtimeInfo != nil {
+				if !runtimeInfo.TLS {
+					state = "No certificate"
+				} else if slices.Contains(runtimeInfo.PendingTLS, d.Domain) {
+					state = "Pending issuance"
+				} else if slices.Contains(runtimeInfo.TLSNames, d.Domain) {
+					state = "Covered"
+				}
+			}
+		}
+		coverage = append(coverage, struct{ Domain, Status string }{d.Domain, state})
+	}
+	var launchEntry, workSubdir string
+	var variableNames []string
+	if linkedApp != nil {
+		workSubdir = rootPathSuffix(linkedAppWorkingDirectory)
+		launchEntry = linkedApp.EntryPoint
+		if linkedApp.Runtime == "go" || linkedApp.Runtime == "binary" {
+			launchEntry = linkedApp.BinaryPath
+		}
+		launchEntry = strings.TrimPrefix(launchEntry, linkedAppWorkingDirectory+"/")
+		if linkedAppStatus != nil && linkedAppStatus.App != nil {
+			for _, v := range linkedAppStatus.App.EnvVars {
+				if v.Key != "HOST" && v.Key != "PORT" && v.Key != "RUNTIME_VERSION" {
+					variableNames = append(variableNames, v.Key)
+				}
+			}
+			slices.Sort(variableNames)
+		}
+	}
 	publicRoot, suffix := item.RootPath, rootPathSuffix(item.RootPath)
 	if h.base.Config.App.Separated {
 		suffix = item.PublicSubpath
 		publicRoot = filepath.Join(item.RootPath, suffix)
 	}
 	return h.base.Render(c, "platforms_show", fiber.Map{
-		"Title":                item.Name,
-		"PlatformKind":         "website",
-		"PrimaryDomain":        primaryDomain,
-		"DomainScheme":         domainSchemeFor(primaryDomain, scopedSSL),
-		"ServerAddress":        serverAddress,
-		"SSHCommand":           sshCommand,
+		"Title":         item.Name,
+		"PlatformKind":  "website",
+		"PrimaryDomain": primaryDomain,
+		"DomainScheme":  domainSchemeFor(primaryDomain, scopedSSL),
+		"ServerAddress": serverAddress,
+		"SSHCommand":    sshCommand, "SSHCommands": sshCommands,
 		"Item":                 item,
 		"PhpCfg":               phpCfg,
+		"PHPLimits":            phpLimitFields(phpCfg),
+		"PHPVersionAvailable":  slices.Contains(phpVersions, item.PHPVersion),
+		"ManagedRuntimeInfo":   runtimeInfo,
+		"RuntimeStopped":       h.base.Config.App.Separated && linkedApp != nil && (linkedAppStatus == nil || !linkedAppStatus.Service.Active),
 		"LinkedApp":            linkedApp,
 		"LinkedAppStatus":      linkedAppStatus,
 		"LinkedRuntimeVersion": linkedRuntimeVersion,
-		"LinkedAppWorkingDir":  linkedAppWorkingDirectory,
-		"LinkedRuntimeHealth":  linkedRuntimeHealth,
-		"PHPRuntimeHealth":     phpRuntimeHealth,
-		"GoVersions":           goVersions,
-		"NodeVersions":         nodeVersions,
-		"PythonVersions":       pythonVersions,
-		"MariaDBItems":         filterDBByEngine(scopedDB, "mariadb"),
-		"PostgresItems":        filterDBByEngine(scopedDB, "postgres"),
-		"RedisItems":           scopedRedis,
-		"SSLItems":             scopedSSL,
-		"DBTools":              databaseToolVisibility(c, h.settings),
-		"AdminerURL":           h.databaseService.AdminerURL(),
-		"ManagedVhost":         h.base.Config.App.Separated,
-		"VhostContent":         vhostContent,
-		"CronJobs":             cronJobs,
-		"VarnishCfg":           varnishCfg,
-		"IPBlocks":             ipBlocks,
-		"BotBlocks":            botBlocks,
-		"BasicAuth":            basicAuth,
-		"CloudflareConfig":     cloudflareCfg,
-		"FTPUsers":             ftpUsers,
-		"PHPVersions":          phpVersions,
-		"DefaultHomeDir":       platformHomeFromRoot(item.RootPath),
-		"FileManagerRoot":      platformHomeFromRoot(item.RootPath),
-		"RootPathBase":         filepath.Join(platformHomeFromRoot(item.RootPath), "htdocs"),
-		"RootPathSuffix":       suffix,
-		"PublicRoot":           publicRoot,
-		"SSHUsers":             sshUsers,
-		"PrimarySSHUserID":     primarySSHUserID,
-		"RuntimeSetupRuntime":  runtimeSetupRuntime,
-		"RuntimeSetupLabel":    runtimeDisplayLabel(runtimeSetupRuntime),
-		"RuntimeSetupLocked":   runtimeSetupRuntime != "",
-		"Ops":                  opsView,
-		"AliasDomains":         item.Domains, "AliasBase": fmt.Sprintf("/websites/%d/manage/domain", id),
+		"LinkedAppWorkingDir":  linkedAppWorkingDirectory, "LaunchEntry": launchEntry, "WorkSubdir": workSubdir, "VariableNames": strings.Join(variableNames, ", "),
+		"LinkedRuntimeHealth": linkedRuntimeHealth,
+		"PHPRuntimeHealth":    phpRuntimeHealth,
+		"GoVersions":          goVersions,
+		"NodeVersions":        nodeVersions,
+		"PythonVersions":      pythonVersions,
+		"MariaDBItems":        filterDBByEngine(scopedDB, "mariadb"),
+		"PostgresItems":       filterDBByEngine(scopedDB, "postgres"),
+		"RedisItems":          scopedRedis,
+		"SSLItems":            scopedSSL, "CertificateCoverage": coverage, "RenewFailed": failure, "RenewRetry": retry,
+		"localDatabase": services.LocalDatabaseHost,
+		"DBTools":       databaseToolVisibility(c, h.settings),
+		"AdminerURL":    h.databaseService.AdminerURL(),
+		"ProxySite":     item.UsesRuntimeProxy(),
+		"ManagedVhost":  h.base.Config.App.Separated,
+		"VhostContent":  vhostContent,
+		"CronJobs":      cronJobs,
+		"CacheStatus":   cacheStatus, "CacheReady": cacheReady,
+		"CacheOn":             h.base.Config.App.Separated && varnishCfg != nil && varnishCfg.Enabled,
+		"CacheBlocked":        h.base.Config.App.Separated && (!cacheReady || !item.Enabled || len(ipBlocks)+len(botBlocks) > 0 || basicAuth != nil && basicAuth.Enabled),
+		"VarnishCfg":          varnishCfg,
+		"IPBlocks":            ipBlocks,
+		"BotBlocks":           botBlocks,
+		"BasicAuth":           basicAuth,
+		"CloudflareConfig":    cloudflareCfg,
+		"FTPUsers":            ftpUsers,
+		"PHPVersions":         phpVersions,
+		"DefaultHomeDir":      platformHomeFromRoot(item.RootPath),
+		"FileManagerRoot":     platformHomeFromRoot(item.RootPath),
+		"RootPathBase":        filepath.Join(platformHomeFromRoot(item.RootPath), "htdocs"),
+		"RootPathSuffix":      suffix,
+		"PublicRoot":          publicRoot,
+		"SSHUsers":            sshUsers,
+		"PrimarySSHUserID":    primarySSHUserID,
+		"RuntimeSetupRuntime": runtimeSetupRuntime,
+		"RuntimeSetupLabel":   runtimeDisplayLabel(runtimeSetupRuntime),
+		"RuntimeSetupLocked":  runtimeSetupRuntime != "",
+		"Ops":                 opsView,
+		"AliasDomains":        item.Domains, "AliasBase": fmt.Sprintf("/websites/%d/manage/domain", id),
 		"ManagedRestore": h.base.Config.App.Separated,
 		"OpsActionBase":  platformURL("website", id) + "/manage/ops",
 		"IsAdmin":        authUserRole(c) == "admin",
@@ -444,18 +536,41 @@ func (h *WebsiteHandler) ManageOpsSaveDeployConfig(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
+	if boolFromForm(c, "key_only") {
+		err := h.ops.ChangeDeployKey(id, c.FormValue("deploy_key_action"), c.FormValue("deploy_key_private"), c.FormValue("replace_public"), currentUserID(c), c.IP())
+		message := "Deploy key saved. Register the public key with your Git provider."
+		if err != nil {
+			message = err.Error()
+		}
+		h.base.Sessions.SetFlash(c, message)
+		return c.Redirect(platformURLWithTab(kind, id, "operations"))
+	}
 	in := services.PlatformDeployInput{
 		RepoURL:            strings.TrimSpace(c.FormValue("repo_url")),
 		Branch:             strings.TrimSpace(c.FormValue("branch")),
 		WorkDir:            strings.TrimSpace(c.FormValue("work_dir")),
 		DeployCommand:      c.FormValue("deploy_command"),
+		BuildPreset:        strings.TrimSpace(c.FormValue("build_preset")),
+		BuildSubdir:        strings.TrimSpace(c.FormValue("build_subdir")),
 		DeployKeyPrivate:   c.FormValue("deploy_key_private"),
 		GenerateDeployKey:  strings.TrimSpace(c.FormValue("deploy_key_action")) == "generate",
 		RestartAfterDeploy: boolFromForm(c, "restart_after_deploy"),
 	}
+	deploy := strings.TrimSpace(c.FormValue("deploy_config_action")) == "save_deploy"
+	async := deploy && prefersJob(c)
 	if err := h.ops.SaveDeployConfig(c.Context(), id, in, currentUserID(c), c.IP()); err != nil {
+		if async {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
 		h.base.Sessions.SetFlash(c, err.Error())
-	} else if strings.TrimSpace(c.FormValue("deploy_config_action")) == "save_deploy" {
+	} else if async {
+		// Read the saved config under the retained operations lock. Never pass
+		// a Fiber form value or an SSH credential to the detached goroutine.
+		return submitJob(c, "git.deploy", func(ctx context.Context, t backgroundTask) error {
+			_, e := h.ops.Deploy(ctx, id, "", t.actor, t.ip)
+			return e
+		})
+	} else if deploy {
 		result, err := h.ops.Deploy(c.Context(), id, strings.TrimSpace(c.FormValue("branch")), currentUserID(c), c.IP())
 		if err != nil {
 			message := err.Error()
@@ -541,11 +656,19 @@ func (h *WebsiteHandler) ManageOpsBackup(c *fiber.Ctx) error {
 		return c.Status(400).SendString(err.Error())
 	}
 	mode := "manual"
-	if c.FormValue("scope") == "files" && h.base.Config.App.Separated {
+	switch c.FormValue("scope") {
+	case "files":
+		if !h.base.Config.App.Separated {
+			return fiber.ErrBadRequest
+		}
 		mode = "files"
+	case "", "all":
+	default:
+		return fiber.ErrBadRequest
 	}
 	if prefersJob(c) {
 		return submitJob(c, "site.backup", func(ctx context.Context, t backgroundTask) error {
+			jobs.Stage(ctx, "creating archive")
 			_, e := h.ops.CreateBackup(ctx, id, mode, t.actor, t.ip)
 			return e
 		})
@@ -916,6 +1039,7 @@ func (h *WebsiteHandler) ManageAddDomain(c *fiber.Ctx) error {
 		Domains:              domains,
 		CustomDirectives:     site.CustomDirectives,
 		MaintenanceBypassIPs: site.MaintenanceBypassIPs,
+		MaintenanceMessage:   site.MaintenanceMessage,
 		SiteUserID:           site.SiteUserID,
 		Enabled:              site.Enabled,
 	}, currentUserID(c), c.IP()); err != nil {
@@ -1042,8 +1166,11 @@ func (h *WebsiteHandler) ManageCreateRedis(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(404).SendString("website not found")
 	}
-	port, _ := strconv.Atoi(c.FormValue("port", "6379"))
-	db, _ := strconv.Atoi(c.FormValue("db", "0"))
+	port, db, err := redisNumbers(c)
+	if err != nil {
+		h.base.Sessions.SetFlash(c, err.Error())
+		return c.Redirect(platformURLWithTab("website", id, "databases"))
+	}
 	in := services.RedisInput{
 		Label:       strings.TrimSpace(c.FormValue("label")),
 		Host:        strings.TrimSpace(c.FormValue("host")),
@@ -1084,11 +1211,16 @@ func (h *WebsiteHandler) ManageDeleteDatabase(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
-	if err := h.databaseService.DeleteDatabase(item.ID, currentUserID(c), c.IP()); err != nil {
+	confirmation := string(c.Request().PostArgs().Peek("confirm_database"))
+	if err := h.databaseService.DeleteDatabase(item.ID, confirmation, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 	}
-	h.base.Sessions.SetFlash(c, "Database connection deleted")
+	if services.LocalDatabaseHost(item.Host) {
+		h.base.Sessions.SetFlash(c, "Database and database user deleted")
+	} else {
+		h.base.Sessions.SetFlash(c, "Saved database connection removed")
+	}
 	return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 }
 
@@ -1243,7 +1375,11 @@ func (h *WebsiteHandler) ManageDeleteRedis(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 	}
-	h.base.Sessions.SetFlash(c, "Redis connection deleted")
+	if services.LocalDatabaseHost(item.Host) {
+		h.base.Sessions.SetFlash(c, "Redis instance removed")
+	} else {
+		h.base.Sessions.SetFlash(c, "Saved Redis connection removed")
+	}
 	return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 }
 
@@ -1256,7 +1392,7 @@ func (h *WebsiteHandler) ManageUpdateRedisPassword(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
-	site, _, err := h.websiteRedisItem(id, rid)
+	site, redis, err := h.websiteRedisItem(id, rid)
 	if err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
@@ -1265,7 +1401,11 @@ func (h *WebsiteHandler) ManageUpdateRedisPassword(c *fiber.Ctx) error {
 	if err := h.databaseService.UpdateRedisPassword(rid, password, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	} else {
-		h.base.Sessions.SetFlash(c, "Redis password updated")
+		message := "Redis password updated"
+		if !services.LocalDatabaseHost(redis.Host) {
+			message = "Saved connection password updated. The external Redis server is unchanged."
+		}
+		h.base.Sessions.SetFlash(c, message)
 	}
 	return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 }
@@ -1388,10 +1528,18 @@ func (h *WebsiteHandler) ManageUpdateVarnish(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
-	lifetime, _ := strconv.Atoi(c.FormValue("cache_lifetime", "604800"))
+	enabled := boolFromForm(c, "enabled")
+	lifetime, _ := strconv.Atoi(c.FormValue("cache_lifetime"))
+	if enabled && (lifetime < 1 || lifetime > 31536000) {
+		h.base.Sessions.SetFlash(c, "Enter a cache lifetime between 1 and 31536000 seconds.")
+		return c.Redirect(platformURLWithTab("website", id, "varnish"))
+	}
+	if !enabled && lifetime == 0 {
+		lifetime = 604800
+	}
 	item := &models.VarnishConfig{
 		WebsiteID:      id,
-		Enabled:        boolFromForm(c, "enabled"),
+		Enabled:        enabled,
 		Server:         strings.TrimSpace(c.FormValue("server", "127.0.0.1:6081")),
 		CacheLifetime:  lifetime,
 		CacheTagPrefix: strings.TrimSpace(c.FormValue("cache_tag_prefix")),
@@ -1403,7 +1551,24 @@ func (h *WebsiteHandler) ManageUpdateVarnish(c *fiber.Ctx) error {
 		return c.Status(404).SendString("website not found")
 	}
 	if h.base.Config.App.Separated {
-		msg := "Varnish config saved"
+		if action := c.FormValue("cache_action"); action != "" {
+			path := strings.TrimSpace(c.FormValue("purge_path"))
+			if action == "purge-site" {
+				path = "*"
+			} else if action != "purge-path" || path == "*" {
+				path = ""
+			}
+			msg := "Varnish purge accepted for this site and its aliases"
+			if err := h.service.PurgeCache(c.Context(), site, path, currentUserID(c), c.IP()); err != nil {
+				msg = err.Error()
+			}
+			h.base.Sessions.SetFlash(c, msg)
+			return c.Redirect(platformURLWithTab("website", id, "varnish"))
+		}
+		msg := "Varnish policy saved"
+		if !item.Enabled {
+			msg = "Varnish policy is off. Saved settings are unchanged."
+		}
 		if err := h.service.ManagedCache(c.Context(), site, item, currentUserID(c), c.IP()); err != nil {
 			msg = err.Error()
 		}
@@ -1617,6 +1782,12 @@ func (h *WebsiteHandler) ManageCreateFTPUser(c *fiber.Ctx) error {
 		homeDir = platformHomeFromRoot(site.RootPath)
 		if homeDir == "" {
 			homeDir = strings.TrimSuffix(h.base.Config.Paths.DefaultSiteRoot, "/") + "/" + site.Name
+		}
+	}
+	if h.base.Config.App.Separated {
+		homeDir = platformHomeFromRoot(site.RootPath) + "/htdocs"
+		if subdir := strings.TrimSpace(c.FormValue("ftp_subdir")); subdir != "" {
+			homeDir += "/" + subdir
 		}
 	}
 	item := &models.FTPUser{WebsiteID: id, Username: username, Password: password, HomeDir: homeDir}
@@ -2020,6 +2191,10 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 	}
 
 	root := strings.TrimSpace(c.FormValue("root_path"))
+	message := strings.TrimSpace(c.FormValue("maintenance_message"))
+	if existing != nil && !submittedField(c, "maintenance_message") {
+		message = existing.MaintenanceMessage
+	}
 	bypass := c.FormValue("maintenance_bypass_ips")
 	if existing != nil && !submittedField(c, "maintenance_bypass_ips") {
 		bypass = existing.MaintenanceBypassIPs
@@ -2082,8 +2257,9 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 		proxyTarget = ""
 	}
 
+	// Only an explicit mode change should override the current live state.
 	enabled := true
-	if existing != nil && h.base.Config.App.Separated {
+	if existing != nil {
 		enabled = existing.Enabled
 	}
 	if c.FormValue("enabled") != "" {
@@ -2103,6 +2279,7 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 			Domains:              domains,
 			CustomDirectives:     c.FormValue("custom_directives"),
 			MaintenanceBypassIPs: bypass,
+			MaintenanceMessage:   message,
 			SiteUserID:           siteUserID,
 			Enabled:              enabled,
 		},
@@ -2190,12 +2367,9 @@ func linkedRuntimeWorkingDirectoryDisplay(site *models.Website, workdir string) 
 
 func rootPathSuffix(webRoot string) string {
 	clean := filepath.Clean(strings.TrimSpace(webRoot))
-	marker := string(filepath.Separator) + "htdocs"
-	if idx := strings.Index(clean, marker); idx >= 0 {
-		suffix := strings.TrimPrefix(clean[idx+len(marker):], string(filepath.Separator))
-		return suffix
-	}
-	return ""
+	marker := string(filepath.Separator) + "htdocs" + string(filepath.Separator)
+	_, suffix, _ := strings.Cut(clean, marker)
+	return suffix
 }
 
 func websiteRootSubpathValue(raw string) (string, bool, error) {
@@ -2259,6 +2433,28 @@ func managedDatabaseTarget(engine string) (string, int, error) {
 	default:
 		return "", 0, fmt.Errorf("unsupported database engine")
 	}
+}
+
+type phpLimitField struct {
+	Name, Value string
+	Options     []string
+}
+
+func phpLimitFields(cfg services.PhpSettingsData) []phpLimitField {
+	fields := []phpLimitField{
+		{"memory_limit", cfg.MemoryLimit, []string{"64M", "128M", "256M", "512M", "1024M"}},
+		{"max_execution_time", cfg.MaxExecutionTime, []string{"30", "60", "120", "300", "600"}},
+		{"max_input_time", cfg.MaxInputTime, []string{"30", "60", "120", "300"}},
+		{"max_input_vars", cfg.MaxInputVars, []string{"1000", "5000", "10000"}},
+		{"post_max_size", cfg.PostMaxSize, []string{"8M", "16M", "32M", "64M", "128M", "256M"}},
+		{"upload_max_filesize", cfg.UploadMaxFilesize, []string{"8M", "16M", "32M", "64M", "128M", "256M"}},
+	}
+	for i, field := range fields {
+		if field.Value != "" && !slices.Contains(field.Options, field.Value) {
+			fields[i].Options = append(field.Options, field.Value)
+		}
+	}
+	return fields
 }
 
 func (h *WebsiteHandler) phpVersions() []string {
@@ -2366,12 +2562,12 @@ func (h *WebsiteHandler) ManageSavePhpSettings(c *fiber.Ctx) error {
 		return c.Redirect(platformURLWithTab("website", id, "settings"))
 	}
 	data := services.PhpSettingsData{
-		MemoryLimit:          c.FormValue("memory_limit", "256M"),
-		MaxExecutionTime:     c.FormValue("max_execution_time", "60"),
-		MaxInputTime:         c.FormValue("max_input_time", "60"),
-		MaxInputVars:         c.FormValue("max_input_vars", "1000"),
-		PostMaxSize:          c.FormValue("post_max_size", "64M"),
-		UploadMaxFilesize:    c.FormValue("upload_max_filesize", "64M"),
+		MemoryLimit:          c.FormValue("memory_limit"),
+		MaxExecutionTime:     c.FormValue("max_execution_time"),
+		MaxInputTime:         c.FormValue("max_input_time"),
+		MaxInputVars:         c.FormValue("max_input_vars"),
+		PostMaxSize:          c.FormValue("post_max_size"),
+		UploadMaxFilesize:    c.FormValue("upload_max_filesize"),
 		AdditionalDirectives: c.FormValue("additional_directives", ""),
 	}
 	if err := h.service.UpdatePhpSettings(c.Context(), id, phpVersion, data, currentUserID(c), c.IP()); err != nil {
@@ -2476,8 +2672,11 @@ func (h *WebsiteHandler) ManageCreateLinkedApp(c *fiber.Ctx) error {
 		}
 	}
 
-	workers, _ := strconv.Atoi(c.FormValue("workers"))
-	timeout, _ := strconv.Atoi(c.FormValue("timeout"))
+	workers, timeout, err := runtimeNumbers(c)
+	if err != nil {
+		h.base.Sessions.SetFlash(c, err.Error())
+		return c.Redirect(platformURLWithTab("website", id, "settings"))
+	}
 	runtimeVersion := strings.TrimSpace(c.FormValue("runtime_version"))
 	if lockedWebsiteRuntime(site) != "" {
 		runtimeVersion = strings.TrimSpace(site.ShellRuntimeVersion)
@@ -2543,4 +2742,32 @@ func (h *WebsiteHandler) ManageDeleteLinkedApp(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, "Runtime & service deleted")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "settings"))
+}
+
+func numberField(c *fiber.Ctx, key string, fallback, minVal, maxVal int) (int, error) {
+	raw := strings.TrimSpace(c.FormValue(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	n, e := strconv.Atoi(raw)
+	if e != nil || n < minVal || n > maxVal {
+		return 0, fmt.Errorf("%s must be a whole number between %d and %d", key, minVal, maxVal)
+	}
+	return n, nil
+}
+func runtimeNumbers(c *fiber.Ctx) (int, int, error) {
+	workers, e := numberField(c, "workers", 0, 0, 256)
+	if e != nil {
+		return 0, 0, e
+	}
+	timeout, e := numberField(c, "timeout", 0, 0, 86400)
+	return workers, timeout, e
+}
+func redisNumbers(c *fiber.Ctx) (int, int, error) {
+	port, e := numberField(c, "port", 6379, 1, 65535)
+	if e != nil {
+		return 0, 0, e
+	}
+	db, e := numberField(c, "db", 0, 0, 2147483647)
+	return port, db, e
 }

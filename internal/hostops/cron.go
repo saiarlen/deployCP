@@ -22,6 +22,48 @@ var sitePath = regexp.MustCompile("^/home/deploycp-sites/[A-Za-z0-9][A-Za-z0-9._
 var numericSchedule = regexp.MustCompile("^([0-9*/,-]+ ){4}[0-9*/,-]+$")
 var specialSchedule = regexp.MustCompile("^@(reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)$")
 
+// ValidCronSchedule accepts the portable numeric syntax used by managed
+// jobs. A syntactically valid cron.d file can still contain impossible fields.
+func ValidCronSchedule(schedule string) bool {
+	if len(schedule) > 128 {
+		return false
+	}
+	if specialSchedule.MatchString(schedule) {
+		return true
+	}
+	if !numericSchedule.MatchString(schedule) {
+		return false
+	}
+	bounds := [5][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
+	for i, field := range strings.Split(schedule, " ") {
+		low, high := bounds[i][0], bounds[i][1]
+		for _, term := range strings.Split(field, ",") {
+			base, step, stepped := strings.Cut(term, "/")
+			if stepped {
+				n, err := strconv.Atoi(step)
+				if err != nil || n < 1 || n > high-low+1 {
+					return false
+				}
+			}
+			if base == "*" {
+				continue
+			}
+			start, end, ranged := strings.Cut(base, "-")
+			from, err := strconv.Atoi(start)
+			if err != nil || from < low || from > high || stepped && !ranged {
+				return false
+			}
+			if ranged {
+				to, err := strconv.Atoi(end)
+				if err != nil || to < from || to > high {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 func (j CronJob) validate(op string) error {
 	if j.Site == 0 || j.ID == 0 {
 		return denied
@@ -32,7 +74,7 @@ func (j CronJob) validate(op string) error {
 	if (op != "cron-create" && op != "cron-repair") || !sitePath.MatchString(j.Home) || !siteUserName.MatchString(j.User) || j.User == "root" || strings.HasPrefix(j.User, "deploycp") || len(j.Command) > 4096 || strings.TrimSpace(j.Command) == "" || strings.ContainsRune(j.Command, 0) {
 		return denied
 	}
-	if len(j.Schedule) > 128 || (!numericSchedule.MatchString(j.Schedule) && !specialSchedule.MatchString(j.Schedule)) {
+	if !ValidCronSchedule(j.Schedule) {
 		return denied
 	}
 	return nil
@@ -83,7 +125,10 @@ func applyCron(op string, j CronJob) error {
 	if j.validate(op) != nil || rootDir("/etc/cron.d") != nil {
 		return denied
 	}
-	const dir = "/var/lib/deploycp/cron"
+	const dir = cronScripts
+	if trustedParent(dir) != nil {
+		return denied
+	}
 	if err := os.Mkdir(dir, 0755); err != nil && !os.IsExist(err) {
 		return err
 	}
@@ -120,12 +165,19 @@ func applyCron(op string, j CronJob) error {
 	if err != nil || real != j.Home || statErr != nil || !fi.IsDir() || fmt.Sprint(fi.Sys().(*syscall.Stat_t).Uid) != u.Uid {
 		return denied
 	}
-	text := "#!/bin/bash\nset -euo pipefail\ncd -- " + j.Home + "\nif [ -f .deploycp/runtime.env ]; then . .deploycp/runtime.env; fi\n" + j.Command + "\n"
+	ref := SiteRef{ID: j.Site, Domain: filepath.Base(j.Home)}
+	s, err := ref.load()
+	if err != nil || s.User != j.User || s.Home() != j.Home || s.GID != gid {
+		return denied
+	}
+	head, err := s.cronHeader()
+	if err != nil {
+		return err
+	}
+	text := head + j.Command + "\n"
 	line := "SHELL=/bin/bash\nMAILTO=\"\"\nPATH=/usr/local/bin:/usr/bin:/bin\n" + j.Schedule + " " + u.Username + " /bin/bash " + script + "\n"
 	if op == "cron-repair" {
-		ref := SiteRef{ID: j.Site, Domain: filepath.Base(j.Home)}
-		s, err := ref.load()
-		if err != nil || s.User != j.User || s.Home() != j.Home || !matchesConfig(script, text, true) || !matchesConfig(entry, line, true) {
+		if !matchesConfig(script, text, true) || !matchesConfig(entry, line, true) {
 			return denied
 		}
 		if st, err := os.Lstat(script); err == nil {

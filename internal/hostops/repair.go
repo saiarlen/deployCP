@@ -19,7 +19,7 @@ func matchesConfig(path, expected string, allowMissing bool) bool {
 	return err == nil && string(data) == expected
 }
 func (ref SiteRef) validate(op string) error {
-	if (op == "site-repair" || op == "site-repair-check") && ref.valid() {
+	if (op == "site-repair" || op == "site-repair-files" || op == "site-repair-check") && ref.valid() {
 		return nil
 	}
 	return denied
@@ -32,6 +32,11 @@ func (ref SiteRef) repairRecord() (siteRecord, error) {
 		return siteRecord{}, denied
 	}
 	s, err := ref.read(true)
+	if err == nil && s.Kind == "php" {
+		if !phpVersion.MatchString(s.PHP) || s.Settings != nil && !s.Settings.valid() || !siteUserName.MatchString(s.User) || trustedParent(s.poolFile()) != nil || !matchesConfig(s.poolFile(), s.poolText(), true) {
+			return siteRecord{}, denied
+		}
+	}
 	if err != nil || s.Port == 0 {
 		return s, err
 	}
@@ -48,11 +53,27 @@ func (ref SiteRef) repairRecord() (siteRecord, error) {
 
 // Recover missing files from the helper's own record. Do not overwrite
 // operator edits, adopt legacy units or restart a healthy application.
-func (ref SiteRef) repair(ctx context.Context) response {
+func (ref SiteRef) repair(ctx context.Context, recoverService bool) response {
 	err := withRegistry(func() (err error) {
 		s, err := ref.repairRecord()
 		if err != nil {
 			return err
+		}
+		if s.Kind == "php" {
+			if _, e := os.Lstat(s.poolFile()); os.IsNotExist(e) {
+				if err = publish(s.poolFile(), s.poolText(), 0644, 0); err != nil {
+					return err
+				}
+				defer func() {
+					if err != nil {
+						_ = os.Remove(s.poolFile())
+						rollback(func(c context.Context) { _ = s.reloadPool(c) })
+					}
+				}()
+				if err = s.reloadPool(ctx); err != nil {
+					return err
+				}
+			}
 		}
 		if s.Port != 0 {
 			a := s.Runtime
@@ -80,7 +101,7 @@ func (ref SiteRef) repair(ctx context.Context) response {
 					return denied
 				}
 			}
-			if !managedApp(ctx, s.unit()) || system(ctx, "start", name) != nil || !a.listening(ctx, s.UID) {
+			if !managedApp(ctx, s.unit()) || recoverService && (system(ctx, "start", name) != nil || !a.listening(ctx, s.UID)) {
 				return denied
 			}
 		}

@@ -310,6 +310,7 @@ func (h *AppHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		"MariaDBItems":     filterAppDBByEngine(scopedDB, "mariadb"),
 		"PostgresItems":    filterAppDBByEngine(scopedDB, "postgres"),
 		"RedisItems":       scopedRedis,
+		"localDatabase":    services.LocalDatabaseHost,
 		"DBTools":          databaseToolVisibility(c, h.settings),
 		"AdminerURL":       h.databaseService.AdminerURL(),
 		"SSHUsers":         sshUsers,
@@ -318,6 +319,7 @@ func (h *AppHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		"DefaultHomeDir":   defaultHomeDir,
 		"Ops":              opsView,
 		"AliasDomains":     aliases, "AliasBase": fmt.Sprintf("/apps/%d/manage/domain", id),
+		"RuntimeStopped": h.base.Config.App.Separated && !status.Service.Active,
 		"ManagedRestore": h.base.Config.App.Separated,
 		"OpsActionBase":  platformURL("app", id) + "/manage/ops",
 		"IsAdmin":        authUserRole(c) == "admin",
@@ -339,6 +341,15 @@ func (h *AppHandler) Update(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
+	}
+	if h.base.Config.App.Separated && c.FormValue("launch_edit") == "1" {
+		err = h.service.UpdateLaunch(c.Context(), id, strings.TrimSpace(c.FormValue("work_subdir")), strings.TrimSpace(c.FormValue("entry")), strings.TrimSpace(c.FormValue("start_args")), c.FormValue("set_vars"), c.FormValue("remove_vars"), currentUserID(c), c.IP())
+		msg := "Startup settings updated"
+		if err != nil {
+			msg = err.Error()
+		}
+		h.base.Sessions.SetFlash(c, msg)
+		return c.Redirect(platformURLWithTab("website", id, "settings"))
 	}
 	payload, err := h.payload(c)
 	if err != nil {
@@ -400,8 +411,8 @@ func (h *AppHandler) Action(c *fiber.Ctx) error {
 	if err := h.service.Action(c.Context(), id, action, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	}
-	if ref := c.Get("Referer"); platformKindFromReferer(ref) == utils.PlatformKindWebsite {
-		return c.Redirect(ref)
+	if kind, refID, ok := platformRefFromReferer(c.Get("Referer")); ok && kind == utils.PlatformKindWebsite && refID == id {
+		return c.Redirect(platformURLWithTab(kind, id, "settings"))
 	}
 	return c.Redirect(platformURL("app", id))
 }
@@ -459,11 +470,16 @@ func (h *AppHandler) ManageDeleteDatabase(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("app", id, "databases"))
 	}
-	if err := h.databaseService.DeleteDatabase(item.ID, currentUserID(c), c.IP()); err != nil {
+	confirmation := string(c.Request().PostArgs().Peek("confirm_database"))
+	if err := h.databaseService.DeleteDatabase(item.ID, confirmation, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("app", app.ID, "databases"))
 	}
-	h.base.Sessions.SetFlash(c, "Database connection deleted")
+	if services.LocalDatabaseHost(item.Host) {
+		h.base.Sessions.SetFlash(c, "Database and database user deleted")
+	} else {
+		h.base.Sessions.SetFlash(c, "Saved database connection removed")
+	}
 	return c.Redirect(platformURLWithTab("app", app.ID, "databases"))
 }
 
@@ -813,6 +829,16 @@ func (h *AppHandler) ManageCreateFTPUser(c *fiber.Ctx) error {
 			homeDir = platformHomeFromRoot(homeDir)
 		}
 	}
+	if h.base.Config.App.Separated {
+		site, findErr := h.websiteService.Find(*app.WebsiteID)
+		if findErr != nil {
+			return c.Status(404).SendString("website not found")
+		}
+		homeDir = platformHomeFromRoot(site.RootPath) + "/htdocs"
+		if subdir := strings.TrimSpace(c.FormValue("ftp_subdir")); subdir != "" {
+			homeDir += "/" + subdir
+		}
+	}
 	item := &models.FTPUser{WebsiteID: *app.WebsiteID, Username: username, Password: password, HomeDir: homeDir}
 	if h.ftpService != nil {
 		if err := h.ftpService.Create(c.Context(), item, currentUserID(c), c.IP()); err != nil {
@@ -913,8 +939,15 @@ func (h *AppHandler) ManageUpdateRuntime(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
-	workers, _ := strconv.Atoi(c.FormValue("workers", "0"))
-	timeout, _ := strconv.Atoi(c.FormValue("timeout", "0"))
+	target := platformURLWithTab("app", id, "runtime")
+	if kind, refID, ok := platformRefFromReferer(c.Get("Referer")); ok && kind == utils.PlatformKindWebsite && refID == id {
+		target = platformURLWithTab(kind, id, "settings")
+	}
+	workers, timeout, err := runtimeNumbers(c)
+	if err != nil {
+		h.base.Sessions.SetFlash(c, err.Error())
+		return c.Redirect(target)
+	}
 	processManager := strings.TrimSpace(c.FormValue("process_manager"))
 	workerClass := strings.TrimSpace(c.FormValue("worker_class"))
 	maxMemory := strings.TrimSpace(c.FormValue("max_memory"))
@@ -931,17 +964,15 @@ func (h *AppHandler) ManageUpdateRuntime(c *fiber.Ctx) error {
 		parsedPort, portErr := validators.ValidatePort(p)
 		if portErr != nil {
 			h.base.Sessions.SetFlash(c, portErr.Error())
-			if ref := c.Get("Referer"); platformKindFromReferer(ref) == utils.PlatformKindWebsite {
-				return c.Redirect(ref)
-			}
-			return c.Redirect(platformURLWithTab("app", id, "runtime"))
+
+			return c.Redirect(target)
 		}
 		port = parsedPort
 	}
 	quota, err := cpuQuotaFromForm(c)
 	if err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
-		return c.Redirect(platformURLWithTab("app", id, "runtime"))
+		return c.Redirect(target)
 	}
 	if h.base.Config.App.Separated {
 		app, err := h.service.Find(id)
@@ -977,10 +1008,8 @@ func (h *AppHandler) ManageUpdateRuntime(c *fiber.Ctx) error {
 	} else {
 		h.base.Sessions.SetFlash(c, "Runtime reconfigured with latest settings")
 	}
-	if ref := c.Get("Referer"); platformKindFromReferer(ref) == utils.PlatformKindWebsite {
-		return c.Redirect(ref)
-	}
-	return c.Redirect(platformURLWithTab("app", id, "runtime"))
+
+	return c.Redirect(target)
 }
 
 func (h *AppHandler) ManageSSLLetsEncrypt(c *fiber.Ctx) error {
@@ -1087,8 +1116,11 @@ func (h *AppHandler) ManageCreateRedis(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(404).SendString("application not found")
 	}
-	port, _ := strconv.Atoi(c.FormValue("port", "6379"))
-	db, _ := strconv.Atoi(c.FormValue("db", "0"))
+	port, db, err := redisNumbers(c)
+	if err != nil {
+		h.base.Sessions.SetFlash(c, err.Error())
+		return c.Redirect(platformURLWithTab("app", id, "databases"))
+	}
 	in := services.RedisInput{
 		Label:       strings.TrimSpace(c.FormValue("label")),
 		Host:        strings.TrimSpace(c.FormValue("host")),
@@ -1159,7 +1191,11 @@ func (h *AppHandler) ManageDeleteRedis(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("app", app.ID, "databases"))
 	}
-	h.base.Sessions.SetFlash(c, "Redis connection deleted")
+	if services.LocalDatabaseHost(item.Host) {
+		h.base.Sessions.SetFlash(c, "Redis instance removed")
+	} else {
+		h.base.Sessions.SetFlash(c, "Saved Redis connection removed")
+	}
 	return c.Redirect(platformURLWithTab("app", app.ID, "databases"))
 }
 
@@ -1172,7 +1208,7 @@ func (h *AppHandler) ManageUpdateRedisPassword(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).SendString(err.Error())
 	}
-	app, _, err := h.appRedisItem(id, rid)
+	app, redis, err := h.appRedisItem(id, rid)
 	if err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect(platformURLWithTab("app", id, "databases"))
@@ -1181,7 +1217,11 @@ func (h *AppHandler) ManageUpdateRedisPassword(c *fiber.Ctx) error {
 	if err := h.databaseService.UpdateRedisPassword(rid, password, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	} else {
-		h.base.Sessions.SetFlash(c, "Redis password updated")
+		message := "Redis password updated"
+		if !services.LocalDatabaseHost(redis.Host) {
+			message = "Saved connection password updated. The external Redis server is unchanged."
+		}
+		h.base.Sessions.SetFlash(c, message)
 	}
 	return c.Redirect(platformURLWithTab("app", app.ID, "databases"))
 }

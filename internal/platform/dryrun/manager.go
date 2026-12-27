@@ -98,6 +98,17 @@ func (m *serviceManager) Restart(_ context.Context, name string) error {
 	return nil
 }
 
+func (m *serviceManager) Reload(ctx context.Context, name string) error {
+	state, err := m.Status(ctx, name)
+	if err != nil {
+		return err
+	}
+	if !state.Active {
+		return fmt.Errorf("service is inactive")
+	}
+	drylog("service", "reload %s", name)
+	return nil
+}
 func (m *serviceManager) Enable(_ context.Context, name string) error {
 	m.ensureStore()
 	s := m.store[name]

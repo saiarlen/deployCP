@@ -26,7 +26,9 @@ type SiteRef struct {
 	Domain string
 }
 type Provision struct {
-	WordPress bool
+	MaintenanceIPs     string
+	MaintenanceMessage string
+	WordPress          bool
 	SiteRef
 	Kind, PHP, User, Password, Version string
 }
@@ -41,6 +43,7 @@ type siteRecord struct {
 	Aliases, PendingTLS     []string
 	Disabled, VersionedPool bool
 	MaintenanceIPs          string `json:",omitempty"`
+	MaintenanceMessage      string `json:",omitempty"`
 	Limit, Directives       string
 	Settings                *PHPOptions
 	PHPOverrides            PHPOverrides `json:",omitzero"`
@@ -66,6 +69,9 @@ func (s SiteRef) unit() string {
 	return "deploycp-app-" + dashRun.ReplaceAllString(strings.ReplaceAll(s.Domain, ".", "-"), "-")
 }
 func (p Provision) validate(op string) error {
+	if !validMaintenanceList(p.MaintenanceIPs) || !ValidMaintenanceMessage(p.MaintenanceMessage) {
+		return denied
+	}
 	if p.WordPress && p.Kind != "php" {
 		return denied
 	}
@@ -119,7 +125,10 @@ func reloadWeb(ctx context.Context) error {
 }
 
 // No raw paths, directives or unit fragments cross the privilege boundary.
-func (s siteRecord) nginx() string {
+func (s siteRecord) nginx() string { return s.nginxConfig(true) }
+
+// Only the upgrade path compares against the pre-v1.2.8 format.
+func (s siteRecord) nginxConfig(pages bool) string {
 	body := "location / { try_files $uri $uri/ =404; }"
 	switch {
 	case s.Port != 0:
@@ -137,6 +146,19 @@ func (s siteRecord) nginx() string {
 	case s.Kind != "static":
 		// Source code must never be served while waiting for runtime attachment.
 		body = "location / { return 503; }"
+		if pages {
+			body = "location / { @pending }"
+		}
+	}
+	opts, _ := webpolicy.Compile(s.Directives, s.Kind)
+	if opts.SPA {
+		body = "location / { try_files $uri $uri/ /index.html =404; }"
+	}
+	if opts.Websocket && s.Port != 0 {
+		body = strings.Replace(body, "proxy_pass ", "proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $dcp_upgrade_"+strconv.FormatUint(uint64(s.ID), 10)+"; proxy_pass ", 1)
+	}
+	if s.Port != 0 || s.Kind == "static" || s.Kind == "php" {
+		body += opts.Locations
 	}
 	var maintenance string
 	if s.Disabled {
@@ -154,8 +176,22 @@ func (s siteRecord) nginx() string {
 			body = strings.ReplaceAll(body, "{ ", "{ if ("+key+") { return 503; } ")
 		}
 	}
-	if s.Directives != "" {
-		body = strings.ReplaceAll(s.Directives, "\n", "\n ") + "\n " + body
+	if pages {
+		if strings.Contains(body, "@pending") {
+			body = strings.Replace(body, "@pending", pendingPage.response(503), 1)
+		}
+		body += s.errorPages()
+	}
+	if opts.Websocket && s.Port != 0 {
+		maintenance += fmt.Sprintf("map $http_upgrade $dcp_upgrade_%d { default upgrade; '' close; }\n", s.ID)
+	}
+	if opts.Server != "" {
+		body = opts.Server + "\n " + body
+	}
+	// Legacy vhosts inherited nginx's global limit even though the panel
+	// advertised 5M. Keep their exact bytes available for upgrade rollback.
+	if pages && s.Limit == "" {
+		s.Limit = webpolicy.DefaultClientMaxBodySize
 	}
 	if s.Limit != "" {
 		body = "client_max_body_size " + s.Limit + ";\n " + body
@@ -190,6 +226,15 @@ func (s siteRecord) nginx() string {
 func (s siteRecord) encode() string           { data, _ := json.Marshal(s); return string(data) }
 func (ref SiteRef) load() (siteRecord, error) { return ref.read(false) }
 func (ref SiteRef) read(allowMissing bool) (siteRecord, error) {
+	s, err := ref.ownedRecord()
+	if err != nil || !matchesConfig(ref.config(), s.nginx(), allowMissing) {
+		return s, denied
+	}
+	return s, nil
+}
+
+// ownedRecord validates the site identity only. Callers must also verify the vhost.
+func (ref SiteRef) ownedRecord() (siteRecord, error) {
 	var s siteRecord
 	if !ref.valid() || trustedParent(ref.Home()) != nil || trustedParent(ref.config()) != nil {
 		return s, denied
@@ -198,7 +243,10 @@ func (ref SiteRef) read(allowMissing bool) (siteRecord, error) {
 	if err != nil || json.Unmarshal(data, &s) != nil || s.SiteRef != ref || s.UID < 1000 || s.GID < 1000 {
 		return s, denied
 	}
-	if !validMaintenanceList(s.MaintenanceIPs) || !webpolicy.ValidPublicSubpath(s.PublicSubpath) || s.PublicSubpath != "" && s.Kind != "static" && s.Kind != "php" {
+	if !ValidMaintenanceMessage(s.MaintenanceMessage) || !validMaintenanceList(s.MaintenanceIPs) || !webpolicy.ValidPublicSubpath(s.PublicSubpath) || s.PublicSubpath != "" && s.Kind != "static" && s.Kind != "php" {
+		return s, denied
+	}
+	if _, err := webpolicy.Compile(s.Directives, s.Kind); err != nil {
 		return s, denied
 	}
 	if !s.PHPOverrides.Valid() {
@@ -212,7 +260,7 @@ func (ref SiteRef) read(allowMissing bool) (siteRecord, error) {
 	if err != nil || !st.IsDir() || st.Sys().(*syscall.Stat_t).Uid != uint32(s.UID) {
 		return s, denied
 	}
-	if s.LogID != "" && !logToken.MatchString(s.LogID) || !matchesConfig(ref.config(), s.nginx(), allowMissing) {
+	if s.LogID != "" && !logToken.MatchString(s.LogID) {
 		return s, denied
 	}
 	return s, nil
@@ -235,7 +283,16 @@ func replaceFile(path, data string, mode os.FileMode) error {
 	}
 	return os.Rename(f.Name(), path)
 }
-func (s siteRecord) change(ctx context.Context, next siteRecord) error {
+func (s siteRecord) change(ctx context.Context, next siteRecord) (err error) {
+	undo, err := s.syncCron(next, false)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			undo()
+		}
+	}()
 	if err := replaceFile(s.config(), next.nginx(), 0644); err != nil {
 		return err
 	}
@@ -256,7 +313,10 @@ func rollback(f func(context.Context)) {
 func (p Provision) apply(ctx context.Context) response {
 	var result string
 	err := withRegistry(func() error {
-		s := siteRecord{WordPress: p.WordPress, SiteRef: p.SiteRef, User: p.User, Kind: p.Kind, PHP: p.PHP, Version: p.Version}
+		s := siteRecord{
+			WordPress: p.WordPress, SiteRef: p.SiteRef, User: p.User, Kind: p.Kind, PHP: p.PHP, Version: p.Version,
+			MaintenanceIPs: p.MaintenanceIPs, MaintenanceMessage: p.MaintenanceMessage,
+		}
 		if err := s.create(ctx, p.Password); err != nil {
 			return err
 		}

@@ -56,14 +56,8 @@ func (s *PanelUserService) Create(in PanelUserInput, actor *uint, ip string) (*m
 	} else if err != nil && err != gorm.ErrRecordNotFound {
 		return nil, err
 	}
-	if err := s.repo.Create(user); err != nil {
+	if err := s.repo.CreateAccount(user, platformIDs); err != nil {
 		return nil, err
-	}
-	if s.access != nil {
-		if err := s.access.ReplaceForUser(user.ID, platformIDs); err != nil {
-			_ = s.repo.Delete(user.ID)
-			return nil, err
-		}
 	}
 	s.audit.Record(actor, "panel_user.create", "user", fmt.Sprintf("%d", user.ID), ip, map[string]any{
 		"username":  user.Username,
@@ -139,7 +133,7 @@ func (s *PanelUserService) normalizeInput(in PanelUserInput, existingID uint) (*
 	username := strings.ToLower(strings.TrimSpace(in.Username))
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	name := strings.TrimSpace(in.Name)
-	password := strings.TrimSpace(in.Password)
+	password := in.Password
 	role := strings.ToLower(strings.TrimSpace(in.Role))
 	status := strings.ToLower(strings.TrimSpace(in.Status))
 	platformIDs := sanitizePlatformIDs(in.PlatformIDs)
@@ -153,7 +147,7 @@ func (s *PanelUserService) normalizeInput(in PanelUserInput, existingID uint) (*
 	if name == "" {
 		return nil, nil, fmt.Errorf("name is required")
 	}
-	if len(password) < 10 {
+	if (existingID == 0 || in.Password != "") && len(strings.TrimSpace(password)) < 10 {
 		return nil, nil, fmt.Errorf("password must be at least 10 characters")
 	}
 	switch role {
@@ -178,9 +172,13 @@ func (s *PanelUserService) normalizeInput(in PanelUserInput, existingID uint) (*
 		return nil, nil, fmt.Errorf("status must be active or notactive")
 	}
 
-	hash, err := utils.HashPassword(password)
-	if err != nil {
-		return nil, nil, err
+	var hash string
+	if password != "" {
+		var err error
+		hash, err = utils.HashPassword(password)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	return &models.User{
 		ID:           existingID,

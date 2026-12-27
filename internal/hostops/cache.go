@@ -21,13 +21,17 @@ type CachePolicy struct {
 type CacheChange struct {
 	SiteRef
 	Policy *CachePolicy
+	Purge  string `json:",omitempty"`
 }
 
 var cacheToken = regexp.MustCompile("^[A-Za-z0-9_-]{1,60}$")
 var cachePath = regexp.MustCompile("^/[a-zA-Z0-9/._-]{0,119}$")
 
 func (c CacheChange) validate(op string) error {
-	if op != "site-cache" || !c.valid() {
+	if op == "site-cache-purge" && c.valid() && c.Policy == nil && (c.Purge == "*" || cachePath.MatchString(c.Purge) && !strings.Contains(c.Purge, "//") && !strings.Contains(c.Purge, "..")) {
+		return nil
+	}
+	if op != "site-cache" || c.Purge != "" || !c.valid() {
 		return denied
 	}
 	p := c.Policy
@@ -112,8 +116,19 @@ func (c CacheChange) apply(ctx context.Context) response {
 		}
 		index := slices.IndexFunc(sites, func(s siteRecord) bool { return s.SiteRef == current.SiteRef })
 		old := renderCache(sites)
-		if index < 0 || !matchesConfig(cacheFile, old, false) || system(ctx, "is-active", "--quiet", "varnish") != nil {
+		if index < 0 || !matchesConfig(cacheFile, old, false) {
 			return denied
+		}
+		state, e := command(ctx, "/usr/bin/systemctl", "show", "--property=ActiveState", "--value", "varnish.service").Output()
+		active := strings.TrimSpace(string(state)) == "active"
+		if e != nil || !cacheActionAllowed(strings.TrimSpace(string(state)), c) {
+			return denied
+		}
+		if c.Purge != "" {
+			if current.Cache == nil {
+				return denied
+			}
+			return purgeCache(ctx, current, c.Purge)
 		}
 		sites[index].Cache = c.Policy
 		next := renderCache(sites)
@@ -123,17 +138,43 @@ func (c CacheChange) apply(ctx context.Context) response {
 		if err := replaceFile(cacheFile, next, 0644); err != nil {
 			return err
 		}
-		ok := command(ctx, "/usr/sbin/varnishd", "-C", "-f", cacheMain).Run() == nil && system(ctx, "reload", "varnish") == nil
-		for _, name := range append([]string{current.Domain}, current.Aliases...) {
-			ok = ok && command(ctx, "/usr/bin/varnishadm", "ban", "req.http.host", "~", hostPattern(name)).Run() == nil
+		ok := command(ctx, "/usr/sbin/varnishd", "-C", "-f", cacheMain).Run() == nil
+		if ok && !active {
+			// If Varnish started while the file was changing it may hold the old policy.
+			state, e = command(ctx, "/usr/bin/systemctl", "show", "--property=ActiveState", "--value", "varnish.service").Output()
+			active = strings.TrimSpace(string(state)) == "active"
+			ok = e == nil && cacheActionAllowed(strings.TrimSpace(string(state)), c)
+		}
+		if ok && active {
+			ok = system(ctx, "reload", "varnish") == nil && purgeCache(ctx, current, "*") == nil
 		}
 		if ok && replaceFile(current.record(), sites[index].encode(), 0600) == nil {
 			return nil
 		}
-		if replaceFile(cacheFile, old, 0644) == nil {
+		if replaceFile(cacheFile, old, 0644) == nil && active {
 			rollback(func(c context.Context) { _ = system(c, "reload", "varnish") })
 		}
 		return denied
 	})
 	return response{Failed: err != nil}
+}
+
+func cacheActionAllowed(state string, c CacheChange) bool {
+	return state == "active" || (state == "inactive" || state == "failed") && c.Policy == nil && c.Purge == ""
+}
+
+func banArgs(domain, path string) []string {
+	args := []string{"ban", "req.http.host", "~", hostPattern(domain)}
+	if path != "*" {
+		args = append(args, "&&", "req.url", "~", "^"+strings.ReplaceAll(path, ".", "[.]")+"([?].*)?$")
+	}
+	return args
+}
+func purgeCache(ctx context.Context, s siteRecord, path string) error {
+	for _, name := range append([]string{s.Domain}, s.Aliases...) {
+		if command(ctx, "/usr/bin/varnishadm", banArgs(name, path)...).Run() != nil {
+			return denied
+		}
+	}
+	return nil
 }

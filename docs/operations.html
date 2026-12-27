@@ -73,7 +73,7 @@
               <div class="timeline-index">02</div>
               <div>
                 <h3>Set the entry point and port</h3>
-                <p>Use Runtime Setup for the version, entry point and free loopback port. DeployCP manages the environment in its root-owned registry and checks that the site account owns the listener.</p>
+                <p>Use Runtime Setup for the version, entry point and a free loopback port from 1024 to 65535. Start the service before changing its settings. Reset stops and starts the process with your saved settings. DeployCP manages the environment in its root-owned registry and checks that the site account owns the listener.</p>
               </div>
             </article>
             <article class="timeline-item">
@@ -94,7 +94,7 @@
           <div class="feature-grid">
             <article class="feature-card">
               <h3>Nginx</h3>
-              <p>DeployCP checks configuration before reloading Nginx. Review alias coverage, access rules and the document root after changes.</p>
+              <p>In Vhost, administrators can set local redirects, rewrites and selected headers. Static sites support SPA fallback and asset caching. Proxy sites support WebSocket upgrades and timeouts. DeployCP checks configuration before reloading Nginx. Review alias coverage, access rules and the document root after changes.</p>
             </article>
             <article class="feature-card">
               <h3>SSL</h3>
@@ -106,7 +106,7 @@
             </article>
             <article class="feature-card">
               <h3>Varnish</h3>
-              <p>The worker validates a shared policy include and reloads Varnish. Route traffic through Varnish separately. Disable caching before changing aliases, access rules or maintenance mode.</p>
+              <p>The worker validates a shared policy include and reloads Varnish. Route traffic through Varnish separately. Purge one exact path with its query variants or clear the site and its aliases. Disable caching before changing aliases, access rules or maintenance mode.</p>
             </article>
           </div>
         </section>
@@ -125,8 +125,9 @@
                 <tr><td><code>system services</code></td><td>Detects installed state, installs packages when needed for supported services, and runs start/stop/restart/status via systemd.</td></tr>
                 <tr><td><code>MariaDB / PostgreSQL</code></td><td>Provisions local databases and users through Unix sockets. The authenticated panel opens Adminer on demand.</td></tr>
                 <tr><td><code>FTP</code></td><td>New installations require explicit FTPS. Verify the server certificate before signing in. Virtual accounts share the site UID and stay inside <code>htdocs</code>.</td></tr>
-                <tr><td><code>Redis</code></td><td>Creates dedicated Redis instances as systemd units and keeps DB numbering and ports unique where applicable.</td></tr>
-                <tr><td><code>cron</code></td><td>Writes wrapper scripts plus <code>/etc/cron.d</code> entries and removes them during cleanup.</td></tr>
+                <tr><td><code>Redis</code></td><td>Each local instance uses a separate port starting at 6380. Choose DB 0–255. The connection card shows the assigned port.</td></tr>
+                <tr><td><code>Git deploy</code></td><td>Use Operations to choose an optional Node.js or Go build and a relative subfolder. Only enable builds for trusted code. Builds run offline before publication. The optional npm ci step needs network access.</td></tr>
+                <tr><td><code>cron</code></td><td>Runs as the site owner with the selected runtime and managed Python environment when present. Jobs start in the site home without service secrets.</td></tr>
               </tbody>
             </table>
           </div>

@@ -83,6 +83,8 @@ type runtimeCard struct {
 	Default        services.RuntimeDefaultStatus
 	Catalog        services.RuntimeCatalog
 	DefaultChoices []string
+	Ready          int
+	Older          map[string]bool
 	CanRestore     bool
 	Current        string
 }
@@ -131,9 +133,22 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	if err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	}
-	svcItems, svcErr := h.svcService.ListSystem(c.Context())
-	if svcErr != nil {
-		h.base.Sessions.SetFlash(c, svcErr.Error())
+	activeTab := strings.TrimSpace(strings.ToLower(c.Query("tab")))
+	switch activeTab {
+	case "general", "security", "users", "events", "services", "ports", "firewall":
+	default:
+		activeTab = "general"
+	}
+
+	// Navigating to Services loads a fresh page. Avoid systemd and dependency
+	// queries on the other tabs, especially on hosts with many Redis instances.
+	var svcItems []services.ServiceEntry
+	if activeTab == "services" {
+		var svcErr error
+		svcItems, svcErr = h.svcService.ListSystem(c.Context())
+		if svcErr != nil {
+			h.base.Sessions.SetFlash(c, svcErr.Error())
+		}
 	}
 	total := len(svcItems)
 	running := 0
@@ -215,7 +230,7 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	firewallBackend := ""
 	firewallHostActive := false
 	firewallUnavailable := false
-	if h.firewallService != nil {
+	if h.firewallService != nil && !h.base.Config.App.Separated {
 		backend, active, rules, err := h.firewallService.HostStatus(c.Context())
 		if err != nil {
 			// A background status lookup must not replace the preceding action's result.
@@ -236,6 +251,16 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		firewallRules = []models.PanelFirewallRule{}
 	}
 
+	var firewallReport string
+	lockedRules := map[uint]bool{}
+	if h.base.Config.App.Separated {
+		firewallRules = slices.DeleteFunc(firewallRules, services.ImportedFirewallRule)
+		firewallBackend = "UFW"
+		firewallReport, lockedRules, fwErr = h.firewallService.ReadOnlyRules(c.Context(), firewallRules)
+		firewallUnavailable = fwErr != nil
+		firewallHostActive = strings.HasPrefix(firewallReport, "Status: active")
+	}
+
 	customDomain, _ := h.service.Get("panel_custom_domain")
 	proftpdMasqueradeAddress, _ := h.service.Get("proftpd_masquerade_address")
 	panelTimezone, _ := h.service.Get("panel_timezone")
@@ -253,13 +278,6 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	panelUserAgentDenylist, _ := h.service.Get("panel_user_agent_denylist")
 	panelRateLimitEnabled := settingBool(h.service, "panel_rate_limit_enabled")
 	panelRateLimitPerMinute := settingInt(h.service, "panel_rate_limit_per_min", 300)
-
-	activeTab := strings.TrimSpace(strings.ToLower(c.Query("tab")))
-	switch activeTab {
-	case "general", "security", "users", "events", "services", "ports", "firewall":
-	default:
-		activeTab = "general"
-	}
 
 	updateView := services.UpdateView{}
 	if h.updateService != nil {
@@ -318,6 +336,8 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		"PanelLogs":                h.panelLogsForView(),
 		"SSHProtectionAvailable":   h.base.Config.App.Separated,
 		"FirewallRules":            firewallRules,
+		"FirewallReport":           firewallReport,
+		"LockedRules":              lockedRules,
 		"FirewallBackend":          firewallBackend,
 		"FirewallHostActive":       firewallHostActive,
 		"FirewallUnavailable":      firewallUnavailable,
@@ -334,10 +354,12 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		"PanelRateLimitEnabled":    panelRateLimitEnabled,
 		"PanelRateLimitPerMinute":  panelRateLimitPerMinute,
 		"RuntimeCards":             runtimeCards,
-		"GoVersions":               h.service.RuntimeVersions("go"),
-		"NodeVersions":             h.service.RuntimeVersions("node"),
-		"PythonVersions":           h.service.RuntimeVersions("python"),
-		"PHPVersions":              h.service.RuntimeVersions("php"),
+		"HostManaged":              h.base.Config.App.Separated,
+		"ServiceActions":           h.base.Config.Features.EnableServiceManage,
+		"GoVersions":               h.service.SiteRuntimeVersions("go"),
+		"NodeVersions":             h.service.SiteRuntimeVersions("node"),
+		"PythonVersions":           h.service.SiteRuntimeVersions("python"),
+		"PHPVersions":              h.service.PHPFPMVersionChoices(),
 		"PortInfo":                 portInfo,
 		"ActiveTab":                activeTab,
 		"UpdateView":               updateView,
@@ -380,8 +402,28 @@ func currentRuntime(kind, version string, def services.RuntimeDefaultStatus) boo
 func (h *SettingsHandler) runtimeCard(kind string, c services.RuntimeCatalog) runtimeCard {
 	def := h.runtimeDefaultStatus(kind)
 	card := runtimeCard{Kind: kind, Name: map[string]string{"go": "Go", "node": "Node.js", "python": "Python", "php": "PHP"}[kind], Default: def, Catalog: c}
+	// Older options are still subject to the worker's verified catalog.
+	// Group native and portable builds in the same language series.
+	card.Older = map[string]bool{}
+	series := map[string]bool{}
+	for _, v := range c.Choices {
+		parts := strings.Split(v, ".")
+		key := parts[0]
+		if kind != "node" && len(parts) > 1 {
+			key += "." + parts[1]
+		}
+		if _, seen := series[key]; !seen {
+			series[key] = len(series) > 0
+		}
+		if series[key] {
+			card.Older[v] = true
+		}
+	}
 	card.CanRestore = h.base.Config.App.Separated && def.Managed && def.Binary == "/usr/local/bin/"+kind
 	for _, v := range c.Entries {
+		if v.Verified {
+			card.Ready++
+		}
 		if currentRuntime(kind, v.Version, def) {
 			card.Current = v.Version
 		} else if kind != "python" && v.Verified && v.Manageable {
@@ -510,8 +552,8 @@ func (h *SettingsHandler) UpdateSecurity(c *fiber.Ctx) error {
 	basicEnabled := boolFromForm(c, "panel_basic_auth_enabled")
 	robotsBlocked := boolFromForm(c, "panel_robots_block_enabled")
 	rateLimitEnabled := boolFromForm(c, "panel_rate_limit_enabled")
-	username := strings.TrimSpace(strings.ToLower(c.FormValue("panel_basic_auth_username")))
-	password := strings.TrimSpace(c.FormValue("panel_basic_auth_password"))
+	username := strings.TrimSpace(c.FormValue("panel_basic_auth_username"))
+	password := c.FormValue("panel_basic_auth_password")
 	ipAllowlist := strings.TrimSpace(c.FormValue("panel_ip_allowlist"))
 	ipDenylist := strings.TrimSpace(c.FormValue("panel_ip_denylist"))
 	userAgentDenylist := normalizePanelList(c.FormValue("panel_user_agent_denylist"))
@@ -521,10 +563,14 @@ func (h *SettingsHandler) UpdateSecurity(c *fiber.Ctx) error {
 
 	if username == "" {
 		existing, _ := h.service.Get("panel_basic_auth_username")
-		username = strings.TrimSpace(strings.ToLower(existing))
+		username = strings.TrimSpace(existing)
 	}
 	if username == "" {
 		username = "admin"
+	}
+	if strings.ContainsAny(username, ":\r\n\x00") {
+		h.base.Sessions.SetFlash(c, "Basic Auth usernames cannot contain a colon or line break.")
+		return c.Redirect("/settings?tab=security")
 	}
 	normalizedAllowlist, err := normalizePanelIPList(ipAllowlist)
 	if err != nil {
@@ -554,65 +600,32 @@ func (h *SettingsHandler) UpdateSecurity(c *fiber.Ctx) error {
 		return c.Redirect("/settings?tab=security")
 	}
 
-	if err := h.service.Update("panel_basic_auth_username", username, actor, ip); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
-		return c.Redirect("/settings?tab=security")
+	values := map[string]string{
+		"panel_basic_auth_username":  username,
+		"panel_basic_auth_enabled":   boolSetting(basicEnabled),
+		"panel_robots_block_enabled": boolSetting(robotsBlocked),
+		"panel_ip_allowlist":         normalizedAllowlist,
+		"panel_ip_denylist":          normalizedDenylist,
+		"panel_user_agent_denylist":  userAgentDenylist,
+		"panel_rate_limit_enabled":   boolSetting(rateLimitEnabled),
+		"panel_rate_limit_per_min":   strconv.Itoa(rateLimit),
 	}
 	if password != "" {
+		if strings.TrimSpace(password) == "" || strings.ContainsAny(password, "\r\n\x00") {
+			h.base.Sessions.SetFlash(c, "Use a Basic Auth password with visible characters and no line breaks.")
+			return c.Redirect("/settings?tab=security")
+		}
 		hash, err := utils.HashPassword(password)
 		if err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.SetFlash(c, "Could not save the Basic Auth password. Use at most 72 bytes.")
 			return c.Redirect("/settings?tab=security")
 		}
-		if err := h.service.Update("panel_basic_auth_password_hash", hash, actor, ip); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
-			return c.Redirect("/settings?tab=security")
-		}
+		values["panel_basic_auth_password_hash"] = hash
 	}
-
-	if basicEnabled {
-		hash, _ := h.service.Get("panel_basic_auth_password_hash")
-		if strings.TrimSpace(hash) == "" {
-			h.base.Sessions.SetFlash(c, "basic auth password is required before enabling")
-			_ = h.service.Update("panel_basic_auth_enabled", "false", actor, ip)
-			return c.Redirect("/settings?tab=security")
-		}
-		if err := h.service.Update("panel_basic_auth_enabled", "true", actor, ip); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
-			return c.Redirect("/settings?tab=security")
-		}
-	} else {
-		if err := h.service.Update("panel_basic_auth_enabled", "false", actor, ip); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
-			return c.Redirect("/settings?tab=security")
-		}
-	}
-
-	if err := h.service.Update("panel_robots_block_enabled", boolSetting(robotsBlocked), actor, ip); err != nil {
+	if err := h.service.SavePanelPolicy(values, actor, ip); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/settings?tab=security")
 	}
-	if err := h.service.Update("panel_ip_allowlist", normalizedAllowlist, actor, ip); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
-		return c.Redirect("/settings?tab=security")
-	}
-	if err := h.service.Update("panel_ip_denylist", normalizedDenylist, actor, ip); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
-		return c.Redirect("/settings?tab=security")
-	}
-	if err := h.service.Update("panel_user_agent_denylist", userAgentDenylist, actor, ip); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
-		return c.Redirect("/settings?tab=security")
-	}
-	if err := h.service.Update("panel_rate_limit_enabled", boolSetting(rateLimitEnabled), actor, ip); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
-		return c.Redirect("/settings?tab=security")
-	}
-	if err := h.service.Update("panel_rate_limit_per_min", strconv.Itoa(rateLimit), actor, ip); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
-		return c.Redirect("/settings?tab=security")
-	}
-
 	h.base.Sessions.SetFlash(c, "security settings updated")
 	return c.Redirect("/settings?tab=security")
 }
@@ -880,13 +893,7 @@ func (h *SettingsHandler) FirewallCreate(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/settings?tab=firewall")
 	}
-	if h.firewallService != nil {
-		if err := h.firewallService.ApplyRule(c.Context(), rule, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
-			return c.Redirect("/settings?tab=firewall")
-		}
-	}
-	if err := h.firewalls.Create(rule); err != nil {
+	if err := h.saveFirewallRule(c, nil, rule); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/settings?tab=firewall")
 	}
@@ -911,24 +918,11 @@ func (h *SettingsHandler) FirewallUpdate(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/settings?tab=firewall")
 	}
-	if h.firewallService != nil {
-		if err := h.firewallService.ReplaceRule(c.Context(), existing, rule, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
-			return c.Redirect("/settings?tab=firewall")
-		}
-	}
-	existing.Name = rule.Name
-	existing.Protocol = rule.Protocol
-	existing.Port = rule.Port
-	existing.Source = rule.Source
-	existing.Action = rule.Action
-	existing.Description = rule.Description
-	existing.Enabled = rule.Enabled
-	if err := h.firewalls.Update(existing); err != nil {
+	if err := h.saveFirewallRule(c, existing, rule); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/settings?tab=firewall")
 	}
-	h.audit.Record(currentUserID(c), "firewall_rule.update", "firewall_rule", fmt.Sprintf("%d", existing.ID), c.IP(), existing)
+	h.audit.Record(currentUserID(c), "firewall_rule.update", "firewall_rule", fmt.Sprintf("%d", rule.ID), c.IP(), rule)
 	h.base.Sessions.SetFlash(c, "firewall rule updated")
 	return c.Redirect("/settings?tab=firewall")
 }
@@ -939,20 +933,55 @@ func (h *SettingsHandler) FirewallDelete(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, "invalid firewall rule id")
 		return c.Redirect("/settings?tab=firewall")
 	}
-	existing, _ := h.firewalls.Find(id)
-	if h.firewallService != nil && existing != nil {
-		if err := h.firewallService.DeleteRule(c.Context(), existing, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
-			return c.Redirect("/settings?tab=firewall")
-		}
+	existing, err := h.firewalls.Find(id)
+	if err != nil {
+		h.base.Sessions.SetFlash(c, "firewall rule not found")
+		return c.Redirect("/settings?tab=firewall")
 	}
-	if err := h.firewalls.Delete(id); err != nil {
+	if err := h.saveFirewallRule(c, existing, nil); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/settings?tab=firewall")
 	}
 	h.audit.Record(currentUserID(c), "firewall_rule.delete", "firewall_rule", fmt.Sprintf("%d", id), c.IP(), nil)
 	h.base.Sessions.SetFlash(c, "firewall rule deleted")
 	return c.Redirect("/settings?tab=firewall")
+}
+
+// The host operation lock serializes these changes. Keep SQLite writes short
+// and reverse a managed host change if saving the matching row fails.
+func (h *SettingsHandler) saveFirewallRule(c *fiber.Ctx, before, after *models.PanelFirewallRule) error {
+	managed := h.base.Config.App.Separated
+	if managed && ((before != nil && services.ImportedFirewallRule(*before)) || (after != nil && services.ImportedFirewallRule(*after))) {
+		return fmt.Errorf("imported firewall rules are read-only")
+	}
+	actor, ip := currentUserID(c), c.IP()
+	apply := func(ctx context.Context, from, to *models.PanelFirewallRule) error {
+		if h.firewallService == nil {
+			return fmt.Errorf("firewall service unavailable")
+		}
+		if to == nil {
+			return h.firewallService.DeleteRule(ctx, from, actor, ip)
+		}
+		return h.firewallService.ReplaceRule(ctx, from, to, actor, ip)
+	}
+	if err := apply(c.Context(), before, after); err != nil {
+		return err
+	}
+	var err error
+	switch {
+	case before == nil:
+		err = h.firewalls.Create(after)
+	case after == nil:
+		err = h.firewalls.Delete(before.ID)
+	default:
+		err = h.firewalls.Update(after)
+	}
+	if err != nil && managed {
+		if undo := apply(context.Background(), after, before); undo != nil {
+			return fmt.Errorf("could not save or restore the firewall rule. Check UFW before retrying: %w", undo)
+		}
+	}
+	return err
 }
 
 func (h *SettingsHandler) firewallInputFromForm(c *fiber.Ctx, id uint) (*models.PanelFirewallRule, error) {
@@ -1304,10 +1333,14 @@ func (h *SettingsHandler) panelLogTarget(name string) (string, string, bool) {
 		return "App Access", filepath.Join(logDir, "app-access.log"), true
 	case "app-error":
 		return "App Errors", filepath.Join(logDir, "app-error.log"), true
-	case "nginx-access":
+	case "nginx-access", "nginx-error":
+		if h.base.Config.App.Separated {
+			return "", "", false
+		}
+		if name == "nginx-error" {
+			return "Nginx Errors", filepath.Join(logDir, "nginx-error.log"), true
+		}
 		return "Nginx Access", filepath.Join(logDir, "nginx-access.log"), true
-	case "nginx-error":
-		return "Nginx Errors", filepath.Join(logDir, "nginx-error.log"), true
 	default:
 		return "", "", false
 	}

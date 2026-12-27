@@ -45,7 +45,7 @@ func main() {
 		case "--version":
 			fmt.Println(version.Release)
 			return
-		case "site-git", "site-git-revert", "site-git-clean":
+		case "site-git", "site-git-publish", "site-git-revert", "site-git-clean":
 			if err := hostops.GitWorker(os.Args[1]); err != nil {
 				log.Fatal(err)
 			}

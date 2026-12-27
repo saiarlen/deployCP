@@ -73,7 +73,25 @@ func databaseLogger() logger.Interface {
 
 // v1.2 never adopts an unknown database. Append future changes to this list
 // and write their ledger entry in the same transaction as the schema change.
-var schemaMigrations = []func(*gorm.DB) error{createSchema, jobs.Migrate, backupAuthentication, publicSubpath, jobs.Migrate}
+var schemaMigrations = []func(*gorm.DB) error{createSchema, jobs.Migrate, backupAuthentication, publicSubpath, jobs.Migrate, maintenanceMessage, managedBuildSettings}
+
+func managedBuildSettings(db *gorm.DB) error {
+	for _, field := range []string{"BuildPreset", "BuildSubdir"} {
+		if !db.Migrator().HasColumn(&models.PlatformDeployConfig{}, field) {
+			if err := db.Migrator().AddColumn(&models.PlatformDeployConfig{}, field); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func maintenanceMessage(db *gorm.DB) error {
+	if db.Migrator().HasColumn(&models.Website{}, "MaintenanceMessage") {
+		return nil
+	}
+	return db.Migrator().AddColumn(&models.Website{}, "MaintenanceMessage")
+}
 
 func publicSubpath(db *gorm.DB) error {
 	if db.Migrator().HasColumn(&models.Website{}, "PublicSubpath") {

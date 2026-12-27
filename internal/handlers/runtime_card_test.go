@@ -53,3 +53,15 @@ func TestSiteSSHCommand(t *testing.T) {
 		t.Fatal("unsafe SSH command")
 	}
 }
+
+func TestRuntimeDirectorySegment(t *testing.T) {
+	for path, want := range map[string]string{
+		"/home/deploycp-sites/htdocs.test/htdocs":                "",
+		"/home/deploycp-sites/htdocs-app.test/htdocs/server/api": "server/api",
+		"/home/deploycp-sites/demo.test/htdocs/src/htdocs":       "src/htdocs",
+		"/home/htdocs-other":                                     ""} {
+		if got := rootPathSuffix(path); got != want {
+			t.Errorf("%q suffix %q, want %q", path, got, want)
+		}
+	}
+}

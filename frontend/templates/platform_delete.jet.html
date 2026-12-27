@@ -1,0 +1,16 @@
+<div class="surface p-5 border border-[var(--border)]">
+  <h3 class="settings-section-title mb-2">Delete Platform</h3>
+  {{ if ManagedRestore }}
+  <p class="settings-section-copy">First disable Varnish for this site and remove linked databases, Redis connections, cron jobs, FTP users and extra SSH accounts.</p>
+  <p class="text-sm mt-2 mb-4">Deletion takes the site offline and removes its panel records, including backup history. The server locks the primary account and archives the site files for root access only.</p>
+  {{ else }}
+  <p class="text-sm opacity-70 mb-4">Deletion removes the platform, managed runtime and files. This cannot be undone.</p>
+  {{ end }}
+  <form action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/delete" method="post"
+    data-confirm-title="Delete platform?" data-confirm-cta="Delete Platform"
+    data-confirm-message="{{ if ManagedRestore }}This takes the site offline and removes its panel records and backup history. The server locks the primary account and keeps the files in a root-only archive.{{ else }}This permanently removes the platform and its files.{{ end }}"
+    data-confirm-input-match="DELETE" data-confirm-input-label="Type DELETE to confirm" data-confirm-input-hint="You cannot undo this from the panel.">
+    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+    <button class="btn btn-danger" type="submit">Delete Platform</button>
+  </form>
+</div>

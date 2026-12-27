@@ -72,6 +72,7 @@ type Website struct {
 	CustomDirectives     string `gorm:"type:text"`
 	ClientMaxBodySize    string `gorm:"size:16;not null;default:5M"`
 	MaintenanceBypassIPs string `gorm:"type:text"`
+	MaintenanceMessage   string `gorm:"type:text"`
 	PhpSettings          string `gorm:"type:text"` // JSON blob for PHP tuning
 	Enabled              bool   `gorm:"not null;default:true"`
 	SSLReady             bool   `gorm:"not null;default:false"`
@@ -87,6 +88,12 @@ type Website struct {
 
 func (Website) TableName() string {
 	return "platforms"
+}
+
+// UsesRuntimeProxy includes sites awaiting attachment or detached from a
+// service. The database stores these as static until the next attachment.
+func (site Website) UsesRuntimeProxy() bool {
+	return site.Type == "proxy" || site.Type == "static" && site.ShellRuntime != ""
 }
 
 // ManagedDomain never selects an alias based on database row order.
@@ -309,6 +316,8 @@ type PlatformDeployConfig struct {
 	RepoURL             string     `gorm:"size:500"`
 	Branch              string     `gorm:"size:120;not null;default:main"`
 	WorkDir             string     `gorm:"size:255"`
+	BuildPreset         string     `gorm:"size:32"`
+	BuildSubdir         string     `gorm:"size:255"`
 	DeployCommand       string     `gorm:"type:text"`
 	DeployKeyPrivateEnc string     `gorm:"type:text"`
 	DeployKeyPublic     string     `gorm:"type:text"`

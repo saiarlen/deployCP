@@ -287,7 +287,7 @@
       }
 
       function resolveInputExpected($form) {
-        return String($form.data('confirmInputMatch') || '').trim();
+        return String($form.attr('data-confirm-input-match') || '').trim();
       }
 
       function resolveInputLabel($form, expected) {
@@ -389,6 +389,9 @@
         if (!pendingForm) return;
         if (pendingInputExpected && String($confirmInput.val() || '') !== pendingInputExpected) return;
         var form = pendingForm;
+        if (pendingInputExpected && form.elements.confirm_database) {
+          form.elements.confirm_database.value = $confirmInput.val();
+        }
         var submitter = pendingSubmitter;
         pendingForm = null;
         pendingSubmitter = null;

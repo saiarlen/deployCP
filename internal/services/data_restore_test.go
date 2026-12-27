@@ -194,7 +194,7 @@ func TestStageAuthenticatedData(t *testing.T) {
 func TestRestoreRecoveryAfterCancellation(t *testing.T) {
 	p := restorePlan{targets: []dataTarget{{member: "a"}, {member: "b"}, {member: "c"}}}
 	next := &dataStage{paths: map[string]string{"a": "a", "b": "b", "c": "c"}}
-	old := &dataStage{paths: map[string]string{"a": "old-a", "b": "old-b", "c": "old-c"}}
+	old := &dataStage{backupID: 47, paths: map[string]string{"a": "old-a", "b": "old-b", "c": "old-c"}}
 	for _, failRecovery := range []bool{false, true} {
 		ctx, cancel := context.WithCancel(context.Background())
 		var calls []string
@@ -213,7 +213,7 @@ func TestRestoreRecoveryAfterCancellation(t *testing.T) {
 			return nil
 		})
 		cancel()
-		if strings.Join(calls, ",") != "a,b,old-b,old-a" || err == nil || strings.Contains(err.Error(), "incomplete") != failRecovery {
+		if strings.Join(calls, ",") != "a,b,old-b,old-a" || err == nil || !strings.Contains(err.Error(), "#47") || strings.Contains(err.Error(), "incomplete") != failRecovery {
 			t.Fatalf("calls %v result %v", calls, err)
 		}
 	}

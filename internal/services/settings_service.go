@@ -140,6 +140,16 @@ func (s *SettingsService) Update(key, value string, actor *uint, ip string) erro
 	return nil
 }
 
+func (s *SettingsService) SavePanelPolicy(values map[string]string, actor *uint, ip string) error {
+	if err := s.repo.SavePanelPolicy(values); err != nil {
+		return err
+	}
+	s.audit.Record(actor, "settings.security", "setting", "panel", ip, map[string]any{
+		"basic_auth": values["panel_basic_auth_enabled"], "password_changed": values["panel_basic_auth_password_hash"] != "",
+	})
+	return nil
+}
+
 func (s *SettingsService) Get(key string) (string, error) {
 	value, err := s.repo.Get(key)
 	if err != nil {

@@ -50,6 +50,9 @@ func (s *WebsiteService) runProvision(ctx context.Context, in WebsiteInput, user
 		}
 	}
 	site := &models.Website{WordPress: in.WordPress, Name: in.Name, RootPath: in.RootPath, Type: in.Type, ShellRuntime: in.ShellRuntime, ShellRuntimeVersion: in.ShellRuntimeVersion, PHPVersion: in.PHPVersion, Enabled: true, ClientMaxBodySize: DefaultClientMaxBodySize}
+	if err := setManagedMaintenance(site, in); err != nil {
+		return nil, "", err
+	}
 	generated := ""
 	owner := &models.SiteUser{Username: username, HomeDirectory: ref.Home(), AllowedRoot: ref.Home(), Shell: "/usr/sbin/nologin", IsActive: true, RestrictedPolicy: "nologin"}
 	if username != "" {
@@ -65,7 +68,11 @@ func (s *WebsiteService) runProvision(ctx context.Context, in WebsiteInput, user
 	}
 	err := s.repo.Provision(site, ref.Domain, owner, func() error {
 		ref.ID = site.ID
-		op := &hostops.Provision{WordPress: in.WordPress, SiteRef: ref, Version: in.ShellRuntimeVersion, User: owner.Username, Kind: kind, PHP: in.PHPVersion, Password: password}
+		op := &hostops.Provision{
+			WordPress: in.WordPress, SiteRef: ref, Version: in.ShellRuntimeVersion,
+			User: owner.Username, Kind: kind, PHP: in.PHPVersion, Password: password,
+			MaintenanceIPs: site.MaintenanceBypassIPs, MaintenanceMessage: site.MaintenanceMessage,
+		}
 		out, err := hostops.Call(ctx, hostops.Request{Operation: "site-create", Site: op}, nil)
 		if err != nil {
 			return fmt.Errorf("could not provision platform, check domain, user, password (12+ characters) and installed stack: %w", err)
@@ -116,7 +123,12 @@ func (s *AppService) runAttach(ctx context.Context, app *models.GoApp, env map[s
 	}
 	app.StdoutLogPath = ""
 	app.StderrLogPath = ""
-	err = s.repo.AttachAt(site.RootPath, app, env, func() error {
+	if env == nil {
+		env = make(map[string]string)
+	}
+	env["RUNTIME_VERSION"] = site.ShellRuntimeVersion
+	env["HOST"], env["PORT"] = app.Host, fmt.Sprint(app.Port)
+	err = s.repo.AttachAt(site, app, env, func() error {
 		_, err := hostops.Call(ctx, hostops.Request{Operation: "site-runtime", Runtime: op}, nil)
 		return err
 	})
@@ -138,9 +150,22 @@ func runtimeSubdir(root, work string) (string, error) {
 	return rel, nil
 }
 
+func validRuntimePort(port int) bool { return port >= 1024 && port <= 65535 }
+
 // Both create and edit derive the command from the registry's interpreter and
 // the selected manager. Never forward environment secrets to package installers.
 func prepareManagedRuntime(ctx context.Context, app *models.GoApp, op *hostops.Runtime) error {
+	if !validRuntimePort(op.Port) {
+		return fmt.Errorf("use a runtime port from 1024 to 65535")
+	}
+	switch op.Restart {
+	case "", "no", "on-failure", "always":
+	default:
+		return fmt.Errorf("choose no, on-failure or always for restart policy")
+	}
+	if app.Workers < 0 || app.Workers > 256 || app.Timeout < 0 || app.Timeout > 86400 {
+		return fmt.Errorf("use 0–256 workers and a timeout of 0–86400 seconds")
+	}
 	manager := normalizeProcessManager(app.ProcessManager)
 	switch manager {
 	case "systemd":
@@ -161,6 +186,14 @@ func prepareManagedRuntime(ctx context.Context, app *models.GoApp, op *hostops.R
 	case "pm2":
 		if app.Runtime != "node" {
 			return fmt.Errorf("PM2 requires Node.js")
+		}
+		op.ExecMode = app.ExecMode
+		switch op.ExecMode {
+		case "fork":
+			app.Workers = 0
+		case "", "cluster":
+		default:
+			return fmt.Errorf("choose fork or cluster for PM2")
 		}
 	default:
 		return fmt.Errorf("unsupported process manager")

@@ -1,0 +1,347 @@
+<!-- ═══════════ Logs ═══════════ -->
+<div class="manage-panel" data-panel="logs">
+  <div class="log-panel" id="log-controls" data-base="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage">
+    <div class="log-head">
+      <div class="log-head-left">
+        <div class="log-head-icon-wrap"><i data-lucide="scroll-text"></i></div>
+        <div class="log-head-copy">
+          <div class="log-head-title">Logs</div>
+          <div class="log-head-sub">{{ if ManagedRestore }}Up to 2,000 lines · 256 KiB{{ else if PlatformKind == "app" }}Application output{{ else }}{{ DefaultHomeDir }}/logs{{ end }}</div>
+        </div>
+      </div>
+      <div class="log-head-right">
+        <label class="log-toggle" id="log-autoscroll-toggle" title="Auto-scroll to bottom">
+          <input type="checkbox" id="log-autoscroll" checked>
+          <span>Auto-scroll</span>
+        </label>
+        <label class="log-toggle" id="log-live-toggle" title="Auto-refresh every 3s">
+          <input type="checkbox" id="log-live">
+          <span>Live tail</span>
+        </label>
+      </div>
+    </div>
+    <div class="log-controls-row">
+      <label class="log-field log-field-file">
+        <span>Log File</span>
+        <select class="field log-ctl log-ctl-file" id="log-file">
+          <option value="">Loading...</option>
+        </select>
+      </label>
+      <label class="log-field log-field-lines">
+        <span>Lines</span>
+        <select class="field log-ctl log-ctl-sm" id="log-lines">
+          <option value="100">100</option>
+          <option value="250">250</option>
+          <option value="500" selected>500</option>
+          <option value="1000">1000</option>
+          <option value="2000">2000</option>
+        </select>
+      </label>
+      <div class="log-search-wrap">
+        <i data-lucide="search" class="log-search-icon"></i>
+        <input class="field log-search-input" id="log-search" placeholder="Search lines or use a regex" spellcheck="false">
+      </div>
+      <button class="btn btn-primary log-refresh-btn" id="log-update"><i data-lucide="refresh-cw"></i> Refresh</button>
+    </div>
+    <div class="log-stats-bar">
+      <div class="log-stats-main">
+        <span id="log-summary-label">Select a log file and click Refresh</span>
+        <span class="log-header-file" id="log-meta"></span>
+      </div>
+      <span id="log-summary-count"></span>
+    </div>
+    <div class="log-viewer-shell">
+      <div class="log-terminal" id="log-viewer">
+        <div class="log-empty">Select a log file and press Refresh to load the latest lines.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  /* ── Log Panel ── */
+  .log-panel { border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; display: flex; flex-direction: column; background: var(--bg-card); min-height: 720px; }
+  /* Head */
+  .log-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); flex-shrink: 0; }
+  .log-head-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .log-head-icon-wrap { width: 34px; height: 34px; border-radius: 10px; background: color-mix(in srgb, var(--primary) 12%, var(--bg-card)); border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border)); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .log-head-icon-wrap [data-lucide] { width: 15px; height: 15px; color: var(--primary-light); stroke-width: 2; }
+  .log-head-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .log-head-title { font-size: 0.9375rem; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
+  .log-head-sub { font-size: 0.72rem; font-family: var(--mono); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+  .log-head-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  /* Toggles */
+  .log-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 8px; border-radius: 999px; background: var(--bg-card); border: 1px solid var(--border); font-size: 0.75rem; font-weight: 600; color: var(--text-sec); cursor: pointer; white-space: nowrap; user-select: none; transition: background 0.12s, border-color 0.12s, color 0.12s; }
+  .log-toggle:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text); }
+  .log-toggle input { width: 13px; height: 13px; accent-color: var(--primary); cursor: pointer; flex-shrink: 0; }
+  .log-toggle:has(input:checked) { background: color-mix(in srgb, var(--primary) 10%, var(--bg-card)); border-color: color-mix(in srgb, var(--primary) 35%, transparent); color: var(--primary-light); }
+  body.light-theme .log-toggle:has(input:checked) { color: var(--primary-dark); }
+  /* Controls row */
+  .log-controls-row { display: grid; grid-template-columns: minmax(200px, 1.2fr) 90px minmax(180px, 1fr) auto; align-items: end; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--bg-card); flex-shrink: 0; }
+  .log-field { display: flex; flex-direction: column; gap: 5px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); min-width: 0; }
+  .log-ctl { height: 2.375rem; font-size: 0.86rem; width: 100%; min-width: 0; }
+  .log-search-wrap { position: relative; min-width: 0; }
+  .log-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--text-muted); stroke-width: 2; pointer-events: none; }
+  .log-search-input { height: 2.375rem; font-size: 0.86rem; padding-left: 32px; font-family: var(--mono); width: 100%; }
+  .log-refresh-btn { height: 2.375rem; gap: 6px; white-space: nowrap; }
+  .log-refresh-btn [data-lucide] { width: 14px; height: 14px; }
+  /* Stats bar */
+  .log-stats-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 20px; font-size: 0.75rem; color: var(--text-muted); background: color-mix(in srgb, var(--bg-elevated) 55%, var(--bg-card)); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+  .log-stats-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+  .log-header-file { font-size: 0.72rem; font-family: var(--mono); color: var(--text-sec); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .log-header-file:not(:empty)::before { content: '·'; margin-right: 10px; color: var(--border-strong); }
+  /* Viewer shell */
+  .log-viewer-shell { display: flex; flex: 1; min-height: 0; padding: 14px; background: var(--bg-subtle); }
+  /* Terminal */
+  .log-terminal { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); font-family: var(--mono); font-size: 0.8125rem; line-height: 1.65; background: #0d0e10; color: #c9d1d9; }
+  .log-empty { padding: 72px 24px; text-align: center; color: var(--text-muted); font-family: var(--font); font-size: 0.9rem; }
+  .log-error { color: var(--danger); }
+  /* Log lines */
+  .log-line { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; padding: 4px 16px; border-bottom: 1px solid rgba(255,255,255,0.04); transition: background 0.08s; color: #c9d1d9; }
+  .log-line:last-child { border-bottom: none; }
+  .log-line:hover { background: rgba(255,255,255,0.04); }
+  .log-line-no { text-align: right; color: rgba(100,116,139,0.55); user-select: none; font-size: 0.7rem; padding-top: 1px; }
+  .log-line-text { white-space: pre-wrap; word-break: break-word; }
+  .log-line-highlight { background: rgba(245,158,11,0.12) !important; }
+  .log-line-highlight .log-line-text mark { background: rgba(245,158,11,0.28); color: inherit; border-radius: 3px; padding: 0 2px; }
+  /* Syntax — dark (vibrant, readable on near-black bg) */
+  .log-date     { color: #6b7280; }
+  .log-ip       { color: #7dd3fc; }
+  .log-method   { color: #60a5fa; font-weight: 600; }
+  .log-path     { color: #a78bfa; }
+  .log-ok       { color: #34d399; font-weight: 600; }
+  .log-redirect { color: #fbbf24; font-weight: 600; }
+  .log-warn     { color: #fb923c; font-weight: 600; }
+  .log-err      { color: #f87171; font-weight: 700; }
+  /* Light theme */
+  body.light-theme .log-head { background: var(--bg-elevated); }
+  body.light-theme .log-head-icon-wrap { background: color-mix(in srgb, var(--primary) 9%, #fff); border-color: color-mix(in srgb, var(--primary) 18%, transparent); }
+  body.light-theme .log-head-icon-wrap [data-lucide] { color: var(--primary); }
+  body.light-theme .log-controls-row,
+  body.light-theme .log-stats-bar { background: #ffffff; }
+  body.light-theme .log-viewer-shell { background: #eef2f7; }
+  body.light-theme .log-terminal { background: #ffffff; color: #1e293b; border-color: rgba(100,116,139,0.2); }
+  body.light-theme .log-line { border-bottom-color: rgba(0,0,0,0.05); color: #1e293b; }
+  body.light-theme .log-line:hover { background: rgba(37,99,235,0.04); }
+  body.light-theme .log-line-no { color: #94a3b8; }
+  body.light-theme .log-line-highlight { background: rgba(245,158,11,0.1) !important; }
+  body.light-theme .log-line-highlight .log-line-text mark { background: rgba(245,158,11,0.22); }
+  /* Syntax — light (darker, high-contrast on white bg) */
+  body.light-theme .log-date     { color: #94a3b8; }
+  body.light-theme .log-ip       { color: #0284c7; }
+  body.light-theme .log-method   { color: #2563eb; font-weight: 600; }
+  body.light-theme .log-path     { color: #7c3aed; }
+  body.light-theme .log-ok       { color: #059669; font-weight: 600; }
+  body.light-theme .log-redirect { color: #d97706; font-weight: 600; }
+  body.light-theme .log-warn     { color: #ea580c; font-weight: 600; }
+  body.light-theme .log-err      { color: #dc2626; font-weight: 700; }
+  @media (max-width: 980px) {
+    .log-controls-row { grid-template-columns: minmax(0, 1fr) 90px; }
+    .log-search-wrap { grid-column: 1 / -1; }
+    .log-refresh-btn { grid-column: 1 / -1; }
+  }
+  @media (max-width: 720px) {
+    .log-controls-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .log-refresh-btn { width: 100%; justify-content: center; }
+    .log-head { flex-direction: column; align-items: stretch; gap: 10px; }
+    .log-head-right { flex-wrap: wrap; }
+    .log-stats-bar { padding-inline: 12px; gap: 8px; }
+    .log-stats-main { flex-direction: column; align-items: flex-start; gap: 3px; }
+    .log-header-file { max-width: 100%; }
+    .log-header-file:not(:empty)::before { content: none; }
+    #log-summary-count { white-space: nowrap; }
+    .log-line { grid-template-columns: 40px minmax(0, 1fr); gap: 10px; padding-inline: 12px; }
+  }
+</style>
+<script>
+$(function () {
+  // ── Log Viewer ──
+  var $logControls = $('#log-controls');
+  if ($logControls.length) {
+    var logBase = $logControls.attr('data-base');
+    var pending, listing, started = false;
+    function pageEscape(value) {
+      return value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+    var allLogFiles = [];
+    var rawLogLines = [];
+    var logLiveInterval = null;
+
+    function loadLogFiles() {
+      if (listing) return;
+      if (pending) pending.abort();
+      var selected = $('#log-file').val();
+      $('#log-update, #log-file, #log-lines').prop('disabled', true);
+      listing = $.getJSON(logBase + '/log-files', function (data) {
+        allLogFiles = data.files || [];
+        renderLogFileOptions();
+        if (allLogFiles.some(function(item) { return item.name === selected; })) $('#log-file').val(selected);
+        if (allLogFiles.length) loadLogContent();
+        else {
+          rawLogLines = [];
+          $('#log-meta, #log-summary-count').text('');
+          $('#log-summary-label').text('No log files');
+          $('#log-viewer').html('<div class="log-empty">No site logs available.</div>');
+        }
+      }).fail(function(){
+        allLogFiles = [];
+        rawLogLines = [];
+        $('#log-meta, #log-summary-count').text('');
+        $('#log-file').empty().append($('<option>').val('').text('Unavailable'));
+        $('#log-summary-label').text('Log list unavailable');
+        $('#log-viewer').html('<div class="log-empty">Unable to load the log list. Use Refresh to retry.</div>');
+      }).always(function(){
+        listing = null;
+        $('#log-file, #log-lines').prop('disabled', false);
+        if (!pending) $('#log-update').prop('disabled',false);
+      });
+    }
+
+    function renderLogFileOptions() {
+      var $sel = $('#log-file').empty();
+      if (!allLogFiles.length) {
+        $sel.append('<option value="">No log files</option>');
+        return;
+      }
+      for (var i = 0; i < allLogFiles.length; i++) {
+        var item = allLogFiles[i];
+        var label = (item.type ? item.type.charAt(0).toUpperCase() + item.type.slice(1) : 'Log') + ' · ' + item.name;
+        $sel.append($('<option>').val(item.name).text(label));
+      }
+    }
+
+    function renderLogContent() {
+      var query = $.trim($('#log-search').val());
+      var lines = rawLogLines.slice();
+      var re = null;
+      if (query) {
+        try { re = new RegExp(query, 'i'); } catch(e) { re = null; }
+        lines = lines.filter(function(line) {
+          if (re) return re.test(line);
+          return line.toLowerCase().indexOf(query.toLowerCase()) !== -1;
+        });
+      }
+      var count = rawLogLines.length;
+      var prefix = lines.length === count ? '' : lines.length + ' of ';
+      $('#log-summary-count').text(prefix + count + (count === 1 ? ' line' : ' lines'));
+      if (!lines.length) {
+        $('#log-viewer').html('<div class="log-empty">' + (rawLogLines.length ? 'No lines match your filter' : 'Log file is empty') + '</div>');
+        return;
+      }
+      var html = '';
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        var match = re && re.exec(line);
+        var index = match ? match.index : line.toLowerCase().indexOf(query.toLowerCase());
+        var length = match ? match[0].length : query.length;
+        var highlighted = index >= 0 && length > 0;
+        var colored = highlighted ? pageEscape(line.slice(0,index)) + '<mark>' +
+          pageEscape(line.slice(index,index+length)) + '</mark>' + pageEscape(line.slice(index+length)) : colorizeLog(line);
+        html += '<div class="log-line' + (highlighted ? ' log-line-highlight' : '') + '"><span class="log-line-no">' + (i + 1) + '</span><div class="log-line-text">' + colored + '</div></div>';
+      }
+      $('#log-viewer').html(html);
+      if ($('#log-autoscroll').is(':checked')) {
+        var viewer = document.getElementById('log-viewer');
+        viewer.scrollTop = viewer.scrollHeight;
+      }
+    }
+
+    function loadLogContent() {
+      var file = $('#log-file').val();
+      if (!file) {
+        rawLogLines = [];
+        $('#log-meta').text('No file loaded');
+        $('#log-summary-label').text('Select a log file');
+        $('#log-summary-count').text('');
+        $('#log-viewer').html('<div class="log-empty">Select a log file and press Refresh to load the latest lines.</div>');
+        return;
+      }
+      var lines = $('#log-lines').val();
+      if (pending) pending.abort();
+      if ($('#log-meta').text() !== file) {
+        rawLogLines = [];
+        $('#log-summary-count').text('');
+        $('#log-viewer').empty();
+      }
+      $('#log-update').prop('disabled',true);
+      $('#log-meta').text(file);
+      $('#log-summary-label').text('Fetching...');
+      pending = $.getJSON(logBase + '/log-content', { file: file, lines: lines }, function (data) {
+        var content = (data.content || '').replace(/\r?\n$/, '');
+        if (!content) {
+          rawLogLines = [];
+          $('#log-summary-label').text('Empty file');
+          $('#log-summary-count').text('0 lines');
+          $('#log-viewer').html('<div class="log-empty">Log file is empty</div>');
+          return;
+        }
+        rawLogLines = content.split('\n');
+        $('#log-summary-label').text('Updated ' + new Date().toLocaleTimeString());
+        renderLogContent();
+      }).fail(function () {
+        rawLogLines = [];
+        $('#log-summary-label').text('Failed to load');
+        $('#log-summary-count').text('');
+        $('#log-viewer').html('<div class="log-empty">Failed to load log file</div>');
+      }).always(function () {
+        pending = null;
+        $('#log-update').prop('disabled',false);
+      });
+    }
+
+    // Match plain text once. Never apply a second pattern to generated markup
+    // or scan escaped URL entities as overlapping alternatives.
+    var logTokens = /(\d{4}\/\d{2}\/\d{2}\s\d{2}:\d{2}:\d{2}|\d{2}\/\w+\/\d{4}:\d{2}:\d{2}:\d{2}\s[+\-]\d{4}|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})|\b(\d{1,3}(?:\.\d{1,3}){3})\b|\b(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)(?=\s)|(?:^|(?<=\s))([2-5]\d{2})(?=\s|$)|(\/[^\s"<>]*)/g;
+    function colorizeLog(line) {
+      var offset = 0, html = '', match;
+      while ((match = logTokens.exec(line))) {
+        var kind = match[1] ? 'date' : match[2] ? 'ip' : match[3] ? 'method' :
+          match[4] ? ['ok','redirect','warn','err'][Number(match[4][0])-2] : 'path';
+        html += pageEscape(line.slice(offset,match.index)) + '<span class="log-' + kind + '">' + pageEscape(match[0]) + '</span>';
+        offset = logTokens.lastIndex;
+      }
+      return html + pageEscape(line.slice(offset));
+    }
+
+    // Event bindings
+    $('#log-file, #log-lines').on('change', loadLogContent);
+    $('#log-update').on('click', loadLogFiles);
+    var logSearchTimer = null;
+    $('#log-search').on('input', function() {
+      clearTimeout(logSearchTimer);
+      logSearchTimer = setTimeout(renderLogContent, 180);
+    });
+
+    // Live tail toggle
+    $('#log-live').on('change', function() {
+      if (this.checked) {
+        if (!listing && !pending && allLogFiles.length) loadLogContent();
+        logLiveInterval = setInterval(function() {
+          if (!pending && !listing && !document.hidden && $logControls.is(':visible')) {
+            if (allLogFiles.length) loadLogContent(); else loadLogFiles();
+          }
+        }, 3000);
+      } else {
+        if (logLiveInterval) { clearInterval(logLiveInterval); logLiveInterval = null; }
+      }
+    });
+
+    // Keyboard shortcut: Ctrl+F focuses search
+    $(document).on('keydown', function(e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+        var $search = $('#log-search');
+        if ($search.is(':visible') && $('[data-panel="logs"]').hasClass('manage-panel-active')) {
+          e.preventDefault();
+          $search.trigger('focus').trigger('select');
+        }
+      }
+    });
+
+    function openLogs() {
+      if (!started && $logControls.is(':visible')) { started = true; loadLogFiles(); }
+    }
+    $(document).on('deploycp:logs', openLogs);
+    openLogs();
+  }
+});
+</script>

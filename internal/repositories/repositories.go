@@ -118,10 +118,33 @@ func (r *UserRepository) UpdateProfile(u *models.User) error {
 	return r.db.Model(u).Select("Name", "Email").Updates(u).Error
 }
 
+// CreateAccount commits the requested account flags and site grants together.
+func (r *UserRepository) CreateAccount(u *models.User, ids []uint) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		// GORM replaces explicit false booleans with the legacy true defaults on insert.
+		admin, active := u.IsAdmin, u.IsActive
+		if err := tx.Create(u).Error; err != nil {
+			return err
+		}
+		if u.IsAdmin != admin || u.IsActive != active {
+			u.IsAdmin, u.IsActive = admin, active
+			if err := tx.Model(u).Select("is_admin", "is_active").Updates(u).Error; err != nil {
+				return err
+			}
+		}
+		return (&UserPlatformAccessRepository{tx}).ReplaceForUser(u.ID, ids)
+	})
+}
+
 // SaveAccount invalidates all outstanding authorizations in the same commit.
 func (r *UserRepository) SaveAccount(u *models.User, ids []uint) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&models.User{}).Where("id=?", u.ID).Select("username", "email", "name", "role", "is_admin", "is_active", "password_hash").Updates(u)
+		fields := []string{"username", "email", "name", "role", "is_admin", "is_active"}
+		// A profile-only edit must not overwrite a concurrent password change.
+		if u.PasswordHash != "" {
+			fields = append(fields, "password_hash")
+		}
+		result := tx.Model(&models.User{}).Where("id=?", u.ID).Select(fields).Updates(u)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -664,21 +687,23 @@ func (r *ManagedServiceRepository) Dependency(unit string) (string, error) {
 	switch {
 	case unit == "nginx":
 		domain := r.db.Model(&models.Setting{}).Select("1").Where("key = ? AND trim(value) <> ''", "panel_custom_domain")
-		query = r.db.Model(&models.Website{}).Where("enabled = ?", true)
+		// Nginx still serves the maintenance response and ACME challenge
+		// when a site's application is disabled.
+		query = r.db.Model(&models.Website{})
 		var inUse bool
 		err := r.db.Raw("SELECT EXISTS (?) OR EXISTS (?)", domain, query.Select("1")).Scan(&inUse).Error
 		if err != nil || !inUse {
 			return "", err
 		}
-		return "an enabled site or the panel hostname", nil
+		return "a configured site or the panel hostname", nil
 	case strings.HasPrefix(unit, "php") && strings.HasSuffix(unit, "-fpm"):
-		reason = "an enabled PHP site"
-		query = r.db.Model(&models.Website{}).Where("enabled = ? AND type = ?", true, "php")
+		reason = "a PHP site with live access"
+		query = r.db.Model(&models.Website{}).Where("type = ? AND (enabled = ? OR trim(maintenance_bypass_ips) <> '')", "php", true)
 		if unit != "php-fpm" {
 			version := strings.TrimSuffix(strings.TrimPrefix(unit, "php"), "-fpm")
 			query = query.Where("php_version = ? OR php_version = ''", version)
 		}
-	case unit == "mysql" || unit == "mariadb" || unit == "postgresql":
+	case unit == "mysql" || unit == "mysqld" || unit == "mariadb" || unit == "postgresql":
 		reason = "a local database connection"
 		engines := []string{"mysql", "mariadb"}
 		if unit == "postgresql" {
@@ -706,6 +731,14 @@ func (r *ManagedServiceRepository) Dependency(unit string) (string, error) {
 		return "", err
 	}
 	return reason, nil
+}
+
+// Derive dedicated services from the connection table. This works for existing
+// sites and does not leave duplicate service rows after a restore or removal.
+func (r *ManagedServiceRepository) LocalRedisServices() ([]models.RedisConnection, error) {
+	var items []models.RedisConnection
+	err := r.db.Select("id", "label", "port").Where("lower(trim(host)) IN ('','localhost','127.0.0.1','::1') AND port BETWEEN 6380 AND 65535").Find(&items).Error
+	return items, err
 }
 
 func (r *ManagedServiceRepository) List() ([]models.ManagedService, error) {
@@ -737,6 +770,13 @@ func (r *ManagedServiceRepository) Create(item *models.ManagedService) error {
 func (r *ManagedServiceRepository) Update(item *models.ManagedService) error {
 	return r.db.Save(item).Error
 }
+
+// A service action can finish after an administrator renames or untracks
+// the unit. Never save a stale copy of the row or recreate it.
+func (r *ManagedServiceRepository) UpdateAutostart(id uint, name string, enabled bool) error {
+	return r.db.Model(&models.ManagedService{}).Where("id = ? AND name = ?", id, name).Update("enabled", enabled).Error
+}
+
 func (r *ManagedServiceRepository) Upsert(item *models.ManagedService) error {
 	var existing models.ManagedService
 	err := r.db.Where("name = ?", item.Name).First(&existing).Error
@@ -836,7 +876,9 @@ func (r *PlatformDeployConfigRepository) Upsert(item *models.PlatformDeployConfi
 	if item.DeployKeyPath == "" {
 		item.DeployKeyPath = existing.DeployKeyPath
 	}
-	return r.db.Save(item).Error
+	// Results belong to the deploy job, including any result recorded
+	// between reading this config and saving the settings form.
+	return r.db.Model(item).Select("*").Omit("LastDeployStatus", "LastDeployMessage", "LastDeployAt").Updates(item).Error
 }
 func (r *PlatformDeployConfigRepository) UpdateDeployResult(websiteID uint, status, message string, at time.Time) error {
 	return r.db.Model(&models.PlatformDeployConfig{}).Where("website_id = ?", websiteID).Updates(map[string]any{
@@ -873,7 +915,6 @@ func (r *AlertEventRepository) OpenOrUpdate(websiteID uint, typ, severity, messa
 	}
 	existing.Severity = severity
 	existing.Message = message
-	existing.OpenedAt = openedAt
 	return &existing, false, r.db.Save(&existing).Error
 }
 func (r *AlertEventRepository) Resolve(websiteID uint, typ string, closedAt time.Time) error {
@@ -964,6 +1005,14 @@ func (r *RedisConnectionRepository) ListByGoAppID(goAppID uint) ([]models.RedisC
 
 type SSLCertificateRepository struct{ db *gorm.DB }
 
+func (r *SSLCertificateRepository) LastRenewFailure(cert models.SSLCertificate) *time.Time {
+	var rows []models.AuditLog
+	query := r.db.Select("created_at").Where("resource=? AND resource_id=? AND action=? AND created_at > ?", "ssl_certificate", fmt.Sprint(cert.ID), "tls.renew.failed", cert.UpdatedAt)
+	if query.Order("id desc").Limit(1).Find(&rows).Error == nil && len(rows) > 0 {
+		return &rows[0].CreatedAt
+	}
+	return nil
+}
 func (r *SSLCertificateRepository) List() ([]models.SSLCertificate, error) {
 	var items []models.SSLCertificate
 	err := r.db.Order("id desc").Find(&items).Error
@@ -987,6 +1036,18 @@ func (r *AuditLogRepository) List(limit int) ([]models.AuditLog, error) {
 	err := r.db.Order("id desc").Limit(limit).Find(&items).Error
 	return items, err
 }
+
+// Site diagnostics expose only event times and action names.
+func (r *AuditLogRepository) SiteActivity(site, app uint, lines int) ([]models.AuditLog, error) {
+	var events []models.AuditLog
+	q := r.db.Select("action", "created_at").Where("resource = ? AND resource_id = ?", "website", fmt.Sprint(site))
+	if app != 0 {
+		q = q.Or("resource = ? AND resource_id = ?", "app", fmt.Sprint(app))
+	}
+	err := q.Order("id DESC").Limit(min(max(1, lines), 2000)).Find(&events).Error
+	return events, err
+}
+
 func (r *AuditLogRepository) Count() (int64, error) {
 	var count int64
 	err := r.db.Model(&models.AuditLog{}).Count(&count).Error
@@ -1074,6 +1135,27 @@ func (r *SettingRepository) Get(key string) (string, error) {
 		return "", gorm.ErrRecordNotFound
 	}
 	return item.Value, nil
+}
+
+func (r *SettingRepository) SavePanelPolicy(values map[string]string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		settings := &SettingRepository{tx}
+		if values["panel_basic_auth_enabled"] == "true" && values["panel_basic_auth_password_hash"] == "" {
+			hash, err := settings.Get("panel_basic_auth_password_hash")
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			if strings.TrimSpace(hash) == "" {
+				return errors.New("basic auth password is required before enabling")
+			}
+		}
+		for key, value := range values {
+			if err := settings.Set(key, value, key == "panel_basic_auth_password_hash"); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Read all access restrictions from one SQLite snapshot. A failed query
@@ -1378,15 +1460,30 @@ func (r *PanelFirewallRuleRepository) Find(id uint) (*models.PanelFirewallRule, 
 }
 
 func (r *PanelFirewallRuleRepository) Create(item *models.PanelFirewallRule) error {
-	return r.db.Create(item).Error
+	// GORM substitutes the column default (true) for a false boolean on insert.
+	enabled := item.Enabled
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(item).Error; err != nil || enabled {
+			return err
+		}
+		return tx.Model(item).Update("enabled", false).Error
+	})
 }
 
 func (r *PanelFirewallRuleRepository) Update(item *models.PanelFirewallRule) error {
-	return r.db.Save(item).Error
+	result := r.db.Model(item).Select("name", "protocol", "port", "source", "action", "description", "enabled").Updates(item)
+	if result.Error == nil && result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 func (r *PanelFirewallRuleRepository) Delete(id uint) error {
-	return r.db.Delete(&models.PanelFirewallRule{}, id).Error
+	result := r.db.Delete(&models.PanelFirewallRule{}, id)
+	if result.Error == nil && result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 func ParseID(v string) (uint, error) {

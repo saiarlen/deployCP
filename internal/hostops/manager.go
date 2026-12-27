@@ -20,6 +20,9 @@ var wsgiEntry = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-
 // Empty denotes the original direct service. Keep its rendered unit identical
 // so updates can still verify and operate existing v1.2 runtime records.
 func (a Runtime) validManager(op string) bool {
+	if a.ExecMode != "" && (a.Manager != "pm2" || a.ExecMode != "fork" && a.ExecMode != "cluster" || a.ExecMode == "fork" && a.Workers > 1) {
+		return false
+	}
 	if a.Workers < 0 || a.Workers > 256 || a.Timeout < 0 || a.Timeout > 86400 {
 		return false
 	}
@@ -70,8 +73,8 @@ func (a Runtime) managerCommand(bin, dir string) (string, string) {
 		command = tools + "/bin/python " + dir + "/" + a.Entry
 	case "pm2":
 		command = bin + "node " + tools + "/node_modules/pm2/bin/pm2-runtime start " + dir + "/" + a.Entry + " --name " + a.name()
-		if a.Workers > 0 {
-			command += fmt.Sprintf(" -i %d", a.Workers)
+		if a.ExecMode == "cluster" || a.ExecMode == "" && a.Workers > 0 {
+			command += fmt.Sprintf(" -i %d", max(1, a.Workers))
 		}
 		if a.Memory != "" {
 			command += " --max-memory-restart " + a.Memory

@@ -32,3 +32,16 @@ func TestCronBoundary(t *testing.T) {
 		t.Fatal("traversal accepted")
 	}
 }
+
+func TestManagedScheduleRanges(t *testing.T) {
+	for _, schedule := range []string{"@daily", "@reboot", "0 */6 * * *", "59 23 31 12 7", "*/15 1,3,5 1-28/3 * 1-5"} {
+		if !ValidCronSchedule(schedule) {
+			t.Errorf("rejected %q", schedule)
+		}
+	}
+	for _, schedule := range []string{"60 * * * *", "1 24 * * *", "5 0 0 1 *", "0 0 1 13 *", "0 0 * * 8", "*/0 * * * *", "5-1 * * * *", "1,,3 * * * *", "1 1 2-5/0 * *", "1 1 * * -1", "0 0 1-3/2/4 * *"} {
+		if ValidCronSchedule(schedule) {
+			t.Errorf("accepted %q", schedule)
+		}
+	}
+}

@@ -66,6 +66,9 @@ func (m *serviceManager) Restart(ctx context.Context, name string) error {
 	}
 	return m.Start(ctx, name)
 }
+func (m *serviceManager) Reload(ctx context.Context, name string) error {
+	return fmt.Errorf("launchd does not provide a generic reload operation")
+}
 func (m *serviceManager) Enable(ctx context.Context, name string) error {
 	_, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.LaunchctlBinary, Args: []string{"enable", "system/" + name}, Timeout: 10 * time.Second, AuditAction: "service.enable"})
 	return err

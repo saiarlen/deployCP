@@ -35,15 +35,18 @@ func (r *WebsiteRepository) Provision(site *models.Website, domain string, owner
 	})
 }
 
-func (r *GoAppRepository) AttachAt(root string, app *models.GoApp, env map[string]string, attach func() error) error {
+func (r *GoAppRepository) AttachAt(site *models.Website, app *models.GoApp, env map[string]string, attach func() error) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&models.Website{}).Where("id = ? AND type = 'static' AND COALESCE(app_runtime,'') = '' AND shell_runtime = ? AND root_path = ?", *app.WebsiteID, app.Runtime, root).Update("type", "proxy")
+		result := tx.Model(&models.Website{}).Where("id = ? AND type = 'static' AND COALESCE(app_runtime,'') = '' AND shell_runtime = ? AND root_path = ? AND updated_at = ?", *app.WebsiteID, app.Runtime, site.RootPath, site.UpdatedAt).Update("type", "proxy")
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
 			return errors.New("platform already linked or unavailable")
 		}
+		// A linked app shares the website row. Starting its unit must not
+		// change the site's display name or take it out of maintenance.
+		app.Name, app.Enabled = site.Name, site.Enabled
 		if err := (&GoAppRepository{db: tx, secret: r.secret}).Create(app, env); err != nil {
 			return err
 		}
@@ -55,6 +58,14 @@ func (r *GoAppRepository) AttachAt(root string, app *models.GoApp, env map[strin
 func (r *PlatformDeployConfigRepository) SaveManaged(cfg *models.PlatformDeployConfig) error {
 	restart := cfg.RestartAfterDeploy
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		var current models.PlatformDeployConfig
+		err := tx.Where("website_id = ?", cfg.WebsiteID).First(&current).Error
+		if err == nil && current.DeployKeyPrivateEnc != "" && cfg.DeployKeyPrivateEnc != "" && cfg.DeployKeyPrivateEnc != current.DeployKeyPrivateEnc {
+			return errors.New("deploy key changed, refresh before saving")
+		}
+		if err != nil && err != gorm.ErrRecordNotFound {
+			return err
+		}
 		if err := (&PlatformDeployConfigRepository{db: tx}).Upsert(cfg); err != nil {
 			return err
 		}
@@ -74,7 +85,7 @@ func (r *FTPUserRepository) CreateVirtual(item *models.FTPUser, create func() er
 // Persist only the editable fields. Keep domain IDs and owner associations intact.
 func (r *WebsiteRepository) EditManaged(site *models.Website, change func() error) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&models.Website{}).Where("id = ? AND site_user_id = ? AND root_path = ? AND updated_at = ?", site.ID, site.SiteUser.ID, site.RootPath, site.UpdatedAt).Select("Name", "Enabled", "MaintenanceBypassIPs", "PublicSubpath", "PHPVersion", "PhpSettings", "CustomDirectives", "ClientMaxBodySize", "ShellRuntimeVersion").Updates(site)
+		result := tx.Model(&models.Website{}).Where("id = ? AND site_user_id = ? AND root_path = ? AND updated_at = ?", site.ID, site.SiteUser.ID, site.RootPath, site.UpdatedAt).Select("Name", "Enabled", "MaintenanceBypassIPs", "MaintenanceMessage", "PublicSubpath", "PHPVersion", "PhpSettings", "CustomDirectives", "ClientMaxBodySize", "ShellRuntimeVersion").Updates(site)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -166,4 +177,22 @@ func (r *WebsiteRepository) CheckRetirement(site *models.Website) error {
 		return errors.New("shared site owner requires review")
 	}
 	return nil
+}
+
+func (r *PlatformDeployConfigRepository) ReplaceKey(id uint, expected, pub, enc string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var cfg models.PlatformDeployConfig
+		err := tx.Where("website_id = ?", id).First(&cfg).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) && expected == "" {
+			cfg = models.PlatformDeployConfig{WebsiteID: id, Branch: "main", DeployKeyPublic: pub, DeployKeyPrivateEnc: enc}
+			return (&PlatformDeployConfigRepository{db: tx}).SaveManaged(&cfg)
+		}
+		if err != nil {
+			return err
+		}
+		if cfg.DeployKeyPublic != expected || cfg.DeployKeyPath != "" {
+			return errors.New("deployment key changed or requires review. Refresh the page")
+		}
+		return tx.Model(&cfg).Updates(map[string]any{"deploy_key_public": pub, "deploy_key_private_enc": enc}).Error
+	})
 }

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +34,11 @@ type ServiceEntry struct {
 	State         string
 	CategoryLabel string
 	Installed     bool
+	Ref           string
+	Problem       string
+	CanToggle     bool
+	Protected     string
+	Dedicated     bool
 }
 
 type ServiceInput struct {
@@ -96,61 +102,81 @@ func (s *ServiceService) List(ctx context.Context) ([]ServiceEntry, error) {
 	return out, nil
 }
 
+func cacheService(cache models.RedisConnection) models.ManagedService {
+	return models.ManagedService{Name: fmt.Sprintf("deploycp-redis-%d", cache.ID), Type: "cache", PlatformName: "linux", Tags: "redis,managed", Description: fmt.Sprintf("Dedicated Redis · %s · port %d", cache.Label, cache.Port)}
+}
+
 func (s *ServiceService) ListSystem(ctx context.Context) ([]ServiceEntry, error) {
 	tracked, err := s.repo.List()
 	if err != nil {
 		return nil, err
 	}
-	trackedByName := make(map[string]models.ManagedService, len(tracked))
-	for _, item := range tracked {
-		trackedByName[strings.ToLower(strings.TrimSpace(item.Name))] = item
-	}
-
 	core := s.coreSystemServices()
-	seen := make(map[string]struct{}, len(core))
-	out := make([]ServiceEntry, 0, len(core)+len(tracked))
-
-	for _, def := range core {
-		key := strings.ToLower(strings.TrimSpace(def.Name))
-		seen[key] = struct{}{}
-		record := def
-		if trackedItem, ok := trackedByName[key]; ok {
-			record = trackedItem
+	if s.cfg.App.Separated {
+		caches, err := s.repo.LocalRedisServices()
+		if err != nil {
+			return nil, err
 		}
-		resolvedName := s.resolvedServiceName(ctx, record.Name)
-		status, _ := s.adapter.Services().Status(ctx, resolvedName)
-		installed := s.installedState(ctx, record.Name)
-		state := serviceEntryState(status, installed)
-		out = append(out, ServiceEntry{
-			Record:        record,
-			Status:        status,
-			State:         state,
-			CategoryLabel: s.categoryTitle(record.Type),
-			Installed:     installed,
-		})
+		for _, cache := range caches {
+			core = append(core, cacheService(cache))
+		}
 	}
-
+	// The database may contain a previously tracked built-in unit. Display
+	// it once, with its metadata. Dedicated instances always use their owner.
+	byName := make(map[string]models.ManagedService)
+	for _, item := range core {
+		byName[item.Name] = item
+	}
 	for _, item := range tracked {
-		key := strings.ToLower(strings.TrimSpace(item.Name))
-		if _, ok := seen[key]; ok {
-			continue
-		}
 		if !isSystemManagedService(item) {
 			continue
 		}
-		resolvedName := s.resolvedServiceName(ctx, item.Name)
-		status, _ := s.adapter.Services().Status(ctx, resolvedName)
-		installed := s.installedState(ctx, item.Name)
-		state := serviceEntryState(status, installed)
-		out = append(out, ServiceEntry{
-			Record:        item,
-			Status:        status,
-			State:         state,
-			CategoryLabel: s.categoryTitle(item.Type),
-			Installed:     installed,
-		})
+		name := strings.TrimSuffix(item.Name, ".service")
+		if s.cfg.App.Separated && hostops.RedisUnitID(name) != 0 {
+			continue
+		}
+		byName[name] = item
 	}
-
+	out := make([]ServiceEntry, 0, len(byName))
+	for name, record := range byName {
+		entry := ServiceEntry{Record: record, Ref: name, CategoryLabel: s.categoryTitle(record.Type), Dedicated: hostops.RedisUnitID(name) != 0}
+		if record.ID > 0 {
+			entry.Ref = strconv.FormatUint(uint64(record.ID), 10)
+			if s.cfg.App.Separated && !hostops.ApprovedService(name) {
+				entry.Problem = "Host approval required in " + hostops.ServiceAllowFile
+				out = append(out, entry)
+				continue
+			}
+		}
+		target := s.resolvedServiceName(ctx, name)
+		status, err := s.adapter.Services().Status(ctx, target)
+		entry.Status = status
+		if s.cfg.App.Separated && err != nil {
+			entry.Problem = "Status unavailable. Check the unit and host approval."
+		} else if status.LoadState != "" {
+			entry.Installed = status.LoadState != "not-found"
+			if entry.Installed && status.LoadState != "loaded" {
+				entry.Problem = "Unit is masked or failed to load."
+			}
+		} else {
+			entry.Installed = s.installedState(ctx, name)
+		}
+		if record.ID == 0 && entry.Problem == "" && !entry.Installed && (name == "proftpd" || name == "fail2ban" || name == "cron" || name == "crond") {
+			continue
+		}
+		if entry.Dedicated && !entry.Installed {
+			entry.Problem = "Check the Redis unit in platform recovery."
+		}
+		entry.State = serviceEntryState(status, entry.Installed)
+		entry.CanToggle = !s.cfg.App.Separated || s.cfg.Features.PlatformMode == "dryrun" || status.UnitFileState == "enabled" || status.UnitFileState == "disabled"
+		if s.cfg.App.Separated && entry.Installed && entry.Problem == "" {
+			entry.Protected, err = s.serviceDependency(strings.TrimSuffix(target, ".service"))
+			if err != nil {
+				entry.Protected = "dependencies could not be checked"
+			}
+		}
+		out = append(out, entry)
+	}
 	sort.Slice(out, func(i, j int) bool {
 		return strings.ToLower(out[i].Record.Name) < strings.ToLower(out[j].Record.Name)
 	})
@@ -220,6 +246,15 @@ func (s *ServiceService) PlatformName() string {
 	return s.adapter.Name()
 }
 
+// Older panels stored a mixture of base names and .service names.
+func (s *ServiceService) findTracked(name string) (*models.ManagedService, error) {
+	record, err := s.repo.FindByName(name)
+	if s.cfg.App.Separated && errors.Is(err, gorm.ErrRecordNotFound) {
+		return s.repo.FindByName(name + ".service")
+	}
+	return record, err
+}
+
 func (s *ServiceService) Create(input ServiceInput, actor *uint, ip string) (bool, error) {
 	sanitized, err := s.sanitizeInput(input)
 	if err != nil {
@@ -228,8 +263,8 @@ func (s *ServiceService) Create(input ServiceInput, actor *uint, ip string) (boo
 	if err := s.validateTrackableService(context.Background(), sanitized); err != nil {
 		return false, err
 	}
-	if existing, err := s.repo.FindByName(sanitized.Name); err == nil {
-		if !input.Upsert {
+	if existing, err := s.findTracked(sanitized.Name); err == nil {
+		if !input.Upsert || !trackableRecord(*existing) {
 			return false, fmt.Errorf("service identifier already exists")
 		}
 		existing.Type = sanitized.Type
@@ -275,6 +310,9 @@ func (s *ServiceService) Update(id uint, input ServiceInput, actor *uint, ip str
 	if err != nil {
 		return err
 	}
+	if !trackableRecord(*existing) {
+		return fmt.Errorf("manage this service through its owning application or Redis connection")
+	}
 	sanitized, err := s.sanitizeInput(input)
 	if err != nil {
 		return err
@@ -284,7 +322,7 @@ func (s *ServiceService) Update(id uint, input ServiceInput, actor *uint, ip str
 	}
 
 	if existing.Name != sanitized.Name {
-		if item, findErr := s.repo.FindByName(sanitized.Name); findErr == nil && item.ID != existing.ID {
+		if item, findErr := s.findTracked(sanitized.Name); findErr == nil && item.ID != existing.ID {
 			return fmt.Errorf("service identifier already exists")
 		} else if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
 			return findErr
@@ -315,6 +353,9 @@ func (s *ServiceService) Delete(id uint, actor *uint, ip string) error {
 	existing, err := s.repo.Find(id)
 	if err != nil {
 		return err
+	}
+	if !trackableRecord(*existing) {
+		return fmt.Errorf("manage this service through its owning application or Redis connection")
 	}
 	if err := s.repo.Delete(id); err != nil {
 		return err
@@ -379,11 +420,11 @@ func (s *ServiceService) Action(ctx context.Context, item *models.ManagedService
 		}
 		err = svc.Restart(ctx, targetName)
 	case "reload":
-		// Not every service manager has a direct reload API; restart is the safest fallback.
-		if err = s.ensureInstalledIfRequested(ctx, item.Name, action, actor, ip); err != nil {
-			return err
+		// A reload must never install, start or restart a service.
+		err = svc.Reload(ctx, targetName)
+		if err != nil {
+			return fmt.Errorf("cannot reload %s. Check that the unit is active and supports reload: %w", targetName, err)
 		}
-		err = svc.Restart(ctx, targetName)
 	case "enable":
 		if err = s.ensureInstalledIfRequested(ctx, item.Name, action, actor, ip); err != nil {
 			return err
@@ -396,9 +437,11 @@ func (s *ServiceService) Action(ctx context.Context, item *models.ManagedService
 		return err
 	}
 
-	if action == "enable" || action == "disable" {
+	if item.ID != 0 && (action == "enable" || action == "disable") {
 		item.Enabled = action == "enable"
-		_ = s.repo.Update(item)
+		if err := s.repo.UpdateAutostart(item.ID, item.Name, item.Enabled); err != nil {
+			return fmt.Errorf("autostart changed but the tracked record could not be saved: %w", err)
+		}
 	}
 
 	s.audit.Record(actor, "service.action."+action, "service", item.Name, ip, map[string]any{"service_id": item.ID, "resolved_name": targetName})
@@ -406,14 +449,28 @@ func (s *ServiceService) Action(ctx context.Context, item *models.ManagedService
 }
 
 func (s *ServiceService) serviceDependency(unit string) (string, error) {
+	if hostops.RedisUnitID(unit) != 0 {
+		return "the registered Redis connection", nil
+	}
+	if unit == "fail2ban" {
+		return "SSH protection", nil
+	}
+	if unit == "crond" {
+		unit = "cron"
+	}
 	if unit == "cron" {
-		// The installer schedules the server backup outside the site job table.
-		_, err := os.Lstat(filepath.Join(s.cfg.Paths.CronDir, "deploycp-backup"))
-		if err == nil {
-			return "the scheduled server backup", nil
-		}
-		if !os.IsNotExist(err) {
-			return "", err
+		// The installer schedules host jobs outside the site job table.
+		for _, job := range []struct{ file, reason string }{
+			{"deploycp-backup", "the scheduled server backup"},
+			{"deploycp-catalog", "the scheduled runtime catalog refresh"},
+		} {
+			_, err := os.Lstat(filepath.Join(s.cfg.Paths.CronDir, job.file))
+			if err == nil {
+				return job.reason, nil
+			}
+			if !os.IsNotExist(err) {
+				return "", err
+			}
 		}
 	}
 	return s.repo.Dependency(unit)
@@ -455,6 +512,12 @@ func (s *ServiceService) sanitizeInput(input ServiceInput) (ServiceInput, error)
 	if name == "" {
 		return ServiceInput{}, fmt.Errorf("service identifier is required")
 	}
+	if s.cfg.App.Separated {
+		name = strings.TrimSuffix(name, ".service")
+		if !hostops.ApprovedService(name) {
+			return ServiceInput{}, fmt.Errorf("this service requires host approval in %s", hostops.ServiceAllowFile)
+		}
+	}
 	if !serviceNamePattern.MatchString(name) {
 		return ServiceInput{}, fmt.Errorf("service identifier allows only letters, numbers, and . _ : @ -")
 	}
@@ -463,7 +526,7 @@ func (s *ServiceService) sanitizeInput(input ServiceInput) (ServiceInput, error)
 	if typ == "" {
 		typ = "system"
 	}
-	if !serviceTypePattern.MatchString(typ) {
+	if !serviceTypePattern.MatchString(typ) || !slices.Contains(s.Types(), typ) {
 		return ServiceInput{}, fmt.Errorf("invalid service category")
 	}
 
@@ -491,17 +554,43 @@ func (s *ServiceService) sanitizeInput(input ServiceInput) (ServiceInput, error)
 	}, nil
 }
 
+// A legacy tracking row is metadata only. Reserved application and Redis
+// units must still be resolved through their owning resources.
+func (s *ServiceService) trackedRef(item *models.ManagedService, err error) (*models.ManagedService, error) {
+	if err != nil || !s.cfg.App.Separated {
+		return item, err
+	}
+	name := strings.TrimSuffix(item.Name, ".service")
+	if !isSystemManagedService(*item) || !hostops.ApprovedService(name) {
+		return nil, fmt.Errorf("this service is not approved for tracking on this host")
+	}
+	return item, nil
+}
+
 func (s *ServiceService) findByRef(ref string) (*models.ManagedService, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return nil, fmt.Errorf("service reference is required")
 	}
 	if id, err := strconv.ParseUint(ref, 10, 64); err == nil {
-		return s.repo.Find(uint(id))
+		return s.trackedRef(s.repo.Find(uint(id)))
+	}
+	if s.cfg.App.Separated && hostops.RedisUnitID(ref) != 0 {
+		items, err := s.repo.LocalRedisServices()
+		if err != nil {
+			return nil, err
+		}
+		for _, cache := range items {
+			if cache.ID == hostops.RedisUnitID(ref) {
+				record := cacheService(cache)
+				return &record, nil
+			}
+		}
+		return nil, fmt.Errorf("dedicated Redis connection no longer exists")
 	}
 	item, err := s.repo.FindByName(ref)
 	if err == nil {
-		return item, nil
+		return s.trackedRef(item, nil)
 	}
 	for _, candidate := range s.coreSystemServices() {
 		if strings.EqualFold(strings.TrimSpace(candidate.Name), ref) {
@@ -640,6 +729,16 @@ func (s *ServiceService) coreSystemServices() []models.ManagedService {
 		{Name: "redis-server", Type: "cache", PlatformName: platformName, Enabled: true, Tags: "cache,redis", Description: "Redis in-memory cache and data store."},
 		{Name: "varnish", Type: "cache", PlatformName: platformName, Enabled: false, Tags: "cache,varnish", Description: "Varnish HTTP accelerator cache."},
 	}
+	if s.cfg.App.Separated {
+		cron := "cron"
+		if _, err := os.Stat("/etc/redhat-release"); err == nil {
+			cron = "crond"
+		}
+		services = append(services,
+			models.ManagedService{Name: "proftpd", Type: "system", PlatformName: platformName, Tags: "ftp,tls", Description: "ProFTPD file transfers over TLS."},
+			models.ManagedService{Name: "fail2ban", Type: "system", PlatformName: platformName, Tags: "security,ssh", Description: "Fail2ban login protection."},
+			models.ManagedService{Name: cron, Type: "system", PlatformName: platformName, Tags: "cron,backup", Description: "Scheduled site tasks and server backups."})
+	}
 	for _, version := range s.phpVersions() {
 		name := s.phpUnit(version)
 		services = append(services, models.ManagedService{
@@ -682,6 +781,10 @@ func normalizeServiceTags(raw string) (string, error) {
 	return strings.Join(out, ","), nil
 }
 
+func trackableRecord(item models.ManagedService) bool {
+	return isSystemManagedService(item) && hostops.RedisUnitID(strings.TrimSuffix(item.Name, ".service")) == 0
+}
+
 func isSystemManagedService(item models.ManagedService) bool {
 	name := strings.ToLower(strings.TrimSpace(item.Name))
 	if strings.HasPrefix(name, "deploycp-app-") {
@@ -722,6 +825,16 @@ func (s *ServiceService) resolvedServiceName(ctx context.Context, serviceName st
 	if s.packages == nil {
 		return serviceName
 	}
+	if s.cfg.App.Separated {
+		serviceName = strings.TrimSuffix(serviceName, ".service")
+		// Custom approvals and version-specific units always identify an
+		// exact service. Only these built-ins need distro-specific aliases.
+		switch serviceName {
+		case "mariadb", "redis-server", "postgresql":
+		default:
+			return serviceName
+		}
+	}
 	return s.packages.ResolveServiceUnit(ctx, serviceName)
 }
 
@@ -732,7 +845,7 @@ func (s *ServiceService) ensureInstalledIfRequested(ctx context.Context, service
 		return nil
 	}
 	switch action {
-	case "start", "restart", "reload", "enable":
+	case "start", "restart", "enable":
 	default:
 		return nil
 	}
@@ -743,10 +856,20 @@ func (s *ServiceService) ensureInstalledIfRequested(ctx context.Context, service
 }
 
 func (s *ServiceService) validateTrackableService(ctx context.Context, input ServiceInput) error {
-	if s.packages == nil || s.cfg.Features.PlatformMode == "dryrun" {
+	if s.cfg.Features.PlatformMode == "dryrun" {
 		return nil
 	}
-	if s.packages.KnownService(input.Name) {
+	if s.cfg.App.Separated {
+		status, err := s.adapter.Services().Status(ctx, s.resolvedServiceName(ctx, input.Name))
+		if err != nil || status.LoadState != "loaded" {
+			return fmt.Errorf("cannot verify the installed service %s on this host", input.Name)
+		}
+		if input.UnitPath != "" && status.FragmentPath != input.UnitPath {
+			return fmt.Errorf("unit path must match the installed service")
+		}
+		return nil
+	}
+	if s.packages == nil || s.packages.KnownService(input.Name) {
 		return nil
 	}
 	if !s.packages.UnitExists(ctx, input.Name, input.UnitPath) {

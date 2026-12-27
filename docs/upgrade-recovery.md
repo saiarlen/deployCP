@@ -2,6 +2,18 @@
 
 DeployCP v1.2 uses a new installation and schema. Only update a v1.2 installation with the v1.2 updater. Keep an independent backup and test recovery before updates.
 
+## Review panel accounts when upgrading to v1.2.8
+
+Review **Settings → Users** for accounts created on earlier versions. An account intended to start inactive could have been saved as active. An internal administrator flag could also have been set on a user or site manager, although the panel uses the explicit role for access checks. The upgrade preserves existing accounts because it cannot infer the intended status.
+
+Check each account's role, assigned sites and status. Save any corrections with the password field blank to keep the current password. Saving an account also synchronizes its administrator flag with the selected role and ends its existing sessions.
+
+## Managed status pages in v1.2.8
+
+New sites receive the pages automatically. For managed vhosts without an explicit request size, the upgrade sets the panel default of `5M`. Review the site limit if you previously relied on a different global Nginx setting. During an upgrade DeployCP validates the registered site owner and the previous Nginx configuration before replacing a managed file. It validates Nginx and reloads once for the batch. Site files, application processes and IP exceptions stay in place. A failed update restores the previous configuration together with the controller and database.
+
+If the updater warns that a site was left unchanged, check the named file in /etc/nginx/sites-enabled and the site account. DeployCP skips missing, edited or unverified vhosts. Review differences and back up local edits before using the managed repair procedure below. Avoid copying a generated vhost from another domain.
+
 ## Restricted SSH after upgrading to v1.2.7
 
 Existing v1.2.6 sites keep their saved runtime selections. The updater refreshes the SSH helper and its configuration. Open a new SSH session to pick up the selected version. No site recreation or global default change is required. With an SSH-enabled site, run `sudo deploycp verify-host` from the administrator account and check the [site commands](separated-panel.md#platform-access-and-recovery-in-v127) from the restricted account.
@@ -42,7 +54,7 @@ Run `sudo deploycp inventory` to use the installed controller identity. This rea
 
 Run `sudo deploycp reconcile-managed --preview` or add `--platform 42` to restrict the scope. The controller opens SQLite read-only. Preview checks the selected sites against the host registry, including Nginx configuration, runtime environment and managed service files. Missing generated files can be repaired. Review operator edits and unmanaged entries first. The preview lists other types of work without testing every dependent resource.
 
-To apply a repair omit `--preview`. Start with a single platform whenever possible. The host worker can recreate missing managed files, reload Nginx and start a linked runtime. Full reconciliation also checks cron, Varnish, virtual FTP logins, dedicated Redis and enabled firewall rules. Each operation is validated separately. A later failure stops the batch and leaves earlier successful repairs in place. Check the last reported resource before retrying.
+For routine repairs, use the website repair action to recreate missing managed Nginx, PHP-FPM pool or service files. It leaves stopped apps stopped and refuses conflicting edits. For disaster recovery, apply the CLI repair by omitting `--preview`. Start with a single platform whenever possible. The host worker can recreate missing managed files, reload Nginx and start a linked runtime. Full reconciliation also checks cron, Varnish, virtual FTP logins, dedicated Redis and enabled firewall rules. Each operation is validated separately. A later failure stops the batch and leaves earlier successful repairs in place. Check the last reported resource before retrying.
 
 The scheduled data export needs room under `/var/lib/deploycp/panel-backups` for a temporary private copy of the SQLite snapshot. Allow additional space on the backup volume for the plain SQL dumps and the archive. The SQL export rejects remote connections. Test the restored data with the corresponding database clients.
 
@@ -113,7 +125,7 @@ The recovery signature authenticates changes in trust. A party controlling the d
 
 ## Updating
 
-Use the usual dashboard or release updater. The panel stops briefly. Routine updates do not run reconciliation. The updater saves the prior release, environment, managed SSH files and a checked SQLite snapshot. It leaves Nginx trees outside rollback. The shared operation lock serializes managed changes and scheduled backups. A conflicting panel action returns HTTP 409. Retry after the earlier operation finishes. Never unlink a lock file to clear contention.
+Use the usual dashboard or release updater. The panel stops briefly. Routine updates do not run reconciliation. The updater saves the prior release, environment, managed SSH files, registered Nginx site files and a checked SQLite snapshot. Unrelated Nginx files stay outside rollback. The shared operation lock serializes managed changes and scheduled backups. A conflicting panel action returns HTTP 409. Retry after the earlier operation finishes. Never unlink a lock file to clear contention.
 
 The root-only recovery directory is under `/var/lib/deploycp/updates`. It contains secrets. Normal failures trigger rollback on script exit. A failed rollback retains its journal. After a process kill or reboot, use the **same downloaded release** from outside the installed tree with the original installation variables. For a default installation run the following from that extracted directory.
 

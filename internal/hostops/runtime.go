@@ -16,6 +16,7 @@ import (
 type Runtime struct {
 	// Persist the unit format so older records can still be checked and
 	// restored byte for byte until the next successful runtime edit.
+	ExecMode                           string `json:",omitempty"`
 	PinPath                            bool   `json:",omitempty"`
 	WorkDir                            string `json:",omitempty"`
 	Vars                               map[string]string
@@ -39,7 +40,7 @@ func (a Runtime) validate(op string) error {
 	if _, err := a.envData(); err != nil {
 		return err
 	}
-	if (op != "site-runtime" && op != "runtime-edit" && op != "runtime-prepare") || !a.valid() || !a.validManager(op) || filepath.Clean(a.Entry) != a.Entry || !safeArgs.MatchString(a.Args) || a.Port < 1024 || a.Port > 65535 || a.CPU < 0 || a.CPU > 1000000 {
+	if (op != "site-runtime" && op != "runtime-reset" && op != "runtime-edit" && op != "runtime-prepare") || !a.valid() || !a.validManager(op) || filepath.Clean(a.Entry) != a.Entry || !safeArgs.MatchString(a.Args) || a.Port < 1024 || a.Port > 65535 || a.CPU < 0 || a.CPU > 1000000 {
 		return denied
 	}
 	if a.Memory != "" && !memoryLimit.MatchString(a.Memory) {

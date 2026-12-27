@@ -33,14 +33,14 @@ func TestSiteLogPathSurvivesRegistryRoundTrip(t *testing.T) {
 func TestSiteLogRequests(t *testing.T) {
 	ref := SiteRef{ID: 4, Domain: "site.test"}
 	for _, op := range []string{"site-journal", "site-error", "site-access", "site-unit", "site-vhost"} {
-		r := Request{Operation: op, Log: &ref, Lines: 1000}
+		r := Request{Operation: op, Log: &ref, Lines: 2000}
 		if r.validate() != nil {
 			t.Fatalf("refused %s", op)
 		}
 		for _, change := range []func(*Request){
 			func(r *Request) { r.Log = nil },
 			func(r *Request) { r.Log = &SiteRef{ID: 4, Domain: "../site.test"} },
-			func(r *Request) { r.Lines = 1001 },
+			func(r *Request) { r.Lines = 2001 },
 			func(r *Request) { r.Lines = 0 },
 			func(r *Request) { r.Unit = "nginx" },
 			func(r *Request) { r.Operation = "logs" },

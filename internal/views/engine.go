@@ -15,10 +15,10 @@ import (
 	"deploycp/internal/utils"
 )
 
-func NewEngine(cfg *config.Config) *jet.Engine {
+func NewEngine(_ *config.Config) *jet.Engine {
+	// Fiber loads the full set at startup. Reloading inside Render can expose
+	// a partially loaded set to another request. Air watches template edits.
 	engine := jet.New(resolveTemplateDir(), ".jet.html")
-	_ = cfg
-	engine.Reload(true)
 	engine.AddFunc("formatTime", func(t time.Time) string {
 		return t.In(utils.PanelLocation()).Format("2006-01-02 15:04:05")
 	})
@@ -27,6 +27,13 @@ func NewEngine(cfg *config.Config) *jet.Engine {
 			return ""
 		}
 		return t.In(utils.PanelLocation()).Format("2006-01-02 15:04:05")
+	})
+	engine.AddFunc("healthLabel", func(state string) string {
+		if state == "" {
+			return "Unknown"
+		}
+		label := strings.ReplaceAll(state, "_", " ")
+		return strings.ToUpper(label[:1]) + label[1:]
 	})
 	engine.AddFunc("formatPct", func(v float64) string {
 		return fmt.Sprintf("%.1f%%", v)

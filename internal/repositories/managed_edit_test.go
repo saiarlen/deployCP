@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"deploycp/internal/models"
 	"gorm.io/driver/sqlite"
@@ -112,5 +113,135 @@ func TestPlatformEnvironmentScope(t *testing.T) {
 	}
 	if _, err := repo.Find(rows[0].GoAppID); err == nil {
 		t.Fatal("accepted variable substitution")
+	}
+}
+
+func TestAttachAndDeployPreserveSiteState(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "attach.sqlite")), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err = db.AutoMigrate(&models.Website{}, &models.AppEnvVar{}, &models.PlatformDeployConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	site := models.Website{Name: "Custom name", Type: "static", RootPath: "/site/htdocs", ShellRuntime: "node", ShellRuntimeVersion: "node24"}
+	if err = db.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	stale := site
+	if err = db.Model(&site).Updates(map[string]any{"enabled": false, "updated_at": site.UpdatedAt.Add(time.Hour)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = db.First(&site, site.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	apps := &GoAppRepository{db: db, secret: "test"}
+	app := models.GoApp{WebsiteID: &site.ID, Name: "one.test", Runtime: "node", Enabled: true, WorkingDirectory: site.RootPath, Port: 12345, Host: "127.0.0.1"}
+	if err = apps.AttachAt(&stale, &app, nil, func() error { t.Fatal("stale attach reached host"); return nil }); err == nil {
+		t.Fatal("accepted stale site")
+	}
+	if err = apps.AttachAt(&site, &app, nil, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	var saved models.Website
+	if err = db.First(&saved, site.ID).Error; err != nil || saved.Enabled || saved.Name != "Custom name" || saved.Type != "proxy" || saved.AppRuntime != "node" {
+		t.Fatalf("attach changed website metadata: %v, %s, %t", err, saved.Name, saved.Enabled)
+	}
+	configs := PlatformDeployConfigRepository{db: db}
+	cfg := models.PlatformDeployConfig{WebsiteID: site.ID, Branch: "main", DeployKeyPrivateEnc: "fixture", RestartAfterDeploy: true}
+	if err = configs.SaveManaged(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Second)
+	if err = configs.UpdateDeployResult(site.ID, "failed", "check build", at); err != nil {
+		t.Fatal(err)
+	}
+	edit := models.PlatformDeployConfig{WebsiteID: site.ID, Branch: "stable", BuildPreset: "npm-build"}
+	if err = configs.SaveManaged(&edit); err != nil {
+		t.Fatal(err)
+	}
+	row, err := configs.FindByWebsite(site.ID)
+	if err != nil || row.RestartAfterDeploy || row.Branch != "stable" || row.BuildPreset != "npm-build" || row.DeployKeyPrivateEnc != "fixture" || row.LastDeployStatus != "failed" || row.LastDeployMessage != "check build" || row.LastDeployAt == nil || !row.LastDeployAt.Equal(at) {
+		t.Fatalf("configuration save lost deployment state: %v", err)
+	}
+}
+
+func TestKeyReplacementAndSiteActivity(t *testing.T) {
+	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "rotation.sqlite")), &gorm.Config{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	pool, e := db.DB()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer pool.Close()
+	if e = db.AutoMigrate(&models.PlatformDeployConfig{}, &models.AuditLog{}); e != nil {
+		t.Fatal(e)
+	}
+	repo := &PlatformDeployConfigRepository{db}
+	if e = repo.ReplaceKey(1, "", "pub1", "enc1"); e != nil {
+		t.Fatal(e)
+	}
+	cfg, e := repo.FindByWebsite(1)
+	if e != nil || cfg.RestartAfterDeploy {
+		t.Fatal("unsafe default", e)
+	}
+	cfg.RepoURL = "https://example.test/project"
+	if e = repo.SaveManaged(cfg); e != nil {
+		t.Fatal(e)
+	}
+	if repo.ReplaceKey(1, "", "pub2", "enc2") == nil || repo.ReplaceKey(1, "pub1", "pub2", "enc2") != nil || repo.SaveManaged(cfg) == nil {
+		t.Fatal("stale key accepted")
+	}
+	current, e := repo.FindByWebsite(1)
+	if e != nil || current.DeployKeyPublic != "pub2" || current.RepoURL != cfg.RepoURL {
+		t.Fatal("lost settings")
+	}
+	audit := &AuditLogRepository{db}
+	for _, id := range []string{"1", "2"} {
+		if e = audit.Create(&models.AuditLog{Action: "website.update", Resource: "website", ResourceID: id, IP: "private", Payload: "private"}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	events, e := audit.SiteActivity(1, 0, 10)
+	if e != nil || len(events) != 1 || events[0].Payload != "" || events[0].IP != "" {
+		t.Fatal("activity scope")
+	}
+}
+
+func TestLatestCertificateFailure(t *testing.T) {
+	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "renewal.sqlite")), &gorm.Config{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	pool, e := db.DB()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer pool.Close()
+	if e = db.AutoMigrate(&models.AuditLog{}); e != nil {
+		t.Fatal(e)
+	}
+	repo := &SSLCertificateRepository{db}
+	now := time.Now().UTC().Truncate(time.Second)
+	cert := models.SSLCertificate{ID: 1, UpdatedAt: now.Add(-time.Minute)}
+	for _, id := range []string{"1", "2"} {
+		if e = db.Create(&models.AuditLog{Action: "tls.renew.failed", Resource: "ssl_certificate", ResourceID: id, CreatedAt: now}).Error; e != nil {
+			t.Fatal(e)
+		}
+		now = now.Add(time.Second)
+	}
+	if at := repo.LastRenewFailure(cert); at == nil || !at.Equal(now.Add(-2*time.Second)) {
+		t.Fatal("incorrect retry source", at)
+	}
+	cert.UpdatedAt = now
+	if repo.LastRenewFailure(cert) != nil {
+		t.Fatal("stale failure displayed after renewal")
 	}
 }

@@ -96,6 +96,14 @@ func (m *serviceManager) Restart(ctx context.Context, name string) error {
 	_, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"restart", name}, Timeout: 20 * time.Second, AuditAction: "service.restart"})
 	return err
 }
+func (m *serviceManager) Reload(ctx context.Context, name string) error {
+	if m.cfg.App.Separated {
+		_, err := hostops.Call(ctx, hostops.Request{Operation: "reload", Unit: strings.TrimSuffix(name, ".service")}, nil)
+		return err
+	}
+	_, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"reload", "--", name}, Timeout: 20 * time.Second, AuditAction: "service.reload"})
+	return err
+}
 func (m *serviceManager) Enable(ctx context.Context, name string) error {
 	if m.cfg.App.Separated {
 		_, err := hostops.Call(ctx, hostops.Request{Operation: "enable", Unit: strings.TrimSuffix(name, ".service")}, nil)
@@ -112,23 +120,32 @@ func (m *serviceManager) Disable(ctx context.Context, name string) error {
 	_, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"disable", name}, Timeout: 10 * time.Second, AuditAction: "service.disable"})
 	return err
 }
+func parseServiceStatus(name, data string) platform.ServiceStatus {
+	status := platform.ServiceStatus{Name: name, RawOutput: data}
+	for line := range strings.Lines(data) {
+		key, value, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
+		switch key {
+		case "ActiveState":
+			status.ActiveState = value
+			status.Active = value == "active"
+		case "UnitFileState":
+			status.Enabled = value == "enabled"
+			status.UnitFileState = value
+		case "LoadState":
+			status.LoadState = value
+		case "FragmentPath":
+			status.FragmentPath = value
+		case "SubState":
+			status.SubState = value
+		}
+	}
+	return status
+}
+
 func (m *serviceManager) Status(ctx context.Context, name string) (platform.ServiceStatus, error) {
 	if m.cfg.App.Separated {
 		data, err := hostops.Call(ctx, hostops.Request{Operation: "status", Unit: strings.TrimSuffix(name, ".service")}, nil)
-		result := platform.ServiceStatus{Name: name, RawOutput: data}
-		for _, line := range strings.Split(data, "\n") {
-			switch line {
-			case "ActiveState=active":
-				result.Active = true
-			case "UnitFileState=enabled":
-				result.Enabled = true
-			default:
-				if strings.HasPrefix(line, "SubState=") {
-					result.SubState = strings.TrimPrefix(line, "SubState=")
-				}
-			}
-		}
-		return result, err
+		return parseServiceStatus(name, data), err
 	}
 	res, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"is-active", name}, Timeout: 5 * time.Second})
 	if err != nil {

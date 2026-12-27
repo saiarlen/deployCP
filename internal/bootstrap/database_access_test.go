@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"deploycp/internal/config"
+	"deploycp/internal/jobs"
 	"deploycp/internal/middleware"
 	"deploycp/internal/models"
 	"deploycp/internal/repositories"
@@ -256,6 +257,9 @@ func TestDatabaseAccessSettingsAndRoutes(t *testing.T) {
 	if !strings.Contains(installation, "Installation profile") || strings.Contains(installation, "Install missing services") {
 		t.Fatal("dryrun should show read-only profiles")
 	}
+	request(manager, "GET", "/services/nginx/logs", "", 403)
+	request(manager, "POST", "/services/nginx/actions/enable", "", 403)
+	request(manager, "POST", "/services", "name=nginx", 403)
 	request(manager, "POST", "/settings/services/expand", "profile=full&components=php", 403)
 	request(admin, "POST", "/settings/services/expand", "profile=full&components=php", 302)
 	if _, err := app.SettingsService.Get("installed_profile"); err == nil {
@@ -399,6 +403,169 @@ func TestManagedVhostAndJobHistory(t *testing.T) {
 	request(issue(2), "GET", "/settings/jobs", "", 403)
 }
 
+func TestSaveAndDeployJob(t *testing.T) {
+	app := testPanel(t, false)
+	issue, _ := panelRequests(t, app)
+	admin := issue(1)
+	root := t.TempDir()
+	// Refuse checkout before invoking Git, even when Git is installed.
+	if err := os.WriteFile(filepath.Join(root, "preserve.txt"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	site := models.Website{Name: "job.test", Type: "static", RootPath: root}
+	if err := app.DB.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	url := utils.PlatformShowURL("website", site.ID) + "/manage/ops/deploy-config"
+	for _, tc := range []struct {
+		repo string
+		code int
+	}{{"invalid", 400}, {"https://example.invalid/test.git", 202}} {
+		req := httptest.NewRequest("POST", url, strings.NewReader("deploy_config_action=save_deploy&branch=release&repo_url="+tc.repo))
+		req.AddCookie(admin)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Prefer", "respond-async")
+		req.Header.Set("Accept", "application/json")
+		resp, e := app.Fiber.Test(req, 10000)
+		if e != nil {
+			t.Fatal(e)
+		}
+		body, e := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if e != nil || resp.StatusCode != tc.code || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+			t.Fatalf("response %v %d %.150s", e, resp.StatusCode, body)
+		}
+	}
+	if e := jobs.Drain(t.Context()); e != nil {
+		t.Fatal(e)
+	}
+	var history []jobs.Record
+	if e := app.DB.Find(&history).Error; e != nil || len(history) != 1 || history[0].Kind != "git.deploy" || history[0].State != "failed" || history[0].ResourceID != site.ID {
+		t.Fatalf("unexpected jobs %+v %v", history, e)
+	}
+	saved, e := app.Repos.DeployConfigs.FindByWebsite(site.ID)
+	if e != nil || saved.Branch != "release" || saved.LastDeployStatus != "failed" {
+		t.Fatal("missing saved branch or failure result", e)
+	}
+	if data, e := os.ReadFile(filepath.Join(root, "preserve.txt")); e != nil || string(data) != "keep" {
+		t.Fatal("changed live content")
+	}
+}
+
+func TestDatabaseDeletionConfirmation(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	site := models.Website{Name: "confirm.test", Type: "proxy", AppRuntime: "node", RootPath: t.TempDir()}
+	if err := app.DB.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"websites", "apps"} {
+		db := models.DatabaseConnection{WebsiteID: &site.ID, GoAppID: &site.ID, Engine: "postgres", Database: "demo_db", Username: "owner", Host: "LOCALHOST", Port: 5432}
+		if err := app.DB.Create(&db).Error; err != nil {
+			t.Fatal(err)
+		}
+		path := fmt.Sprintf("/%s/%d/manage/database/%d/delete", kind, site.ID, db.ID)
+		for _, bad := range []string{"", "confirm_database=Demo_db", "confirm_database=other"} {
+			request(admin, "POST", path, bad, 302)
+			if err := app.DB.First(&models.DatabaseConnection{}, db.ID).Error; err != nil {
+				t.Fatal("unconfirmed database removed", kind, err)
+			}
+		}
+		request(admin, "POST", path, "confirm_database=demo_db", 302)
+		var count int64
+		if err := app.DB.Model(&models.DatabaseConnection{}).Where("id=?", db.ID).Count(&count).Error; err != nil || count != 0 {
+			t.Fatal("confirmed deletion failed", kind, err)
+		}
+	}
+}
+
+func TestBackupAndRestoreJobs(t *testing.T) {
+	app := testPanel(t, false)
+	issue, _ := panelRequests(t, app)
+	admin := issue(1)
+	site := models.Website{Name: "jobs.test", RootPath: t.TempDir(), Type: "static"}
+	if err := app.DB.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Without a managed owner the job must fail safely, before any host call.
+	app.Config.App.Separated = true
+	for _, tc := range []struct {
+		action, body string
+		code         int
+	}{
+		{"backup", "scope=invalid", 400},
+		{"restore", "scope=data&backup_id=12", 400},
+		{"backup", "scope=files", 202},
+		{"restore", "scope=files&backup_id=12", 202},
+	} {
+		req := httptest.NewRequest("POST", utils.PlatformShowURL("website", site.ID)+"/manage/ops/"+tc.action, strings.NewReader(tc.body))
+		req.AddCookie(admin)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Prefer", "respond-async")
+		req.Header.Set("Accept", "application/json")
+		resp, err := app.Fiber.Test(req, 5000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.code {
+			t.Fatalf("%s %s status %d", tc.action, tc.body, resp.StatusCode)
+		}
+		if err = jobs.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var history []jobs.Record
+	if err := app.DB.Order("id").Find(&history).Error; err != nil || len(history) != 2 {
+		t.Fatal("expected only two jobs", history, err)
+	}
+	for i, kind := range []string{"site.backup", "site.restore"} {
+		if history[i].Kind != kind || history[i].ResourceID != site.ID || history[i].State != "failed" {
+			t.Fatal(history)
+		}
+	}
+}
+
+func TestManagedCacheForm(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	site := models.Website{Name: "cache.test", RootPath: t.TempDir(), Type: "static"}
+	if err := app.DB.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	app.Config.App.Separated = true
+	saved := &models.VarnishConfig{WebsiteID: site.ID, Enabled: true, CacheLifetime: 90, Excludes: "/private"}
+	if err := app.DB.Create(saved).Error; err != nil {
+		t.Fatal(err)
+	}
+	path := utils.PlatformShowURL("website", site.ID)
+	for _, value := range []string{"", "0", "31536001"} {
+		request(admin, "POST", fmt.Sprintf("/websites/%d/manage/varnish", site.ID), "enabled=true&cache_lifetime="+value, 302)
+		if !strings.Contains(request(admin, "GET", path+"?tab=varnish", "", 200), "Enter a cache lifetime") {
+			t.Fatalf("expected validation message for lifetime %q", value)
+		}
+	}
+	// Switching off ignores edits, and a rejected host change rolls back the switch.
+	off := &models.VarnishConfig{WebsiteID: site.ID, CacheLifetime: 123}
+	for _, reject := range []bool{true, false} {
+		err := app.Repos.Websites.ManagedCache(off, func() error {
+			if reject {
+				return fmt.Errorf("host refused change")
+			}
+			return nil
+		})
+		if (err != nil) != reject {
+			t.Fatalf("unexpected cache change result %v", err)
+		}
+		got, err := app.Repos.Varnish.FindByWebsite(site.ID)
+		if err != nil || got.Enabled != reject || got.CacheLifetime != saved.CacheLifetime || got.Excludes != saved.Excludes {
+			t.Fatalf("cache settings changed unexpectedly: %+v (%v)", got, err)
+		}
+	}
+}
+
 func TestManagedFileRestoreForm(t *testing.T) {
 	app := testPanel(t, false)
 	issue, request := panelRequests(t, app)
@@ -485,6 +652,172 @@ func TestSecurityChangeRevokesDevicesAndPolicyFailureBlocksAccess(t *testing.T) 
 	request(first, "GET", "/login", "", 503)
 }
 
+func TestSettingsBasicAuth(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	app.Config.App.Separated = true
+	const password = " fixture:With spaces "
+	form := url.Values{"panel_rate_limit_per_min": {"350"}, "panel_basic_auth_enabled": {"on"}, "panel_basic_auth_username": {"FixtureAdmin"}, "panel_basic_auth_password": {password}}
+	request(admin, "POST", "/settings/security", form.Encode(), 302)
+	for _, tc := range []struct {
+		password string
+		want     int
+	}{{password, 200}, {strings.TrimSpace(password), 401}} {
+		req := httptest.NewRequest("GET", "/settings?tab=security", nil)
+		req.AddCookie(admin)
+		req.SetBasicAuth("FixtureAdmin", tc.password)
+		resp, err := app.Fiber.Test(req, 20000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Fatalf("Basic Auth status %d, want %d", resp.StatusCode, tc.want)
+		}
+	}
+}
+
+func TestSettingsEdits(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	app.Config.App.Separated = true
+	post := func(tab, fields string) {
+		request(admin, "POST", "/settings/"+tab, fields, 302)
+	}
+	post("general", "panel_timezone=UTC")
+	if tz, err := app.Repos.Settings.Get("panel_timezone"); err != nil || tz != "UTC" {
+		t.Fatal("independent timezone edit failed", err)
+	}
+	post("security", "panel_rate_limit_per_min=350&panel_rate_limit_enabled=on&panel_basic_auth_username=example")
+	for _, fields := range []string{"panel_basic_auth_username=bad%3Aname", "panel_basic_auth_password=%20%20", "panel_basic_auth_username=other&panel_basic_auth_enabled=on", "panel_basic_auth_username=changed&panel_basic_auth_password=" + strings.Repeat("a", 73)} {
+		post("security", "panel_rate_limit_per_min=150&"+fields)
+		policy, err := app.Repos.Settings.PanelPolicy()
+		if err != nil || policy["panel_basic_auth_username"] != "example" || policy["panel_rate_limit_per_min"] != "350" || policy["panel_basic_auth_enabled"] != "false" {
+			t.Fatal("invalid policy partially saved", err)
+		}
+	}
+	post("users", "username=testinactive&name=Inactive&email=inactive@localhost&role=site_manager&status=notactive&password=+initialFixturePass+")
+	inactive, err := app.Repos.Users.FindByUsername("testinactive")
+	if err != nil || inactive.IsActive || inactive.IsAdmin || !utils.VerifyPassword(inactive.PasswordHash, " initialFixturePass ") {
+		t.Fatal("inactive manager creation did not preserve account flags and password", err)
+	}
+	post("users", "username=testinvalid&name=Invalid&email=invalid@example.org&role=user&platform_ids=999999&status=active&password=initialFixturePass")
+	if _, err := app.Repos.Users.FindByUsername("testinvalid"); err == nil {
+		t.Fatal("invalid platform grant left a partial account")
+	}
+	post("users", "username=testmanager&name=Test&email=test@example.org&role=site_manager&status=active&password=initialFixturePass")
+	account, err := app.Repos.Users.FindByUsername("testmanager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !account.IsActive || account.IsAdmin {
+		t.Error("active manager flags incorrect")
+	}
+	update := fmt.Sprintf("users/%d", account.ID)
+	fields := "username=testmanager&name=Edited&email=test@example.org&role=site_manager&status=active&password="
+	post(update, fields)
+	edited, err := app.Repos.Users.FindByID(account.ID)
+	if err != nil || edited.Name != "Edited" || edited.PasswordHash != account.PasswordHash {
+		t.Fatal("blank password changed credentials", err)
+	}
+	post(update, fields+"replacementFixturePass")
+	edited, err = app.Repos.Users.FindByID(account.ID)
+	if err != nil || !utils.VerifyPassword(edited.PasswordHash, "replacementFixturePass") {
+		t.Fatal("password reset failed", err)
+	}
+	post("firewall", "name=bad&protocol=icmp&port=any&source=0.0.0.0/0&action=allow&status=notactive")
+	post("firewall", "name=draft&protocol=tcp&port=18443&source=192.0.2.0/24&action=allow&status=notactive")
+	rules, err := app.Repos.Firewalls.List()
+	if err != nil || len(rules) != 1 || rules[0].Enabled || rules[0].Name != "draft" {
+		t.Fatalf("unexpected draft state %v %v", rules, err)
+	}
+	request(admin, "GET", "/settings/panel-logs/nginx-access", "", 404)
+}
+
+func TestSettingsFirewallEdits(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	app.Config.App.Separated = true
+	const draft = "name=changed&protocol=tcp&port=18443&source=192.0.2.0/24&action=allow&status=notactive"
+	post := func(path, fields string) { request(admin, "POST", "/settings/firewall"+path, fields, 302) }
+	post("", draft)
+	rules, err := app.Repos.Firewalls.List()
+	if err != nil || len(rules) != 1 {
+		t.Fatal("missing draft", err)
+	}
+	path := fmt.Sprintf("/%d", rules[0].ID)
+	post(path, strings.Replace(draft, "notactive", "active", 1))
+	post(path, strings.Replace(draft, "changed", "18443%2Ftcp", 1)+"&description=Detected+from+host+UFW")
+	saved, err := app.Repos.Firewalls.Find(rules[0].ID)
+	if err != nil || saved.Enabled || saved.Name != "changed" {
+		t.Fatal("failed activation or reserved name changed draft", err)
+	}
+	post(path, strings.Replace(draft, "changed", "edited", 1))
+	saved, err = app.Repos.Firewalls.Find(rules[0].ID)
+	if err != nil || saved.Enabled || saved.Name != "edited" || saved.CreatedAt.IsZero() {
+		t.Fatal("draft edit failed", err)
+	}
+	post(path+"/delete", "")
+	if err := app.Repos.Firewalls.Update(saved); err == nil {
+		t.Fatal("stale update recreated deleted rule")
+	}
+	post(path+"/delete", "")
+	if page := request(admin, "GET", "/settings?tab=firewall", "", 200); !strings.Contains(page, "firewall rule not found") {
+		t.Fatal("missing rule reported as deleted")
+	}
+	for _, imported := range []models.PanelFirewallRule{
+		{Name: "18443/tcp (v6)", Port: "18443", Protocol: "tcp", Enabled: true, Description: "Detected from host UFW"},
+		{Name: "18443/tcp", Port: "18443", Protocol: "tcp", Description: "Detected from host firewalld ports"},
+		{Name: "http", Port: "http", Protocol: "service", Description: "Detected from host firewalld services"},
+		{Name: "-A INPUT -p tcp", Protocol: "tcp", Description: "Detected from host iptables INPUT chain"},
+	} {
+		if err := app.Repos.Firewalls.Create(&imported); err != nil {
+			t.Fatal(err)
+		}
+		path = fmt.Sprintf("/%d", imported.ID)
+		post(path, draft)
+		post(path+"/delete", "")
+		if got, err := app.Repos.Firewalls.Find(imported.ID); err != nil || got.Name != imported.Name {
+			t.Fatal("edited imported host rule", err)
+		}
+	}
+	// No sites or managed rules exist in this dry-run panel. The worker
+	// rejects all host changes, including attempts to alter external rules.
+	if _, err := app.ReconcileService.Run(t.Context(), nil, ""); err != nil {
+		t.Fatal("reconcile attempted to apply a host snapshot", err)
+	}
+	if _, err := app.HostLifecycle.TeardownManaged(t.Context(), nil, ""); err != nil {
+		t.Fatal("teardown attempted to delete a host rule", err)
+	}
+}
+
+func TestSettingsPortLookupFailure(t *testing.T) {
+	app := testPanel(t, false)
+	if err := app.DB.Migrator().DropTable(&models.Website{}); err != nil {
+		t.Fatal(err)
+	}
+	view := services.NewPortInfoService(app.Config, app.Repos.GoApps, nil).View(t.Context(), "3000")
+	if !view.Unavailable || !view.Check.Checked || view.Check.Available || !strings.Contains(view.Check.Message, "unknown") {
+		t.Fatal(view)
+	}
+}
+
+func TestSettingsRollback(t *testing.T) {
+	app := testPanel(t, false)
+	if err := app.DB.Exec(`CREATE TRIGGER settings_failure AFTER INSERT ON settings
+		WHEN NEW.key='panel_rate_limit_per_min' BEGIN SELECT RAISE(ABORT, 'test failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	err := app.Repos.Settings.SavePanelPolicy(map[string]string{"panel_rate_limit_per_min": "555", "panel_basic_auth_username": "changed"})
+	policy, readErr := app.Repos.Settings.PanelPolicy()
+	if err == nil || readErr != nil || policy["panel_basic_auth_username"] == "changed" || policy["panel_rate_limit_per_min"] == "555" {
+		t.Fatal("partial security update", err, readErr)
+	}
+}
+
 func TestOfflineHostingViews(t *testing.T) {
 	app := testPanelSecurity(t, false, true)
 	issue, request := panelRequests(t, app)
@@ -504,13 +837,92 @@ func TestOfflineHostingViews(t *testing.T) {
 	if err := app.DB.Model(&site).Update("site_user_id", owner.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	for name, path := range map[string]string{"access": utils.PlatformShowURL("website", site.ID) + "?tab=settings", "create": "/platforms/new", "services": "/settings?tab=services", "profile": "/profile", "security": "/settings?tab=security", "firewall": "/settings?tab=firewall", "site": utils.PlatformShowURL("website", site.ID) + "?tab=ssl", "operations": utils.PlatformShowURL("website", site.ID) + "?tab=operations"} {
+	for _, record := range []any{
+		&models.PlatformHealthCheck{WebsiteID: site.ID, Status: "warning", ServiceStatus: "unknown", SSLStatus: "unknown", DiskUsedPct: -1, Message: "HTTP check unavailable", CheckedAt: time.Now()},
+		&models.VarnishConfig{WebsiteID: site.ID, Enabled: true},
+		&models.SSLCertificate{Domain: site.Name, Issuer: "Imported", Status: "active"},
+		&models.DatabaseConnection{WebsiteID: &site.ID, Engine: "mariadb", Database: "studio_main", Username: "studio_owner", Host: "127.0.0.1", Port: 3306},
+		&models.DatabaseConnection{WebsiteID: &site.ID, Engine: "postgres", Database: "sample", Username: "reader", Host: "db.example.test", Port: 5432},
+		&models.RedisConnection{WebsiteID: &site.ID, Host: "localhost", Port: 6381},
+		&models.RedisConnection{WebsiteID: &site.ID, Host: "cache.example.test", Port: 6379},
+		&models.PlatformBackup{WebsiteID: site.ID, Status: "completed", FilePath: "studio.tar.gz", Kind: "manual", DataMAC: strings.Repeat("a", 64)},
+	} {
+		if err := app.DB.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := app.Platform.Services().Start(t.Context(), "varnish"); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"node", "go", "python", "php", "phpcustom", "pending"} {
+		name := kind + ".test"
+		linked := models.Website{Name: name, RootPath: "/home/deploycp-sites/" + name + "/htdocs", Domains: []models.WebsiteDomain{{Domain: name, Primary: true}}, Enabled: true, Type: "proxy", ShellRuntime: kind, ShellRuntimeVersion: map[string]string{"node": "node24.1.2", "python": "python3.14", "go": "go1.26.1"}[kind]}
+		switch kind {
+		case "php", "phpcustom":
+			linked.Type = "php"
+			linked.ShellRuntime = ""
+			linked.PHPVersion = "8.5"
+			if kind == "phpcustom" {
+				linked.PHPVersion = "7.3"
+				linked.PhpSettings = `{"memory_limit":"384M","max_execution_time":"90","max_input_time":"75","max_input_vars":"2500","post_max_size":"96M","upload_max_filesize":"80M"}`
+			}
+		case "pending":
+			linked.Type = "static"
+			linked.ShellRuntime = "python"
+			linked.ShellRuntimeVersion = "python3.14"
+		default:
+			linked.AppRuntime = kind
+			linked.ProcessManager = "systemd"
+			linked.ServiceName = "deploycp-" + kind
+			linked.Port = 18080
+			linked.Host = "127.0.0.1"
+		}
+		if err := app.DB.Create(&linked).Error; err != nil {
+			t.Fatal(err)
+		}
+		if kind == "node" {
+			if e := app.Repos.DeployConfigs.ReplaceKey(linked.ID, "", "fixture-public", "fixture-encrypted"); e != nil {
+				t.Fatal(e)
+			}
+		}
+		page := request(cookie, "GET", utils.PlatformShowURL("website", linked.ID)+"?tab=settings", "", 200)
+		if kind == "phpcustom" && (!strings.Contains(page, "PHP 7.3 unavailable") || !strings.Contains(page, `value="384M" selected`)) {
+			t.Fatal("saved PHP settings or unavailable version missing")
+		}
+		if kind == "node" && (strings.Contains(page, "fixture-encrypted") || !strings.Contains(page, `name="replace_public"`)) {
+			t.Fatal("unsafe or missing key controls")
+		}
+		if strings.Contains(page, `name="root_subpath"`) != (linked.Type == "php") || strings.Contains(page, ".deploycp/python-venv") || strings.Contains(page, "on-abnormal") || !strings.Contains(page, `value="2000"`) {
+			t.Fatalf("misleading managed controls for %s", kind)
+		}
+		if strings.Contains(page, `name="build_preset"`) != (kind == "go" || kind == "node") {
+			t.Fatalf("wrong build controls for %s", kind)
+		}
+		if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
+			if err := os.WriteFile(filepath.Join(dir, kind+".html"), []byte(page), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, rule := range []*models.PanelFirewallRule{
+		{Name: "Runtime staging", Protocol: "tcp", Port: "18443", Source: "192.0.2.1", Action: "allow", Enabled: false},
+		{Name: "Unverified", Protocol: "udp", Port: "18444", Source: "192.0.2.2", Action: "deny", Enabled: true},
+		{Name: "22/tcp", Protocol: "tcp", Port: "22", Description: "Detected from host UFW", Enabled: true},
+	} {
+		if err := app.Repos.Firewalls.Create(rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, path := range map[string]string{"general": "/settings?tab=general", "users": "/settings?tab=users", "events": "/settings?tab=events", "ports": "/settings?tab=ports", "access": utils.PlatformShowURL("website", site.ID) + "?tab=settings", "create": "/platforms/new", "services": "/settings?tab=services", "profile": "/profile", "security": "/settings?tab=security", "firewall": "/settings?tab=firewall", "site": utils.PlatformShowURL("website", site.ID) + "?tab=ssl", "operations": utils.PlatformShowURL("website", site.ID) + "?tab=operations"} {
 		page := request(cookie, "GET", path, "", 200)
 		if strings.Contains(page, "<script src=\"https:") || strings.Contains(page, "fonts.googleapis.com") {
 			t.Fatal("remote frontend asset", name)
 		}
 		if name == "access" && (!strings.Contains(page, "SSH access is disabled.") || strings.Contains(page, "SSH command copied") || strings.Contains(page, "Reset SSH Password")) {
 			t.Fatal("disabled owner offered an SSH command or reset")
+		}
+		if name == "site" && (!strings.Contains(page, "Manual replacement") || strings.Contains(page, "/ssl/1/renew") || !strings.Contains(page, "Traffic routing is unverified") || !strings.Contains(page, "This will replace any active certificate")) {
+			t.Fatalf("wrong cache or certificate actions")
 		}
 		if name == "site" && (!strings.Contains(page, "/manage/domain/2/delete") || strings.Contains(page, "name=\"deploy_command\"")) {
 			t.Fatal("managed alias or git control missing/misleading")
@@ -519,6 +931,10 @@ func TestOfflineHostingViews(t *testing.T) {
 			t.Fatal("static site offered a linked runtime restart")
 		}
 		if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
+			if name == "events" {
+				// Show the Linux installation path instead of the test runner's temporary directory.
+				page = strings.ReplaceAll(page, app.Config.Paths.LogRoot, "/var/log/deploycp")
+			}
 			if err := os.WriteFile(filepath.Join(dir, name+".html"), []byte(page), 0600); err != nil {
 				t.Fatal(err)
 			}

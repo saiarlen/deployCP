@@ -6,8 +6,11 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
+
+	"deploycp/internal/models"
 
 	"gorm.io/gorm"
 )
@@ -49,7 +52,21 @@ var unconfirmed = errors.New("operation status could not be saved. Check the res
 // Recover runs only under the cross-process operations lock. A surviving
 // installer can hold the same lock after the controller exits.
 func Recover(db *gorm.DB) error {
-	return db.Model(&Record{}).Where("state IN ?", []string{"queued", "running"}).Updates(map[string]any{"state": "interrupted", "detail": "Check the resource and run a repair preview before retrying."}).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		// Restores can also leave a safety backup in progress.
+		var sites []uint
+		if err := tx.Model(&Record{}).Where("state = ? AND resource_id > 0 AND kind IN ?", "running", []string{"site.backup", "site.restore"}).Pluck("resource_id", &sites).Error; err != nil {
+			return err
+		}
+		if len(sites) > 0 {
+			if err := tx.Model(&models.PlatformBackup{}).Where("website_id IN ? AND status = ?", sites, "running").Update("status", "interrupted").Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&Record{}).Where("state IN ?", []string{"queued", "running"}).Updates(map[string]any{
+			"state": "interrupted", "detail": "Check the resource and run a repair preview before retrying.",
+		}).Error
+	})
 }
 
 func (s Scope) enqueue(kind string, limit time.Duration) (task, error) {
@@ -63,13 +80,31 @@ func (s Scope) enqueue(kind string, limit time.Duration) (task, error) {
 	return task{s, r.ID, limit}, nil
 }
 
-func (t task) transition(from, to string) error {
+// Only these fixed recovery instructions may cross from a failed worker
+// into the jobs feed. Never record a wrapped command error or database dump.
+type RestoreFailure struct {
+	SafetyID   uint
+	Incomplete bool
+}
+
+func (r RestoreFailure) Error() string {
+	if r.Incomplete {
+		return fmt.Sprintf("Data rollback was incomplete. Keep writes paused and review safety backup #%d.", r.SafetyID)
+	}
+	return fmt.Sprintf("Previous data from safety backup #%d was reapplied. Verify the site before resuming writes.", r.SafetyID)
+}
+
+func (t task) transition(from, to string, cause error) error {
 	fields := map[string]any{"state": to}
 	switch to {
 	case "failed":
 		fields["detail"] = "Check the last stage and verify the resource before retrying."
 	case "timeout":
 		fields["detail"] = "Timed out. Verify service and operation status before retrying."
+	}
+	var recovery RestoreFailure
+	if errors.As(cause, &recovery) {
+		fields["detail"] = recovery.Error()
 	}
 	res := t.DB.Model(&Record{}).Where("id=? AND state=?", t.id, from).Updates(fields)
 	if res.Error != nil || res.RowsAffected != 1 {
@@ -79,7 +114,7 @@ func (t task) transition(from, to string) error {
 }
 
 func (t task) execute(parent context.Context, work func(context.Context) error) (err error) {
-	if err = t.transition("queued", "running"); err != nil {
+	if err = t.transition("queued", "running", nil); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(parent, activeKey{}, t), t.limit)
@@ -98,7 +133,7 @@ func (t task) execute(parent context.Context, work func(context.Context) error) 
 				err = context.DeadlineExceeded
 			}
 		}
-		if e := t.transition("running", state); e != nil {
+		if e := t.transition("running", state, err); e != nil {
 			err = errors.Join(err, unconfirmed)
 		}
 	}()

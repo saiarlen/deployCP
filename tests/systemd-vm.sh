@@ -581,7 +581,7 @@ check_separate_ops() {
       MYSQL_PWD=Next-1345 mariadb -h127.0.0.1 -u"$name" "$name" -e 'CREATE TABLE witness(n int)'
     fi
     page /profile
-    submit "$base/database/$dbid/delete" "$ref#databases"
+    submit "$base/database/$dbid/delete" "$ref#databases" --data-urlencode "confirm_database=$name"
     [[ $(sql "SELECT COUNT(*) FROM database_connections WHERE id=$dbid") == 0 ]]
     [[ ! -e /var/lib/deploycp/registry/db-$engine-$name ]]
     echo "PASS $engine provision, rotate password, write and remove"

@@ -3,12 +3,14 @@ package services
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,11 +53,14 @@ func (s *FirewallService) ApplyRule(ctx context.Context, rule *models.PanelFirew
 	if err := validateFirewallRule(rule); err != nil {
 		return err
 	}
+	if s.cfg != nil && s.cfg.App.Separated {
+		if err := managedRuleError(*rule); err != nil {
+			return err
+		}
+		return s.separatedFirewall(ctx, "ufw-add", rule)
+	}
 	if !rule.Enabled {
 		return nil
-	}
-	if s.cfg != nil && s.cfg.App.Separated {
-		return separatedFirewall(ctx, "ufw-add", rule)
 	}
 	if s.ruleDeniesActiveSSH(ctx, rule, ip) {
 		return fmt.Errorf("refusing to add firewall rule that blocks the active SSH port")
@@ -76,8 +81,11 @@ func (s *FirewallService) DeleteRule(ctx context.Context, rule *models.PanelFire
 	if rule == nil {
 		return fmt.Errorf("firewall rule is required")
 	}
+	if !rule.Enabled {
+		return nil
+	}
 	if s.cfg != nil && s.cfg.App.Separated {
-		return separatedFirewall(ctx, "ufw-delete", rule)
+		return s.separatedFirewall(ctx, "ufw-delete", rule)
 	}
 	if s.ruleAllowsActiveSSH(ctx, rule, ip) {
 		return fmt.Errorf("refusing to delete firewall rule that allows the active SSH port")
@@ -105,14 +113,23 @@ func (s *FirewallService) ReplaceRule(ctx context.Context, existing, next *model
 		return err
 	}
 	if s.cfg != nil && s.cfg.App.Separated {
-		if sameFirewallHostEffect(existing, next) {
-			return nil
-		}
-		if err := separatedFirewall(ctx, "ufw-delete", existing); err != nil {
+		if err := managedRuleError(*next); err != nil {
 			return err
 		}
-		if err := separatedFirewall(ctx, "ufw-add", next); err != nil {
-			if restore := separatedFirewall(context.Background(), "ufw-add", existing); restore != nil {
+		if sameFirewallHostEffect(existing, next) {
+			if existing.Enabled {
+				status, err := s.managedStatus(ctx)
+				if err != nil || !slices.Contains(status.Managed, workerRule(*existing)) {
+					return fmt.Errorf("this UFW rule could not be verified as managed by DeployCP")
+				}
+			}
+			return nil
+		}
+		if err := s.separatedFirewall(ctx, "ufw-delete", existing); err != nil {
+			return err
+		}
+		if err := s.separatedFirewall(ctx, "ufw-add", next); err != nil {
+			if restore := s.separatedFirewall(context.Background(), "ufw-add", existing); restore != nil {
 				return fmt.Errorf("firewall change and restoration failed: %w", restore)
 			}
 			return err
@@ -287,12 +304,64 @@ func (s *FirewallService) deleteRuleUnchecked(ctx context.Context, rule *models.
 	}
 }
 
+func (s *FirewallService) managedStatus(ctx context.Context) (hostops.FirewallStatus, error) {
+	var status hostops.FirewallStatus
+	if s == nil || s.cfg == nil || s.cfg.Features.PlatformMode == "dryrun" {
+		return status, fmt.Errorf("UFW status unavailable")
+	}
+	raw, err := hostops.Call(ctx, hostops.Request{Operation: "ufw-status", Firewall: &hostops.FirewallRule{}}, nil)
+	if err != nil || json.Unmarshal([]byte(raw), &status) != nil ||
+		(!strings.HasPrefix(status.Report, "Status: active") && !strings.HasPrefix(status.Report, "Status: inactive")) {
+		return hostops.FirewallStatus{}, fmt.Errorf("UFW status unavailable")
+	}
+	return status, nil
+}
+
+// Older panels copied external firewall rules into SQLite. These are snapshots,
+// never instructions to recreate or alter a host rule.
+func ImportedFirewallRule(rule models.PanelFirewallRule) bool {
+	switch rule.Description {
+	case "Detected from host UFW", "Detected from host firewalld ports":
+		name := strings.TrimSpace(strings.TrimSuffix(rule.Name, "(v6)"))
+		return rule.Name == rule.Port || strings.EqualFold(name, rule.Port+"/"+rule.Protocol)
+	case "Detected from host firewalld services":
+		return rule.Name == rule.Port && rule.Protocol == "service"
+	case "Detected from host iptables INPUT chain":
+		return strings.HasPrefix(rule.Name, "-A INPUT ")
+	}
+	return false
+}
+
+func workerRule(rule models.PanelFirewallRule) hostops.FirewallRule {
+	return hostops.FirewallRule{Action: rule.Action, Protocol: rule.Protocol, Port: rule.Port, Source: rule.Source}
+}
+
+func managedRuleError(rule models.PanelFirewallRule) error {
+	request := workerRule(rule)
+	if (hostops.Request{Operation: "ufw-add", Firewall: &request}).Check() != nil {
+		return fmt.Errorf("choose TCP or UDP, one port from 1024 to 65535 except 2024, and a specific IPv4 address or network")
+	}
+	return nil
+}
+
+func (s *FirewallService) ReadOnlyRules(ctx context.Context, rules []models.PanelFirewallRule) (string, map[uint]bool, error) {
+	status, err := s.managedStatus(ctx)
+	locked := make(map[uint]bool)
+	for _, rule := range rules {
+		if rule.Enabled && !slices.Contains(status.Managed, workerRule(rule)) {
+			locked[rule.ID] = true
+		}
+	}
+	return status.Report, locked, err
+}
+
 func (s *FirewallService) HostStatus(ctx context.Context) (string, bool, []models.PanelFirewallRule, error) {
 	if s == nil || s.cfg == nil || s.cfg.Features.PlatformMode == "dryrun" {
 		return "", false, nil, nil
 	}
 	if s.cfg.App.Separated {
-		return s.ufwStatus(ctx)
+		status, err := s.managedStatus(ctx)
+		return "ufw", strings.HasPrefix(status.Report, "Status: active"), nil, err
 	}
 	switch backend := s.detectBackend(); backend {
 	case "ufw":
@@ -307,15 +376,8 @@ func (s *FirewallService) HostStatus(ctx context.Context) (string, bool, []model
 }
 
 func (s *FirewallService) ufwStatus(ctx context.Context) (string, bool, []models.PanelFirewallRule, error) {
-	var combined string
-	var err error
-	if s.cfg.App.Separated {
-		combined, err = hostops.Call(ctx, hostops.Request{Operation: "ufw-status", Firewall: &hostops.FirewallRule{}}, nil)
-	} else {
-		res, runErr := s.runner.Run(ctx, system.CommandRequest{Binary: s.cfg.Paths.UFWBinary, Args: []string{"status"}, Timeout: 8 * time.Second})
-		combined = strings.TrimSpace(res.Stdout + "\n" + res.Stderr)
-		err = runErr
-	}
+	res, err := s.runner.Run(ctx, system.CommandRequest{Binary: s.cfg.Paths.UFWBinary, Args: []string{"status"}, Timeout: 8 * time.Second})
+	combined := strings.TrimSpace(res.Stdout + "\n" + res.Stderr)
 	if err != nil && !strings.Contains(strings.ToLower(combined), "inactive") {
 		return "ufw", false, nil, err
 	}
@@ -825,10 +887,16 @@ func addPort(ports map[string]struct{}, value string) {
 	ports[strconv.Itoa(port)] = struct{}{}
 }
 
-func separatedFirewall(ctx context.Context, op string, rule *models.PanelFirewallRule) error {
+func (s *FirewallService) separatedFirewall(ctx context.Context, op string, rule *models.PanelFirewallRule) error {
 	if !rule.Enabled {
 		return nil
 	}
-	_, err := hostops.Call(ctx, hostops.Request{Operation: op, Firewall: &hostops.FirewallRule{Action: rule.Action, Protocol: rule.Protocol, Port: rule.Port, Source: rule.Source}}, nil)
-	return err
+	if s.cfg.Features.PlatformMode == "dryrun" {
+		return fmt.Errorf("UFW changes are unavailable in dry-run mode")
+	}
+	request := workerRule(*rule)
+	if _, err := hostops.Call(ctx, hostops.Request{Operation: op, Firewall: &request}, nil); err != nil {
+		return fmt.Errorf("UFW refused the change. Check UFW availability, rule ownership, SSH ports and active TCP listeners")
+	}
+	return nil
 }

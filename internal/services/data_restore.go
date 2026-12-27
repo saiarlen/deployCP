@@ -108,6 +108,7 @@ func planDataRestore(ref hostops.SiteRef, secret string, dbs []models.DatabaseCo
 }
 
 type dataStage struct {
+	backupID  uint
 	documents bool
 	manifest  platformBackupManifest
 	paths     map[string]string
@@ -170,7 +171,7 @@ func (p restorePlan) stage(file io.ReadSeeker, backup *models.PlatformBackup, se
 	if err = authenticateBackup(file, backup, secret); err != nil {
 		return nil, err
 	}
-	stage := &dataStage{dir: dir, paths: map[string]string{}, documents: docs != nil}
+	stage := &dataStage{backupID: backup.ID, dir: dir, paths: map[string]string{}, documents: docs != nil}
 	for _, t := range p.targets {
 		stage.paths[t.member] = ""
 	}
@@ -296,7 +297,7 @@ func (s *PlatformOpsService) restoreManagedData(ctx context.Context, ref hostops
 	audit := map[string]any{"backup_id": b.ID, "safety_backup_id": safety.ID, "scope": scope, "success": err == nil}
 	s.audit.Record(actor, "platform.backup.restore", "website", fmt.Sprint(ref.ID), ip, audit)
 	if err != nil {
-		return fmt.Errorf("%w. Safety backup #%d", err, safety.ID)
+		return fmt.Errorf("restore failed. %w", err)
 	}
 	return nil
 }
@@ -332,10 +333,7 @@ func (p restorePlan) apply(ctx context.Context, next, old *dataStage, docs *os.F
 			failed = true
 		}
 	}
-	if failed {
-		return errors.New("restore failed and data rollback was incomplete. Stop writes and review the safety backup")
-	}
-	return errors.New("restore failed. The previous data dumps were reapplied. Verify the app before resuming writes")
+	return jobs.RestoreFailure{SafetyID: old.backupID, Incomplete: failed}
 }
 
 func importTarget(ctx context.Context, t hostops.DataTarget, path string) error {

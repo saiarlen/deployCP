@@ -10,12 +10,32 @@ const assets = path.resolve(process.env.DEPLOYCP_TEST_ASSETS || path.join(__dirn
 const cases = [
   ["create", "", "Deploy New Platform"],
   ["services", "services", "Managed System Services"],
+  ["general", "general", "Panel Identity"],
+  ["users", "users", "Manage Users"],
+  ["events", "events", "Panel Access Logs"],
+  ["ports", "ports", "Runtime Usage"],
   ["security", "security", "Database tools"],
   ["firewall", "firewall", "Sync SSH ports"],
   ["enroll", "", "Two-factor authentication required"],
   ["profile", "", "Active sessions"],
   ["access", "settings", "Primary Access"],
   ["site", "ssl", "Domain aliases"],
+  ["site", "security", "Maintenance Access"],
+  ["site", "varnish", "Purge Cache"],
+  ["site", "vhost", "Nginx Vhost Configuration"],
+  ["site", "databases", "Redis"],
+  ["site", "ssh", "FTP Users"],
+  ["site", "file-manager", "#fm-btn-upload"],
+  ["site", "cron-jobs", "Scheduled Jobs"],
+  ["site", "logs", "#log-viewer"],
+  ["node", "settings", "Tuning"],
+  ["node", "operations", "Git Deploy"],
+  ["go", "operations", "Git Deploy"],
+  ["php", "settings", "PHP Runtime"],
+  ["phpcustom", "settings", "PHP Runtime"],
+  ["phpcustom", "varnish", "Purge Cache"],
+  ["python", "settings", "Python environment"],
+  ["pending", "settings", "Runtime Setup"],
   ["operations", "operations", "Backups"],
 ];
 
@@ -23,13 +43,96 @@ async function check(browser, width) {
   const page = await browser.newPage({viewport: {width, height: 860}, offline: true});
   const failures = [];
   page.on("pageerror", error => failures.push(error.message));
-  let current, attempts = 0;
+  let fileRequests = [], certificatePosts = 0;
+  const backupPosts = [], sqlPosts = [], edits = [];
+  const quoted = 'draft "A" <b>v1.txt';
+  let testFolders = false, slowFolder;
+  const replacements = [];
+  let current, attempts = 0, logLists = 0;
+  const accessLine = '  127.0.0.1 "GET /path?a=1&b=2 HTTP/1.1" 200 54 <em>literal</em>  ';
   await page.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== "http://deploycp.invalid") {
       failures.push("Unexpected remote origin " + url.origin);
       return route.abort();
+    }
+    if (url.pathname.endsWith('/elfinder')) {
+      if (req.headers()['content-type'].startsWith('multipart/form-data')) {
+        const body = req.postDataBuffer();
+        assert(body.length < 1024 * 1024);
+        const fields = body.subarray(0, 1100).toString();
+        if (fields.includes('filename="draft.txt"')) {
+          const replace = /name="overwrite"\r\n\r\n1/.test(fields);
+          const offset = Number(fields.match(/name="offset"\r\n\r\n(\d+)/)?.[1] || 0);
+          replacements.push([offset,replace]);
+          if (testFolders) assert.match(fields, /name="target"\r\n\r\nfast\r\n/);
+          if (!replace) return route.fulfill({json:{conflict:true,error:'File exists'}});
+          if (fields.includes('upload-chunk') && !offset) return route.fulfill({json:{next:786432}});
+          if (testFolders) return route.fulfill({json:{error:'Write failed'}});
+          return route.fulfill({json:{added:[{name:'draft.txt'}]}});
+        }
+        assert.match(fields, /upload-chunk/);
+        const offset = Number(fields.match(/name="offset"\r\n\r\n(\d+)/)[1]);
+        fileRequests.push(offset);
+        return route.fulfill({json:offset === 5 * 768 * 1024 ? {added:[{name:'test.bin'}]} : {next:offset+768*1024}});
+      }
+      const body = new URLSearchParams(req.postData());
+      const cmd = body.get('cmd');
+      fileRequests.push(cmd);
+      if (cmd === 'rename' || cmd === 'mkfile') return route.fulfill({json:{error:'That name is already in use. Choose another name.'}});
+      if (cmd === 'rm') return route.fulfill({json:{removed:[],error:'Deletion stopped. Check the remaining items and folder permissions.'}});
+      if (cmd === 'chmod') return route.fulfill({json:{changed:[]}});
+      if (cmd === 'open' && testFolders) {
+        const folder = body.get('target');
+        if (folder === 'slow') { slowFolder = route; return; }
+        if (folder === 'fast') return route.fulfill({json:{cwd:{hash:'fast'},options:{path:'/fast'},
+          files:[{name:quoted,hash:'quoted',mime:'text/plain'}]}});
+        return route.fulfill({json:{cwd:{hash:'l1_Lw'},options:{path:'/'},
+          files:['fast','slow'].map(name=>({name,hash:name,mime:'directory'}))}});
+      }
+      if (cmd === 'get') return route.fulfill({json:{content:'\ufefforiginal', revision:'r1'}});
+      if (cmd === 'put') {
+        assert.equal(body.get('revision'),edits.length < 2 ? 'r1' : 'r2');
+        edits.push(body.get('content'));
+        return route.fulfill({json:edits.length === 1 ? {error:'File changed on disk. Copy your edits and reopen the file to compare.'} :
+          {revision:'r2',changed:[{name:'draft.txt'}]}});
+      }
+      return route.fulfill({json:{cwd:{name:'Root',hash:'l1_Lw'},files:cmd === 'open' ?
+        [{name:'draft.txt',hash:'draft',mime:'text/plain',size:8,phash:'l1_Lw'}] : []}});
+    }
+    if (req.method() === 'POST' && url.pathname.endsWith('/ssl/self-signed')) {
+      certificatePosts++;
+      return route.fulfill({status:204});
+    }
+    if (/\/database\/\d+\/delete$/.test(url.pathname)) {
+      sqlPosts.push(new URLSearchParams(req.postData()).get('confirm_database'));
+      return route.fulfill({status:204});
+    }
+    if (/\/ops\/(backup|restore)$/.test(url.pathname)) {
+      const body = new URLSearchParams(req.postData());
+      assert.equal(req.headers().prefer,'respond-async');
+      assert(body.get('_csrf'));
+      backupPosts.push([body.get('scope'),body.get('confirm_data'),body.get('backup_id')]);
+      return route.fulfill({status:202,json:{job:backupPosts.length}});
+    }
+    if (url.pathname === '/settings/jobs' && current === 'operations') {
+      return route.fulfill({json:[{id:1,kind:'site.backup',state:'complete'},
+        {id:2,kind:'site.restore',state:'failed',stage:'safety backup'},
+        {id:3,kind:'site.restore',state:'complete'},
+        {id:4,kind:'site.restore',state:'failed',stage:'recovering previous data',
+          detail:'Data rollback was incomplete. Keep writes paused and review safety backup #73.'}]});
+    }
+    if (url.pathname.endsWith('/deploy-config')) {
+      const body = new URLSearchParams(req.postData());
+      if (body.get('deploy_config_action') !== 'save_deploy') return route.fulfill({status:204});
+      assert.equal(req.headers().prefer, 'respond-async');
+      assert(body.get('_csrf') && body.get('build_preset'));
+      assert(!body.has('deploy_key_private'));
+      return route.fulfill({status:202,json:{job:72}});
+    }
+    if (url.pathname === '/settings/jobs' && ['go','node'].includes(current)) {
+      return route.fulfill({json:[{id:72,kind:'git.deploy',state:current === 'go' ? 'complete' : 'failed'}]});
     }
     if (url.pathname === "/platforms" && req.method() === "POST") {
       const data = new URLSearchParams(req.postData());
@@ -45,6 +148,15 @@ async function check(browser, width) {
     }
     if (url.pathname.startsWith("/settings/runtime-versions/")) {
       return route.fulfill({status: 400, json: {ok:false, error:"Fixture request refused"}});
+    }
+    if (url.pathname.endsWith('/log-files')) {
+      if (++logLists === 1) return route.fulfill({status:503,json:{error:'fixture unavailable'}});
+      const files = [{name:'runtime-info.json',type:'runtime'}];
+      if (logLists >= 3) files.unshift({name:'logs/worker.log',type:'custom'});
+      return route.fulfill({json:{files}});
+    }
+    if (url.pathname.endsWith('/log-content')) {
+      return route.fulfill({json:{content:url.searchParams.get('lines') === '100' ? accessLine : 'fixture <em>literal</em> log'}});
     }
     if (req.resourceType() === "document") {
       const file = path.join(fixtures, current + ".html");
@@ -70,14 +182,170 @@ async function check(browser, width) {
   });
   for (const [view, tab, label] of cases) {
     current = view;
+    fileRequests = [];
     await page.goto("http://deploycp.invalid/" + view + "?tab=" + tab);
     if (tab) {
       const active = page.locator(".manage-tab-active, .settings-tab-active").first();
       assert.equal(await active.getAttribute("data-tab"), tab);
     }
-    const heading = page.getByText(label, {exact: true}).first();
+    console.log("Checking",view,tab,width);
+    const heading = label.startsWith("#") ? page.locator(label) : page.getByText(label, {exact: true}).first();
     await heading.waitFor({state: "visible", timeout: 5000});
     await heading.evaluate(el => el.scrollIntoView({block:"center"}));
+    if (view === "site" && tab !== "file-manager") assert.deepEqual(fileRequests,[]);
+    if (tab === "file-manager") {
+      await page.waitForFunction(() => document.querySelector("#fm-btn-upload") !== null);
+      await page.locator('#fm-btn-upload').click();
+      await page.locator('#fm-upload-input').setInputFiles({name:'test.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(4194305)});
+      await page.locator('#fm-upload-start').click();
+      await page.locator('#fm-upload-start').waitFor({state:'hidden', timeout:6000});
+      assert.deepEqual(fileRequests.slice(0,8),['open','tree',0,786432,1572864,2359296,3145728,3932160]);
+      const queue = async size => {
+        await page.click('#fm-btn-upload');
+        await page.locator('#fm-upload-input').setInputFiles({name:'draft.txt',mimeType:'text/plain',buffer:Buffer.alloc(size)});
+      };
+      await queue(10);
+      await page.click('#fm-upload-cancel');
+      await page.click('#fm-btn-upload');
+      assert.equal(await page.locator('.fm-upload-item').count(),0);
+      await page.click('#fm-upload-cancel');
+      for (const accept of [false,true]) {
+        await queue(accept ? 800000 : 10);
+        const prompt = page.waitForEvent('dialog',{timeout:4000});
+        const start = page.click('#fm-upload-start');
+        const dialog = await prompt;
+        assert.match(dialog.message(),/Replace .*draft.txt/);
+        if (accept) await dialog.accept(); else await dialog.dismiss();
+        await start;
+        await page.locator('#fm-upload-start').waitFor({state:'hidden',timeout:4000});
+      }
+      assert.deepEqual(replacements,[[0,false],[0,false],[0,true],[786432,true]]);
+      await page.click('.fm-action-edit',{timeout:4500});
+      await page.waitForFunction(() => window.monaco?.editor?.getEditors().length === 1,null,{timeout:6000});
+      const status = page.locator('#fm-editor-status');
+      const edit = text => page.evaluate(value => monaco.editor.getEditors()[0].setValue(value),text);
+      await edit('é'.repeat(131073));
+      await page.click('#fm-editor-save');
+      assert.match(await status.innerText(), /256 KiB/);
+      assert.equal(edits.length,0);
+      await edit('\ufeffchanged');
+      await page.click('#fm-editor-save');
+      await status.filter({hasText:'Save failed'}).waitFor({timeout:3000});
+      await page.screenshot({path:path.join(fixtures,'editor'+width+'.png'),animations:'disabled'});
+      let prompted = false;
+      page.once('dialog', async dialog => { prompted = true; await dialog.dismiss(); });
+      await page.keyboard.press('Escape');
+      assert(prompted && await status.isVisible());
+      await page.click('#fm-editor-save');
+      await status.filter({hasText:'Editor limit'}).waitFor({timeout:3000});
+      await page.evaluate(() => monaco.editor.getEditors()[0].trigger('keyboard','type',{text:'!'}));
+      await page.click('#fm-editor-save');
+      await status.filter({hasText:'Editor limit'}).waitFor({timeout:3000});
+      assert.deepEqual(edits,['\ufeffchanged','\ufeffchanged','\ufeff!changed']);
+      await page.click('#fm-editor-close');
+      assert(await status.isHidden());
+      await page.locator('.notyf__toast').last().waitFor({state:'hidden',timeout:5000});
+      const input = page.locator('.fm-rename-input');
+      const startRename = async () => {
+        await page.click('.fm-action-rename');
+        await input.fill('taken.txt');
+      };
+      await startRename();
+      await input.press('Escape');
+      assert(!fileRequests.includes('rename'));
+      await startRename();
+      await input.press('Enter');
+      await page.locator('.fm-file-name').click();
+      const collision = page.locator('.notyf__message').filter({hasText:'already in use'});
+      await collision.first().waitFor({timeout:3000});
+      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      assert.equal(fileRequests.filter(cmd => cmd === 'rename').length, 1);
+      assert.equal(await page.innerText('.fm-file-name span'), 'draft.txt');
+      await page.screenshot({path:path.join(fixtures,'rename'+width+'.png'),animations:'disabled'});
+      await startRename();
+      await input.blur();
+      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      assert.equal(fileRequests.filter(cmd => cmd === 'rename').length, 2);
+      await page.click('#fm-btn-newfile');
+      await page.fill('#fm-create-name','draft.txt');
+      await page.click('#fm-modal-confirm');
+      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      assert(fileRequests.includes('mkfile'));
+      assert.equal(await page.inputValue('#fm-create-name'),'draft.txt');
+      assert(await page.locator('#fm-create-name').isVisible());
+      await page.click('#fm-modal-cancel');
+      const opens = fileRequests.filter(cmd => cmd === 'open').length;
+      await page.click('.fm-action-delete');
+      await page.click('#fm-modal-confirm');
+      await page.locator('.notyf__message').filter({hasText:'Deletion stopped'}).waitFor({timeout:3000});
+      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      assert.equal(fileRequests.filter(cmd => cmd === 'open').length,opens+1);
+      assert.equal(await page.innerText('.fm-file-name span'),'draft.txt');
+      assert.equal(await page.locator('.notyf__message').filter({hasText:'Item deleted'}).count(),0);
+
+      // Deliberately return the earlier folder after the new one.
+      testFolders = true;
+      await page.click('#fm-btn-refresh');
+      const row = name => page.locator('.fm-file-row').filter({hasText:name});
+      const request = page.waitForRequest(req => req.postData()?.includes('target=slow'));
+      await row('slow').dblclick();
+      await request;
+      assert(await page.locator('#fm-btn-upload').isDisabled());
+      await row('fast').dblclick();
+      await row(quoted).waitFor({timeout:3000});
+      await slowFolder.fulfill({json:{cwd:{hash:'slow'},options:{path:'/slow'},files:[]}});
+      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      assert.equal(await page.innerText('.fm-file-name span'),quoted);
+      // A failed replacement must stop the busy state and ask again on retry.
+      await queue(800000);
+      for (const retry of [false,true]) {
+        const prompt = page.waitForEvent('dialog',{timeout:4000});
+        const start = page.click('#fm-upload-start');
+        const dialog = await prompt;
+        assert.match(dialog.message(),/\/fast\/draft\.txt/);
+        if (retry) await dialog.dismiss(); else await dialog.accept();
+        await start;
+        if (!retry) {
+          await page.locator('.fm-upload-meta').filter({hasText:'Write failed'}).waitFor({timeout:3000});
+          assert.doesNotMatch(await page.innerText('#fm-statusbar'),/Uploading/);
+          assert.equal(await page.locator('.fm-upload-bar span').evaluate(el => el.style.width),'0%');
+        }
+      }
+      await page.locator('#fm-upload-start').waitFor({state:'hidden',timeout:4000});
+      assert.deepEqual(replacements.slice(4),[[0,false],[0,true],[786432,true],[0,false]]);
+      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      const menu = async action => {
+        if (action === 'Compress') {
+          const {width, height} = page.viewportSize();
+          await row(quoted).evaluate(el => el.dispatchEvent(new MouseEvent('contextmenu', {
+            bubbles: true, cancelable: true, button: 2, clientX: innerWidth - 1, clientY: innerHeight - 1
+          })));
+          const box = await page.locator('#fm-context').boundingBox();
+          assert(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height,
+            'File menu exceeds the viewport: ' + JSON.stringify(box));
+        } else {
+          await row(quoted).click({button:'right'});
+        }
+        await page.locator('#fm-context').getByText(action,{exact:true}).click({timeout:3000});
+      };
+      await menu('Compress');
+      assert.equal(await page.inputValue('#fm-archive-name'),quoted+'.zip');
+      await page.click('#fm-modal-cancel');
+      await menu('Copy');
+      await page.locator('.notyf__message').filter({hasText:'Copied '+quoted}).waitFor({timeout:3000});
+      await menu('Change Permissions');
+      await page.click('#fm-modal-confirm');
+      await page.locator('.notyf__message').filter({hasText:'Could not verify'}).waitFor({timeout:3000});
+      assert(await page.locator('#fm-perm-mode').isVisible());
+      await page.click('#fm-modal-cancel');
+    }
+    if (tab === "ssl") {
+      await page.locator('form[action$="/self-signed"] button').click();
+      await page.locator('#confirm-modal-message').waitFor({state:'visible', timeout:3000});
+      assert.match(await page.innerText('#confirm-modal-message'),/replace any active certificate/);
+      await page.locator('button[data-confirm-cancel]:visible').first().click();
+      assert.equal(certificatePosts,0);
+    }
     if (view === "enroll") {
       assert.equal(await page.locator("script, a").count(), 0);
       assert.equal(await page.getByText("Sign out", {exact:true}).evaluate(el => el.form.getAttribute("action")), "/logout");
@@ -109,7 +377,127 @@ async function check(browser, width) {
       assert(await page.locator(".pw-submit-btn").isEnabled());
       assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
     }
-    await page.screenshot({path: path.join(fixtures, view + width + ".png"), animations: "disabled"});
+    await page.screenshot({path: path.join(fixtures, view + (["node", "site"].includes(view) ? tab : "") + width + ".png"), animations: "disabled"});
+    if (view === "node" && tab === "settings") {
+      assert.equal(await page.locator('#runtime-settings-form [name=runtime_version]').count(),0);
+      assert(await page.locator('[name=runtime_apply]').first().isDisabled());
+      await page.selectOption('#rt-pm','pm2');
+      assert(await page.locator('[name=workers]').isDisabled());
+      await page.selectOption('[name=exec_mode]', 'cluster');
+      assert(await page.locator('[name=workers]').isEnabled());
+      assert.equal(await page.locator('[name=workers]').getAttribute('max'), '256');
+    }
+    if (view === 'pending') assert.deepEqual(await page.locator('#ca-pm option').allTextContents(), ['systemd','gunicorn','uwsgi']);
+    if ((view === "node" || view === "go") && tab === "operations") {
+      assert.equal(await page.locator('[name=restart_after_deploy]').isChecked(),false);
+      assert(await page.locator('[name=build_subdir]').isDisabled());
+      await page.selectOption('[name=build_preset]', view === 'go' ? 'go-build' : 'npm-ci-build');
+      assert(await page.locator('[name=build_subdir]').isEnabled());
+      await page.selectOption('[name=build_preset]', view === 'go' ? 'go-test-build' : 'npm-ci-test-build');
+      if (view === 'node') {
+        await page.locator('[name=deploy_key_action][value=generate]').click();
+        await page.locator('#confirm-modal-message').waitFor({state:'visible',timeout:3000});
+        assert.match(await page.innerText('#confirm-modal-message'), /Replace this site/);
+        await page.locator('button[data-confirm-cancel]:visible').first().click();
+        assert.equal(await page.inputValue('[name=replace_public]'),'fixture-public');
+      }
+      const remote = page.locator('[name=repo_url]');
+      await remote.fill('https://example.test/org/site.git');
+      await page.locator('[name=deploy_config_action]').click();
+      await page.locator('#git-result').waitFor({state:'visible',timeout:3000});
+      assert.match(await page.innerText('#git-progress'),view === 'go' ? /completed/ : /failed/);
+      if (view === 'node') {
+        await page.locator('#git-progress').evaluate(el => el.scrollIntoView({block:'center'}));
+        await page.screenshot({path:path.join(fixtures,'job'+width+'.png'),animations:'disabled'});
+      }
+      const posted = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/deploy-config'), {timeout:4000});
+      await remote.press('Enter');
+      const values = new URLSearchParams((await posted).postData());
+      assert.equal(values.get('repo_url'), 'https://example.test/org/site.git');
+      for (const key of ['key_only','deploy_key_action','deploy_config_action','deploy_key_private']) assert(!values.has(key));
+    }
+    if (tab === 'cron-jobs') {
+      assert(await page.getByText('No cron jobs configured').isVisible());
+      const form = page.locator('#cron-job-form');
+      await form.locator('[name=command]').fill('php htdocs/cron.php');
+      const checkSchedule = async expected => {
+        assert.equal(await form.evaluate(el => el.checkValidity() && new FormData(el).get('schedule')), expected);
+        assert.equal(await page.inputValue('#cron-schedule-preview'),expected);
+      };
+      await checkSchedule('0 */6 * * *');
+      await page.fill('#cron-minute','7');
+      await page.selectOption('#cron-builder-mode','daily');
+      await page.fill('#cron-hour','22');
+      await checkSchedule('7 22 * * *');
+      await page.selectOption('#cron-builder-mode','weekly');
+      await page.selectOption('#cron-weekday','0');
+      await checkSchedule('7 22 * * 0');
+      await page.selectOption('#cron-builder-mode','monthly');
+      await page.fill('#cron-monthday','31');
+      await checkSchedule('7 22 31 * *');
+      await page.selectOption('#cron-builder-mode','custom');
+      assert.equal(await form.evaluate(el=>el.checkValidity()),false);
+      await page.fill('#cron-custom','  */15   * * * 1-5 ');
+      await checkSchedule('*/15 * * * 1-5');
+      await page.selectOption('#cron-builder-mode','hourly');
+      await checkSchedule('7 */6 * * *');
+    }
+    if (tab === 'logs') {
+      await page.locator('#log-viewer').getByText(/Use Refresh to retry/).waitFor({timeout:3000});
+      await page.click('#log-update');
+      await page.locator('.log-line-text').waitFor({timeout:3000});
+      assert.equal(await page.locator('.log-line-text').textContent(),'fixture <em>literal</em> log');
+      assert.equal(await page.locator('#log-viewer em').count(),0);
+      await page.fill('#log-search','literal');
+      await page.locator('#log-viewer mark').waitFor({timeout:3000});
+      await page.fill('#log-search','');
+      await page.selectOption('#log-lines','100');
+      await page.locator('#log-viewer .log-method').waitFor({timeout:3000});
+      assert.equal(await page.locator('.log-line-text').textContent(), accessLine);
+      assert.equal(await page.locator('#log-viewer .log-path').first().textContent(), '/path?a=1&b=2');
+      assert.equal(await page.locator('#log-viewer em').count(),0);
+      assert.equal(logLists,2);
+      await page.click('#log-update');
+      await page.locator('#log-file option[value="logs/worker.log"]').waitFor({state:'attached',timeout:3000});
+      assert.equal(await page.inputValue('#log-file'),'runtime-info.json');
+      assert.equal(await page.inputValue('#log-lines'),'100');
+      await page.selectOption('#log-file','logs/worker.log');
+      await page.locator('#log-summary-label').filter({hasText:'Updated '}).waitFor({timeout:3000});
+      assert.equal(await page.innerText('#log-meta'),'logs/worker.log');
+      assert.equal(await page.innerText('#log-summary-count'),'1 line');
+      await page.screenshot({path:path.join(fixtures,'discover'+width+'.png'),animations:'disabled'});
+    }
+    if (tab === 'databases') {
+      const sql = page.locator('form:has(input[name=confirm_database])');
+      await sql.locator('button').click();
+      assert.match(await page.innerText('#confirm-modal-message'), /studio_main.*studio_owner/);
+      const confirm = page.locator('#confirm-modal-submit');
+      await page.fill('#confirm-modal-input','wrong');
+      assert(await confirm.isDisabled());
+      await page.fill('#confirm-modal-input','studio_main');
+      await page.screenshot({path:path.join(fixtures,'sql'+width+'.png'),animations:'disabled'});
+      await Promise.all([page.waitForResponse(r=>r.url().endsWith('/delete'),{timeout:4000}),confirm.click()]);
+      assert.deepEqual(sqlPosts,['studio_main']);
+      for (const [selector,expected] of [['[data-confirm-title="Remove Redis instance"]',/Stop and remove.*6381/],
+          ['[data-confirm-message*="cache.example.test"]',/external server/],['[data-confirm-message*="db.example.test"]',/external database/]]) {
+        await page.locator('form'+selector+' button').click();
+        assert.match(await page.innerText('#confirm-modal-message'),expected);
+        assert(await page.locator('#confirm-modal-input').isHidden());
+        await page.locator('button[data-confirm-cancel]:visible').first().click();
+      }
+      const redis = page.locator('form[action$="/manage/redis"]');
+      assert.equal(await redis.locator('[name=port]').inputValue(), '');
+      assert.equal(await redis.locator('[name=db]').getAttribute('max'), '255');
+      if (!await redis.isVisible()) await page.getByText('Add Redis Connection', {exact:true}).click();
+      await redis.locator('[name=host]').fill('remote.test');
+      assert.equal(await redis.locator('[name=db]').getAttribute('max'), null);
+      assert.equal(await redis.locator('[name=port]').getAttribute('placeholder'), '6379');
+    }
+    if (tab === 'ssh') {
+      const ftp = page.locator('[name=home_dir]');
+      assert.equal(await ftp.inputValue(), '/home/deploycp-sites/studio.test/htdocs');
+      assert(await ftp.evaluate(el => el.readOnly));
+    }
     if (view === "create") {
       await page.click(".pw-submit-btn");
       await page.waitForURL("**/platforms/fixture", {timeout: 5000});
@@ -151,6 +539,28 @@ async function check(browser, width) {
           }
         }
       }
+      const older = page.getByLabel("Show older maintained versions");
+      const go = page.locator('[data-runtime-card="go"] .runtime-version-select');
+      const old = go.locator("option[data-older-version]").first();
+      await go.selectOption(await old.getAttribute("value"));
+      await older.uncheck();
+      assert.equal(await go.inputValue(), "");
+      assert(await old.isDisabled());
+      assert(await go.evaluate(el => el.form.querySelector("button").disabled));
+      await older.check();
+      assert.equal(await old.isDisabled(), false);
+      await go.selectOption(await old.getAttribute("value"));
+      assert.equal(await go.evaluate(el => el.form.querySelector("button").disabled), false);
+      const list = page.locator("#service-control-list");
+      const search = page.getByLabel("Search services");
+      await search.fill("no-such-unit");
+      assert(await page.locator("#service-no-results").isVisible());
+      await search.fill("nginx");
+      assert(await page.locator("#service-no-results").isHidden());
+      assert.equal(await list.locator(".service-item:visible").count(), 1);
+      assert.equal(await list.getByRole("link", {name:"Logs"}).getAttribute("href"), "/services/nginx/logs");
+      await list.locator(".service-item:visible").screenshot({path:path.join(fixtures, "service"+width+".png")});
+      await page.locator("#service-search").fill("");
       const section = page.locator("#runtime-management").locator("..");
       const target = width < 640 ? page.locator('[data-runtime-card="php"]') : section;
       await target.evaluate(el => el.scrollIntoView({block:"center"}));
@@ -175,7 +585,52 @@ async function check(browser, width) {
         assert(await button.isEnabled());
       }
     }
+    if (view === "general") {
+      const identity = page.locator('form[action="/settings/general"]');
+      assert.equal(await identity.count(),2);
+      assert.deepEqual(await identity.evaluateAll(forms => forms.map(f => [...new FormData(f).keys()])),
+        [['_csrf','panel_custom_domain'],['_csrf','proftpd_masquerade_address','panel_timezone']]);
+    }
+    if (view === "users") {
+      assert(await page.locator('#create-user-password').evaluate(el => el.required));
+      const edit=page.locator('form[id^="user-update"] [name=password]').first();
+      assert.equal(await edit.evaluate(el => el.required),false);
+      const email=page.locator('form[id^="user-update"] [name=email]').first();
+      for (const [value, expected] of [['invalid','true'],['admin@localhost',null]]) {
+        await email.evaluate((el, v) => { el.value=v; el.dispatchEvent(new Event('change',{bubbles:true})); },value);
+        assert.equal(await email.getAttribute('aria-invalid'),expected);
+      }
+      await edit.locator('..').locator('button').evaluate(el=>el.click());
+      assert.equal((await edit.inputValue()).length,24);
+    }
+    if (view === "events") {
+      assert.equal(await page.locator('a[href^="/settings/panel-logs/"]').count(),2);
+      assert.equal(await page.locator('a[href^="/settings/panel-logs/nginx"]').count(),0);
+    }
+    if (view === "ports") {
+      assert.equal(await page.locator('.port-info-check input[name=port]').getAttribute('min'),'1024');
+      assert.equal(await page.locator('.port-info-summary-card').count(),5);
+    }
+    if (view === "firewall") {
+      const draft = page.locator('form[id^="firewall-update-form"]');
+      assert.equal(await draft.count(),1);
+      assert.deepEqual(await draft.locator('[name=protocol] option').evaluateAll(opts=>opts.map(o=>o.value)),['tcp','udp']);
+      assert.equal(await draft.locator('[name=status]').inputValue(),'notactive');
+      const port = draft.locator('[name=port]');
+      await port.evaluate(el => el.closest('details').open = true);
+      await port.fill('2024');
+      assert.equal(await port.getAttribute('aria-invalid'),'true');
+      await port.fill('18443');
+      assert.equal(await port.getAttribute('aria-invalid'), null);
+      assert.equal(await page.locator('#panel-firewall').getByText('Unverified · read-only',{exact:true}).count(),1);
+      assert.equal(await page.locator('#panel-firewall').getByText('22/tcp',{exact:true}).count(),0);
+    }
     if (view === "security") {
+      const basic = page.locator('#panel-basic-auth-username');
+      await basic.fill('bad:name');
+      assert.equal(await basic.getAttribute('aria-invalid'),'true');
+      await basic.fill('admin');
+      assert.equal(await basic.getAttribute('aria-invalid'), null);
       await page.locator("#create-user-password + button").evaluate(button => button.click());
       assert.match(await page.inputValue("#create-user-password"), /^[A-Za-z0-9_-]{24}$/);
       assert.equal(await page.locator("[data-runtime-card]").count(), 0);
@@ -187,7 +642,104 @@ async function check(browser, width) {
       assert.equal(new URL(page.url()).searchParams.get("tab"), "services");
       await page.locator('[data-runtime-card="node"]').waitFor({state:"visible", timeout:5000});
     }
+    if (view === "site" && tab === "security") {
+      const message = page.getByLabel("Public maintenance message");
+      assert.equal(await message.evaluate(el => new FormData(el.form).has("enabled")), false);
+      await message.fill("Back at 9 <UTC> & $host");
+      assert.equal(await message.getAttribute("maxlength"), "200");
+      assert.equal(await message.getAttribute("name"), "maintenance_message");
+      assert.equal(await message.inputValue(), "Back at 9 <UTC> & $host");
+    }
+    if (tab === 'varnish') {
+      const form = page.locator('#varnish-policy');
+      const toggle = form.locator('[name=enabled]');
+      const enabled = view === 'site';
+      const save = form.locator('button[type=submit]');
+      assert.equal(await toggle.isChecked(),enabled);
+      assert.equal(await form.locator('[name=cache_lifetime]').isEnabled(),enabled);
+      assert.equal(await save.isEnabled(),enabled);
+      if (enabled) {
+        await form.locator('[name=cache_lifetime]').fill('');
+        assert.equal(await form.evaluate(el => el.checkValidity()), false);
+      }
+      await toggle.evaluate(el => el.click());
+      assert(await form.evaluate(el => el.checkValidity()));
+      assert.equal(await form.locator('[name=excludes]').isEnabled(),!enabled);
+      assert.equal(await form.evaluate(el => new FormData(el).has('cache_lifetime')), !enabled);
+      assert(await save.isEnabled());
+      assert.equal(await save.innerText(),enabled ? 'Disable policy' : 'Save');
+      await toggle.evaluate(el => el.click());
+      assert.equal(await save.isEnabled(),enabled);
+      if (enabled) await form.locator('[name=cache_lifetime]').fill('604800');
+    }
+    if (view === 'phpcustom' && tab === 'settings') {
+      const settings = page.locator('form[action$="/php-settings"]');
+      const version = settings.locator('[name=php_version]');
+      assert.equal(await version.inputValue(),'');
+      assert.match(await version.locator('option:checked').innerText(),/7.3 unavailable/);
+      assert.equal(await settings.evaluate(form => form.checkValidity()),false);
+      await version.evaluate(el => el.scrollIntoView({block:'center'}));
+      await page.screenshot({path:path.join(fixtures,'savedphp'+width+'.png'),animations:'disabled'});
+      await version.selectOption('8.5');
+      assert(await settings.evaluate(form => form.checkValidity()));
+      const values = await settings.evaluate(form => Object.fromEntries(new FormData(form)));
+      for (const [key,val] of Object.entries({php_version:'8.5',memory_limit:'384M',max_execution_time:'90',
+        max_input_time:'75',max_input_vars:'2500',post_max_size:'96M',upload_max_filesize:'80M'})) {
+        assert.equal(values[key],val);
+      }
+    }
+    if (view === "php") {
+      const settings = page.locator('form[action$="/php-settings"]');
+      for (const [field,value] of Object.entries({memory_limit:"256M",post_max_size:"64M",upload_max_filesize:"64M"})) {
+        assert.equal(await settings.locator('[name="'+field+'"]').inputValue(),value);
+      }
+      const remove = page.getByRole('button',{name:"Delete Platform",exact:true});
+      assert.match(await remove.locator('../..').innerText(), /disable Varnish.*Redis.*cron jobs/);
+      await remove.click();
+      await page.locator('#confirm-modal-message').waitFor({state:'visible', timeout:3000});
+      assert.match(await page.innerText('#confirm-modal-message'), /backup history.*locks the primary account.*root-only archive/);
+      assert(await page.isDisabled('#confirm-modal-submit'));
+      await page.fill('#confirm-modal-input','DELETE');
+      assert(await page.isEnabled('#confirm-modal-submit'));
+      await page.screenshot({path:path.join(fixtures,'retire'+width+'.png'),animations:'disabled'});
+      await page.locator('button[data-confirm-cancel]:visible').first().click();
+    }
     if (view === "operations") {
+      await page.locator('.ops-health-panel').scrollIntoViewIfNeeded();
+      await page.screenshot({path:path.join(fixtures,'health'+width+'.png'),animations:'disabled'});
+      assert.equal(await page.locator('.ops-health-history summary small').innerText(), '1 check');
+      for (const name of ['Service','HTTP','SSL','Disk']) {
+        assert.equal(await page.locator('.ops-health-metric').filter({hasText:name}).locator('strong').innerText(),'Unknown');
+      }
+      const progress = page.locator('#backup-progress');
+      const backup = page.locator('form[action$="/backup"]');
+      await backup.locator('select').selectOption('files');
+      await backup.locator('button').click();
+      await progress.filter({hasText:'Backup completed'}).waitFor({timeout:3500});
+      const files = page.getByRole('button',{name:'Restore files',exact:true});
+      await files.click();
+      await page.locator('button[data-confirm-cancel]:visible').first().click();
+      assert.deepEqual(backupPosts,[['files',null,null]]);
+      await files.click();
+      await page.click('#confirm-modal-submit');
+      await progress.filter({hasText:'Restore failed during safety backup'}).waitFor({timeout:3500});
+      await page.screenshot({path:path.join(fixtures,'restore'+width+'.png'),animations:'disabled'});
+      await page.click('.backup-data summary');
+      await page.check('.backup-data [value=full]');
+      await page.check('.backup-data [name=confirm_data]');
+      await page.click('.backup-data button');
+      assert.match(await page.innerText('#confirm-modal-message'),/files and data.*#1.*htdocs.*Redis/);
+      await page.screenshot({path:path.join(fixtures,'full'+width+'.png'),animations:'disabled'});
+      await page.click('#confirm-modal-submit');
+      await progress.filter({hasText:'Restore completed'}).waitFor({timeout:3500});
+      await page.check('.backup-data [value=data]');
+      await page.click('.backup-data button');
+      assert.match(await page.innerText('#confirm-modal-message'),/Files stay unchanged/);
+      await page.click('#confirm-modal-submit');
+      await progress.filter({hasText:'Keep writes paused'}).waitFor({timeout:3500});
+      assert.match(await progress.innerText(), /incomplete.*#73/);
+      await page.screenshot({path:path.join(fixtures,'rollback'+width+'.png'),animations:'disabled'});
+      assert.deepEqual(backupPosts,[['files',null,null],['files',null,'1'],['full','replace','1'],['data','replace','1']]);
       const edited = await page.evaluate(async () => {
         await new Promise((resolve, reject) =>
           window.require(["vs/editor/editor.main"], resolve, reject));

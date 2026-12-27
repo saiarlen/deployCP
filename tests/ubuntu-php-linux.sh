@@ -5,10 +5,10 @@ set -euo pipefail
 grep -qx 'VERSION_ID="26.04"' /etc/os-release
 [[ ! -d /etc/php && ! -d /var/lib/mysql && -s /tmp/wordpress.deb ]]
 if command -v php; then exit 1; fi
-export DEPLOYCP_REAL_APT=1 DEPLOYCP_VERSION=v1.2.7
+export DEPLOYCP_REAL_APT=1 DEPLOYCP_VERSION=v1.2.8
 source tests/install-linux.sh standard
-[[ $(deploycp --version) == v1.2.7 ]]
-grep -qx APP_VERSION=v1.2.7 "$ENV_FILE"
+[[ $(deploycp --version) == v1.2.8 ]]
+grep -qx APP_VERSION=v1.2.8 "$ENV_FILE"
 php -r 'echo "PHP ",PHP_VERSION,PHP_EOL; exit(PHP_MAJOR_VERSION == 8 && PHP_MINOR_VERSION == 5 ? 0 : 1);'
 php-fpm8.5 -t
 grep -Fxq 'deploycp-managed-debian-v1 php 8.5' "$DATA_DIR/runtimes/php/8.5/.deploycp-origin"
@@ -41,7 +41,7 @@ from pathlib import Path
 import re
 page = Path('/tmp/page').read_text()
 assert page.count('data-runtime-card=') == 4 and page.count('APT repositories') == 2 and page.count('Official releases') == 2
-assert 'runtime-show-older-toggle' not in page and 'placeholder="8.5"' not in page
+assert 'runtime-show-older-toggle' in page and 'data-older-version="true"' in page and 'placeholder="8.5"' not in page
 def check(kind, action, enabled):
     form = page.split(f'action="/settings/runtime-versions/{kind}/{action}"', 1)[1].split('</form>', 1)[0]
     for tag in ['select', 'button']:
@@ -54,7 +54,7 @@ assert 'go1.26.12' in check('go','add',True)
 assert 'python3.14 for sites' in check('python','add',True)
 for version in ['node22.24.0','node24.24.0','node26.15.1']:
     assert version in check('node','add',True)
-assert 'value="8.4">8.4 · CLI + FPM · Build' in check('php','add',True)
+assert re.search(r'value="8\.4"(?: data-older-version="true")?>8\.4 · CLI \+ FPM · Build', check('php','add',True))
 assert 'python3.13.' in check('python','add',True)
 assert 'Choose additions' in page and 'Refresh catalogs' in page
 assert 'PHP CLI · 8.5.' in page and page.count('runtime-version-badge">8.5') == 1
@@ -68,7 +68,7 @@ echo 'PASS APT and upstream choices, disabled actions and PHP alias protection'
 before=$(readlink -f /usr/bin/php)
 mv "$slots/8.5" /tmp/old-php
 page '/settings?tab=services'
-grep -q 'value="8.5">8.5 · CLI + FPM' /tmp/page
+grep -Eq 'value="8\.5"( data-older-version="true")?>8\.5 · CLI \+ FPM' /tmp/page
 runtime_action php add 8.5 200
 [[ $before == "$(readlink -f /usr/bin/php)" && "$slots/8.5/bin/php" -ef /usr/bin/php ]]
 echo 'PASS PHP dropdown registers a missing CLI slot without changing the host default'

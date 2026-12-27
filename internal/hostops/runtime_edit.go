@@ -14,6 +14,7 @@ import (
 // Store values in a root-only environment file, never the public unit text.
 var envKey = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
+func (a Runtime) ValidEnvironment() bool { _, err := a.envData(); return err == nil }
 func (a Runtime) envData() (string, error) {
 	keys := make([]string, 0, len(a.Vars))
 	for k, v := range a.Vars {
@@ -72,11 +73,14 @@ func (s siteRecord) writeRuntime(a Runtime) error {
 }
 
 func (s siteRecord) restartAs(ctx context.Context, a Runtime) error {
+	return s.activateAs(ctx, a, "restart")
+}
+func (s siteRecord) activateAs(ctx context.Context, a Runtime, action string) error {
 	if system(ctx, "daemon-reload") != nil || !managedApp(ctx, s.unit()) {
 		return denied
 	}
 	_ = system(ctx, "reset-failed", s.unit())
-	if system(ctx, "restart", s.unit()) != nil || !a.listening(ctx, s.UID) {
+	if system(ctx, action, s.unit()) != nil || !a.listening(ctx, s.UID) {
 		return denied
 	}
 	return nil
@@ -84,7 +88,7 @@ func (s siteRecord) restartAs(ctx context.Context, a Runtime) error {
 
 // Verify the old service before touching any file. Only publish the replacement
 // proxy after a listener owned by this site's account has appeared.
-func (a Runtime) replace(ctx context.Context) response {
+func (a Runtime) replace(ctx context.Context, reset bool) response {
 	err := withRegistry(func() (err error) {
 		s, err := a.SiteRef.load()
 		if err != nil || !s.ownsUnit(ctx) || s.Kind != a.Kind {
@@ -112,11 +116,18 @@ func (a Runtime) replace(ctx context.Context) response {
 				})
 			}
 		}()
+		action := "restart"
+		if reset {
+			if err = system(ctx, "stop", s.unit()); err != nil {
+				return err
+			}
+			action = "start"
+		}
 		a.PinPath = a.Kind != "binary"
 		if err = s.writeRuntime(a); err != nil {
 			return err
 		}
-		if err = s.restartAs(ctx, a); err != nil {
+		if err = s.activateAs(ctx, a, action); err != nil {
 			return err
 		}
 		next := s

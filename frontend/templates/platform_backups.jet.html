@@ -1,16 +1,22 @@
   <div class="surface platform-backups">
     <div class="backup-heading">
       <div><h3 class="text-sm font-semibold">Backups</h3><p class="text-sm opacity-70">{{ if ManagedRestore }}Restore files replaces htdocs only. Databases, Redis and site settings stay unchanged.{{ else }}Backups are per-platform tar.gz archives with safe restore validation.{{ end }}</p></div>
-      <form action="{{ OpsActionBase }}/backup" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}">{{ if ManagedRestore }}<select class="field" name="scope" aria-label="Backup contents"><option value="all">Files and attached data</option><option value="files">Files only</option></select>{{ end }}<button class="btn btn-primary" type="submit" data-loading-label="Backing up..."><i data-lucide="archive"></i> Create backup</button></form>
+      <form action="{{ OpsActionBase }}/backup" method="post" {{ if !ManagedRestore }}data-runtime-loading{{ end }}><input type="hidden" name="_csrf" value="{{ CSRFToken }}">{{ if ManagedRestore }}<select class="field" name="scope" aria-label="Backup contents"><option value="all">Files and attached data</option><option value="files">Files only</option></select>{{ end }}<button class="btn btn-primary" type="submit" data-loading-label="Backing up..."><i data-lucide="archive"></i> Create backup</button></form>
     </div>
-    {{ if Ops.Backups }}
+    {{ if ManagedRestore }}
+    <div role="status" aria-live="polite" class="text-sm backup-status">
+      <span id="backup-progress"></span>
+      <a hidden id="backup-result" class="underline" href="?tab=operations">Refresh backups</a>
+    </div>
+    {{ end }}
+    {{ if len(Ops.Backups) > 0 }}
     <div class="table-shell">
       <table>
         <thead><tr><th>Created</th><th>Status</th><th>Bytes</th><th>File</th><th aria-label="Actions"></th></tr></thead>
         <tbody>
         {{ range _, backup := Ops.Backups }}
           <tr>
-            <td>{{ formatTime(backup.CreatedAt) }}</td>
+            <td>#{{ backup.ID }} · {{ formatTime(backup.CreatedAt) }}</td>
             <td><span class="badge {{ if backup.Status == "completed" }}badge-ok{{ else if backup.Status == "failed" }}badge-danger{{ else }}badge-neutral{{ end }}">{{ backup.Status }}</span></td>
             <td class="backup-bytes">{{ backup.SizeBytes }}</td>
             <td class="backup-path">
@@ -19,7 +25,7 @@
               {{ if ManagedRestore && backup.Status == "completed" && backup.DataMAC != "" && backup.Kind != "files" && backup.Kind != "pre-restore-files" }}
               <details class="backup-data">
                 <summary>Restore data</summary>
-                <form action="{{ OpsActionBase }}/restore" method="post" data-confirm-message="Restore the selected backup? This replaces data in the attached databases and Redis. DeployCP will create a safety backup first." data-confirm-cta="Restore backup">
+                <form action="{{ OpsActionBase }}/restore" method="post" data-confirm-message="Restore data from backup #{{ backup.ID }}? This replaces attached database and Redis data. Files stay unchanged. DeployCP will create a safety backup first." data-confirm-cta="Restore backup">
                   <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
                   <input type="hidden" name="backup_id" value="{{ backup.ID }}">
                   <p>{{ backup.Message }}</p>
@@ -32,7 +38,7 @@
               </details>
               {{ end }}
             </td>
-            <td>{{ if backup.Status == "completed" }}<form action="{{ OpsActionBase }}/restore" method="post" data-confirm-message="{{ if ManagedRestore }}Replace the current files in htdocs? DeployCP will back up the site first and restart any running app. Databases and Redis will stay unchanged.{{ else }}Restore this backup? A pre-restore backup will be created first.{{ end }}">{{ if ManagedRestore }}<input type="hidden" name="scope" value="files">{{ end }}<input type="hidden" name="_csrf" value="{{ CSRFToken }}"><input type="hidden" name="backup_id" value="{{ backup.ID }}"><button class="btn btn-sm" type="submit">Restore{{ if ManagedRestore }} files{{ end }}</button></form>{{ end }}</td>
+            <td>{{ if backup.Status == "completed" }}<form action="{{ OpsActionBase }}/restore" method="post" data-confirm-message="{{ if ManagedRestore }}Replace the current files in htdocs with backup #{{ backup.ID }}? DeployCP will back up the site first and restart any running app. Databases and Redis will stay unchanged.{{ else }}Restore this backup? A pre-restore backup will be created first.{{ end }}">{{ if ManagedRestore }}<input type="hidden" name="scope" value="files">{{ end }}<input type="hidden" name="_csrf" value="{{ CSRFToken }}"><input type="hidden" name="backup_id" value="{{ backup.ID }}"><button class="btn btn-sm" type="submit">Restore{{ if ManagedRestore }} files{{ end }}</button></form>{{ end }}</td>
           </tr>
         {{ end }}
         </tbody>
@@ -42,3 +48,102 @@
     <p class="text-sm opacity-70">No backups yet.</p>
     {{ end }}
   </div>
+    {{ if ManagedRestore }}
+    <script>
+    (function () {
+      const git = document.getElementById('git-config');
+      const backups = document.querySelector('.platform-backups');
+      git.addEventListener('submit', function (event) {
+        if (event.submitter && event.submitter.value === 'save_deploy') {
+          runJob(event, git, 'git.deploy', 'Deployment');
+        }
+      });
+      // Read the selected scope before the shared confirmation dialog opens.
+      backups.addEventListener('submit', function (event) {
+        const form = event.target;
+        if (!form.elements.confirm_data) return;
+        const message = form.elements.scope.value === 'full'
+          ? 'Restore files and data from backup #' + form.elements.backup_id.value +
+            '? This replaces htdocs, attached database and Redis data, and restarts a running app. DeployCP will create a safety backup first.'
+          : form.dataset.confirmMessage;
+        $(form).data('confirmMessage', message);
+      });
+      // The shared confirmation dialog handles the first submit on document.
+      // Only the confirmed, uncancelled submit should start a restore.
+      window.addEventListener('submit', function (event) {
+        if (!backups.contains(event.target)) return;
+        const restore = event.target.action.endsWith('/restore');
+        runJob(event, backups, restore ? 'site.restore' : 'site.backup', restore ? 'Restore' : 'Backup');
+      });
+
+      async function runJob(event, section, kind, label) {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        if (section.hasAttribute('aria-busy')) return;
+        const form = event.target;
+        const prefix = section === git ? 'git' : 'backup';
+        const status = document.getElementById(prefix + '-progress');
+        const result = document.getElementById(prefix + '-result');
+        const body = new URLSearchParams(new FormData(form));
+        if (section === git) body.set('deploy_config_action', 'save_deploy');
+        const buttons = section.querySelectorAll('button[type=submit]:enabled');
+        buttons.forEach(button => { button.disabled = true; });
+        section.setAttribute('aria-busy', 'true');
+        result.hidden = true;
+        status.classList.remove('is-error');
+        status.textContent = 'Starting ' + label.toLowerCase() + '…';
+        if (section === backups) status.parentElement.scrollIntoView({block: 'nearest'});
+        try {
+          const response = await fetch(form.action, {
+            method: 'POST', body: body, credentials: 'same-origin',
+            headers: {Prefer: 'respond-async', Accept: 'application/json'}
+          });
+          if (response.status === 409) {
+            status.textContent = 'Another operation is running. Wait for it to finish and try again.';
+            return;
+          }
+          const payload = await response.json();
+          if (response.status === 400 && payload.error) {
+            status.textContent = payload.error;
+            return;
+          }
+          if (response.status !== 202 || !payload.job) throw new Error();
+          status.textContent = label + ' in progress. You can leave this page.';
+          // Data recovery has its own 30-minute allowance after a job timeout.
+          const until = Date.now() + (kind === 'site.restore' ? 96 : 66) * 60 * 1000;
+          while (Date.now() < until) {
+            const history = await fetch('/settings/jobs', {cache: 'no-store', credentials: 'same-origin'});
+            if (!history.ok || history.redirected) throw new Error();
+            const job = (await history.json()).find(row => row.id === payload.job && row.kind === kind);
+            if (!job) throw new Error();
+            if (['complete','failed','timeout','interrupted'].includes(job.state)) {
+              status.classList.toggle('is-error', job.state !== 'complete');
+              const dataRestore = kind === 'site.restore' && body.has('confirm_data');
+              if (job.state === 'complete') {
+                status.textContent = label + ' completed.' + (dataRestore ? ' Verify the app before resuming writes.' : '');
+              } else {
+                const stage = job.stage && job.stage !== 'recovering previous data' ? ' during ' + job.stage : '';
+                status.textContent = label + ' ' + (job.state === 'timeout' ? 'timed out' : job.state) +
+                  stage + '. ' + (job.detail || 'Check the result before retrying.');
+              }
+              result.hidden = false;
+              return;
+            }
+            if (job.state !== 'queued' && job.state !== 'running') throw new Error();
+            if (job.stage) status.textContent = label + ' in progress · ' + job.stage;
+            await new Promise(resolve => setTimeout(resolve, document.hidden ? 8000 : 2000));
+          }
+          throw new Error();
+        } catch (_) {
+          status.classList.add('is-error');
+          status.textContent = label + ' status unavailable. ' +
+            (body.has('confirm_data') ? 'Keep writes paused. ' : '') + 'Check the latest result before retrying.';
+          result.hidden = false;
+        } finally {
+          section.removeAttribute('aria-busy');
+          buttons.forEach(button => { button.disabled = false; });
+        }
+      }
+    })();
+    </script>
+    {{ end }}

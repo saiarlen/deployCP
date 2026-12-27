@@ -96,7 +96,7 @@ func (h *ServiceHandler) Action(c *fiber.Ctx) error {
 func (h *ServiceHandler) Logs(c *fiber.Ctx) error {
 	ref := strings.TrimSpace(c.Params("ref"))
 	lines, _ := strconv.Atoi(c.Query("lines", "200"))
-	if lines <= 0 || lines > 5000 {
+	if lines <= 0 || lines > 1000 {
 		lines = 200
 	}
 	name, logs, err := h.service.LogsByRef(c.Context(), ref, lines)

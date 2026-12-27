@@ -33,8 +33,8 @@ func (s *CronService) UpsertWebsiteJob(ctx context.Context, site *models.Website
 	}
 	schedule := strings.TrimSpace(job.Schedule)
 	command := strings.TrimSpace(job.Command)
-	if !cronSchedulePattern.MatchString(schedule) {
-		return fmt.Errorf("invalid cron schedule")
+	if !cronSchedulePattern.MatchString(schedule) || s.cfg.App.Separated && !hostops.ValidCronSchedule(schedule) {
+		return fmt.Errorf("invalid cron schedule. Check the time ranges or use a preset such as @daily")
 	}
 	if command == "" {
 		return fmt.Errorf("cron command is required")

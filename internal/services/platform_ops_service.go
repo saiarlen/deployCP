@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"golang.org/x/crypto/ssh"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -58,13 +59,14 @@ type PlatformOpsView struct {
 }
 
 type PlatformDeployInput struct {
-	RepoURL            string
-	Branch             string
-	WorkDir            string
-	DeployCommand      string
-	DeployKeyPrivate   string
-	GenerateDeployKey  bool
-	RestartAfterDeploy bool
+	RepoURL                  string
+	Branch                   string
+	WorkDir                  string
+	BuildPreset, BuildSubdir string
+	DeployCommand            string
+	DeployKeyPrivate         string
+	GenerateDeployKey        bool
+	RestartAfterDeploy       bool
 }
 
 type PlatformDeployResult struct {
@@ -99,6 +101,45 @@ func (s *PlatformOpsService) View(ctx context.Context, websiteID uint) PlatformO
 	return view
 }
 
+// Key rotation is independent of repository, build and restart settings.
+func (s *PlatformOpsService) ChangeDeployKey(id uint, action, raw, expected string, actor *uint, ip string) error {
+	site, err := s.website(id)
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "generate":
+		if strings.TrimSpace(raw) != "" {
+			return fmt.Errorf("clear the private key field before generating a key")
+		}
+		raw, _, err = generateDeploySSHKey(site.Name)
+		if err != nil {
+			return err
+		}
+	case "import":
+	default:
+		return fmt.Errorf("select generate or import")
+	}
+	raw = strings.TrimSpace(raw)
+	if len(raw) == 0 || len(raw) > 6144 {
+		return fmt.Errorf("enter a private key up to 6144 bytes")
+	}
+	signer, err := ssh.ParsePrivateKey([]byte(raw + "\n"))
+	if err != nil {
+		return fmt.Errorf("invalid deploy key")
+	}
+	pub := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	enc, err := utils.EncryptString(s.cfg.Security.StorageKey(), raw)
+	if err != nil {
+		return err
+	}
+	if err = s.repos.DeployConfigs.ReplaceKey(id, expected, pub, enc); err != nil {
+		return err
+	}
+	s.audit.Record(actor, "deploy.key.update", "website", fmt.Sprint(id), ip, nil)
+	return nil
+}
+
 func (s *PlatformOpsService) SaveDeployConfig(ctx context.Context, websiteID uint, in PlatformDeployInput, actor *uint, ip string) error {
 	site, err := s.website(websiteID)
 	if err != nil {
@@ -130,11 +171,16 @@ func (s *PlatformOpsService) SaveDeployConfig(ctx context.Context, websiteID uin
 	if existing, err := s.repos.DeployConfigs.FindByWebsite(site.ID); err == nil && existing != nil {
 		cfg.ID = existing.ID
 		cfg.CreatedAt = existing.CreatedAt
+		if (in.GenerateDeployKey || in.DeployKeyPrivate != "") && existing.DeployKeyPrivateEnc != "" {
+			return fmt.Errorf("replace the existing key from Deploy Key")
+		}
 		cfg.DeployKeyPrivateEnc = existing.DeployKeyPrivateEnc
 		cfg.DeployKeyPublic = existing.DeployKeyPublic
 		cfg.DeployKeyPath = existing.DeployKeyPath
 	}
 	if s.cfg.App.Separated {
+		cfg.BuildPreset = in.BuildPreset
+		cfg.BuildSubdir = in.BuildSubdir
 		if in.GenerateDeployKey || in.DeployKeyPrivate != "" {
 			key := strings.TrimSpace(in.DeployKeyPrivate)
 			if in.GenerateDeployKey {
@@ -199,6 +245,10 @@ func (s *PlatformOpsService) SaveDeployConfig(ctx context.Context, websiteID uin
 }
 
 func (s *PlatformOpsService) CheckHealth(ctx context.Context, websiteID uint, actor *uint, ip string) (*models.PlatformHealthCheck, error) {
+	return s.checkHealth(ctx, websiteID, actor, ip, externalClient, diskUsedPct)
+}
+
+func (s *PlatformOpsService) checkHealth(ctx context.Context, websiteID uint, actor *uint, ip string, client *http.Client, diskUsage func(string) (float64, error)) (*models.PlatformHealthCheck, error) {
 	site, err := s.website(websiteID)
 	if err != nil {
 		return nil, err
@@ -208,15 +258,32 @@ func (s *PlatformOpsService) CheckHealth(ctx context.Context, websiteID uint, ac
 	messages := []string{}
 	serviceStatus := "not_applicable"
 	httpStatus := 0
-	sslStatus := "not_configured"
-	probedHTTP := false
+	var certs []models.SSLCertificate
+	var certErr error
+	if s.repos.SSL != nil {
+		certs, certErr = s.repos.SSL.List()
+	} else {
+		certErr = errors.New("certificate repository unavailable")
+	}
+	active := activeWebsiteCertificates(site, certs)
+	sslStatus, tlsMessage := certificateHealth(active, certErr, now)
+	if tlsMessage != "" {
+		messages = append(messages, tlsMessage)
+		status = "warning"
+		if sslStatus == "expired" {
+			status = "critical"
+		}
+	}
+	var httpErr error
+	runtimeProbe := false
 
 	if app := runtimeFromWebsite(site); app != nil && strings.TrimSpace(app.ServiceName) != "" && s.adapter != nil {
 		svcStatus, err := s.adapter.Services().Status(ctx, app.ServiceName)
-		if err != nil {
+		stopped := svcStatus.ActiveState == "failed" || svcStatus.ActiveState == "inactive"
+		if err != nil || (s.cfg.App.Separated && !svcStatus.Active && !stopped) {
 			serviceStatus = "unknown"
 			status = worseStatus(status, "warning")
-			messages = append(messages, "service status unavailable: "+err.Error())
+			messages = append(messages, "runtime service status unavailable")
 		} else if svcStatus.Active {
 			serviceStatus = "running"
 		} else {
@@ -225,56 +292,50 @@ func (s *PlatformOpsService) CheckHealth(ctx context.Context, websiteID uint, ac
 			messages = append(messages, "runtime service is stopped")
 		}
 		if strings.TrimSpace(app.HealthPath) != "" && strings.TrimSpace(app.Host) != "" && app.Port > 0 {
-			probedHTTP = true
-			code, err := probeRuntime(ctx, app.Host, app.Port, normalizedHealthPath(app.HealthPath))
-			httpStatus = code
-			if err != nil {
-				status = worseStatus(status, "critical")
-				messages = append(messages, "runtime health check failed: "+err.Error())
-			} else if code < 200 || code >= 400 {
-				status = worseStatus(status, "critical")
-				messages = append(messages, fmt.Sprintf("runtime health check returned HTTP %d", code))
-			}
+			runtimeProbe = true
+			httpStatus, httpErr = probeRuntime(ctx, app.Host, app.Port, normalizedHealthPath(app.HealthPath))
 		}
 	}
-	if !probedHTTP {
-		if domain := primaryDomainForHealth(site); domain != "" {
-			probedHTTP = true
-			scheme := s.websiteDomainScheme(site, domain)
-			code, err := probeHTTP(ctx, scheme+"://"+domain+"/")
-			httpStatus = code
-			if err != nil {
-				status = worseStatus(status, "warning")
-				messages = append(messages, "domain health check failed: "+err.Error())
-			} else if code < 200 || code >= 500 {
-				status = worseStatus(status, "warning")
-				messages = append(messages, fmt.Sprintf("domain health check returned HTTP %d", code))
-			}
-		}
-	}
-
-	if cert, days := s.sslExpiry(site); cert != nil {
+	httpState := "unknown"
+	if !runtimeProbe {
+		domain := primaryDomainForHealth(site)
 		switch {
-		case cert.NotAfter == nil:
-			sslStatus = "unknown"
-			status = worseStatus(status, "warning")
-			messages = append(messages, "certificate expiry is unknown")
-		case days < 0:
-			sslStatus = "expired"
-			status = worseStatus(status, "critical")
-			messages = append(messages, "SSL certificate has expired")
-		case days <= defaultSSLExpiryAlertDays:
-			sslStatus = "expiring"
-			status = worseStatus(status, "warning")
-			messages = append(messages, fmt.Sprintf("SSL certificate expires in %d day(s)", days))
+		case domain == "":
+			httpErr = errors.New("no domain configured")
+		case certErr != nil:
+			httpErr = errors.New("cannot verify the domain scheme")
 		default:
-			sslStatus = "valid"
+			scheme := "http"
+			if active[strings.ToLower(domain)] != nil {
+				scheme = "https"
+			}
+			httpStatus, httpErr = checkHTTP(ctx, client, scheme+"://"+domain+"/")
 		}
 	}
+	switch {
+	case httpErr != nil:
+		status = worseStatus(status, "warning")
+		if runtimeProbe {
+			status = "critical"
+		}
+		messages = append(messages, "HTTP check unavailable: "+httpErr.Error())
+	case !runtimeProbe && (httpStatus == http.StatusUnauthorized || httpStatus == http.StatusForbidden):
+		status = worseStatus(status, "warning")
+		messages = append(messages, fmt.Sprintf("HTTP %d: access restricted, application health unverified", httpStatus))
+	case httpStatus >= 300 && httpStatus < 400:
+		messages = append(messages, fmt.Sprintf("HTTP %d: redirect destination was not checked", httpStatus))
+	case httpStatus < 200 || httpStatus >= 400:
+		httpState = "failed"
+		status = "critical"
+		messages = append(messages, fmt.Sprintf("HTTP health check returned %d", httpStatus))
+	default:
+		httpState = "ok"
+	}
 
-	diskPct, err := diskUsedPct(platformHomeFromWebRoot(site.RootPath))
+	diskPct, err := diskUsage(platformHomeFromWebRoot(site.RootPath))
 	if err != nil {
 		status = worseStatus(status, "warning")
+		diskPct = -1 // Distinguish an unavailable measurement from an empty filesystem.
 		messages = append(messages, "disk usage unavailable: "+err.Error())
 	} else if diskPct >= defaultDiskAlertPct {
 		status = worseStatus(status, "critical")
@@ -296,24 +357,40 @@ func (s *PlatformOpsService) CheckHealth(ctx context.Context, websiteID uint, ac
 	if err := s.repos.HealthChecks.Create(check); err != nil {
 		return nil, err
 	}
-	s.syncAlerts(site.ID, serviceStatus, sslStatus, diskPct, check.Message, now)
+	s.syncAlerts(check, httpState)
 	s.audit.Record(actor, "platform.health.check", "website", strconv.FormatUint(uint64(site.ID), 10), ip, map[string]any{"status": status})
 	return check, nil
 }
 
-func (s *PlatformOpsService) websiteDomainScheme(site *models.Website, domain string) string {
-	if s.repos.SSL == nil || site == nil {
-		return "http"
+func certificateHealth(active map[string]*models.SSLCertificate, lookupErr error, now time.Time) (string, string) {
+	if lookupErr != nil {
+		return "unknown", "certificate status unavailable"
 	}
-	items, err := s.repos.SSL.List()
-	if err != nil {
-		return "http"
+	var earliest *time.Time
+	unknown := false
+	for _, cert := range active {
+		if cert.NotAfter == nil {
+			unknown = true
+		} else if earliest == nil || cert.NotAfter.Before(*earliest) {
+			earliest = cert.NotAfter
+		}
 	}
-	certs := activeWebsiteCertificates(site, items)
-	if certs[strings.ToLower(strings.TrimSpace(domain))] != nil {
-		return "https"
+	switch {
+	case earliest != nil && !earliest.After(now):
+		return "expired", "SSL certificate has expired"
+	case earliest != nil && earliest.Sub(now) <= defaultSSLExpiryAlertDays*24*time.Hour:
+		days := int(math.Ceil(earliest.Sub(now).Hours() / 24))
+		if days == 1 {
+			return "expiring", "SSL certificate expires within 24 hours"
+		}
+		return "expiring", fmt.Sprintf("SSL certificate expires within %d days", days)
+	case unknown:
+		return "unknown", "certificate expiry is unknown"
+	case earliest == nil:
+		return "not_configured", ""
+	default:
+		return "valid", ""
 	}
-	return "http"
 }
 
 func (s *PlatformOpsService) Deploy(ctx context.Context, websiteID uint, branchOverride string, actor *uint, ip string) (*PlatformDeployResult, error) {
@@ -439,7 +516,7 @@ func (s *PlatformOpsService) RepairPlatform(ctx context.Context, websiteID uint,
 		if site.RootPath != ref.Home()+"/htdocs" {
 			return fmt.Errorf("unexpected platform root")
 		}
-		if _, err = hostops.Call(ctx, hostops.Request{Operation: "site-repair", Repair: &ref}, nil); err != nil {
+		if _, err = hostops.Call(ctx, hostops.Request{Operation: "site-repair-files", Repair: &ref}, nil); err != nil {
 			return err
 		}
 		s.audit.Record(actor, "platform.repair", "website", strconv.FormatUint(uint64(site.ID), 10), ip, nil)
@@ -705,44 +782,30 @@ func normalizeDeployCommand(command string) string {
 	return strings.TrimSpace(command)
 }
 
-func (s *PlatformOpsService) sslExpiry(site *models.Website) (*models.SSLCertificate, int) {
-	if s.repos.SSL == nil || site == nil {
-		return nil, 0
-	}
-	items, err := s.repos.SSL.List()
-	if err != nil {
-		return nil, 0
-	}
-	domains := map[string]struct{}{}
-	for _, d := range site.Domains {
-		domains[strings.ToLower(strings.TrimSpace(d.Domain))] = struct{}{}
-	}
-	for i := range items {
-		if _, ok := domains[strings.ToLower(strings.TrimSpace(items[i].Domain))]; !ok {
-			continue
-		}
-		if items[i].NotAfter == nil {
-			return &items[i], 0
-		}
-		return &items[i], int(time.Until(*items[i].NotAfter).Hours() / 24)
-	}
-	return nil, 0
-}
-
-func (s *PlatformOpsService) syncAlerts(websiteID uint, serviceStatus, sslStatus string, diskPct float64, summary string, at time.Time) {
-	check := func(active bool, typ, severity, message string) {
-		if active {
-			item, isNew, err := s.repos.Alerts.OpenOrUpdate(websiteID, typ, severity, message, at)
-			if err == nil && isNew {
-				s.sendAlertWebhook(item)
-			}
+// Only a confirmed recovery can close an alert. Missing measurements leave it open.
+func (s *PlatformOpsService) syncAlerts(h *models.PlatformHealthCheck, httpState string) {
+	update := func(failed bool, typ, severity, message string) {
+		if !failed {
+			_ = s.repos.Alerts.Resolve(h.WebsiteID, typ, h.CheckedAt)
 			return
 		}
-		_ = s.repos.Alerts.Resolve(websiteID, typ, at)
+		item, isNew, err := s.repos.Alerts.OpenOrUpdate(h.WebsiteID, typ, severity, message, h.CheckedAt)
+		if err == nil && isNew {
+			s.sendAlertWebhook(item)
+		}
 	}
-	check(serviceStatus == "stopped", "service_down", "critical", "Runtime service is stopped. "+summary)
-	check(sslStatus == "expired" || sslStatus == "expiring", "ssl_expiring", "warning", "SSL certificate needs attention. "+summary)
-	check(diskPct >= defaultDiskAlertPct, "disk_high", "critical", fmt.Sprintf("Platform disk usage is %.1f%%.", diskPct))
+	if h.ServiceStatus == "stopped" || h.ServiceStatus == "running" {
+		update(h.ServiceStatus == "stopped", "service_down", "critical", "Runtime service is stopped.")
+	}
+	if h.SSLStatus == "expired" || h.SSLStatus == "expiring" || h.SSLStatus == "valid" {
+		update(h.SSLStatus != "valid", "ssl_expiring", "warning", "SSL certificate is "+h.SSLStatus+".")
+	}
+	if h.DiskUsedPct >= 0 {
+		update(h.DiskUsedPct >= defaultDiskAlertPct, "disk_high", "critical", fmt.Sprintf("Platform disk usage is %.1f%%.", h.DiskUsedPct))
+	}
+	if httpState == "ok" || httpState == "failed" {
+		update(httpState == "failed", "http_failure", "critical", fmt.Sprintf("HTTP health check returned %d.", h.HTTPStatusCode))
+	}
 }
 
 func (s *PlatformOpsService) sendAlertWebhook(item *models.AlertEvent) {
@@ -806,9 +869,6 @@ func validateGitRefName(ref string) error {
 	return nil
 }
 
-func probeHTTP(ctx context.Context, target string) (int, error) {
-	return checkHTTP(ctx, externalClient, target)
-}
 func checkHTTP(ctx context.Context, client *http.Client, target string) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -861,7 +921,7 @@ func diskUsedPct(path string) (float64, error) {
 	total := float64(stat.Blocks) * float64(stat.Bsize)
 	available := float64(stat.Bavail) * float64(stat.Bsize)
 	if total <= 0 {
-		return 0, nil
+		return 0, errors.New("filesystem size is unknown")
 	}
 	return (total - available) / total * 100, nil
 }
@@ -934,6 +994,20 @@ func (s *PlatformOpsService) managedGit(ctx context.Context, op string, site *mo
 		return "", fmt.Errorf("unsupported checkout directory")
 	}
 	req := &hostops.Git{SiteRef: ref, Remote: cfg.RepoURL, Branch: branch, Restart: cfg.RestartAfterDeploy}
+	req.BuildPreset = cfg.BuildPreset
+	req.BuildSubdir = cfg.BuildSubdir
+	if !req.ValidBuild(site.ShellRuntime) {
+		return "", fmt.Errorf("choose a build for the selected runtime and an optional relative subfolder inside htdocs")
+	}
+	if op == "site-git" && req.Restart {
+		if site.ServiceName != appSystemdServiceName(ref.Domain) {
+			return "", fmt.Errorf("attach a service or clear Restart runtime after deploy")
+		}
+		status, err := s.adapter.Services().Status(ctx, site.ServiceName)
+		if err != nil || !status.Active {
+			return "", fmt.Errorf("start the service or clear Restart runtime after deploy")
+		}
+	}
 	if !strings.HasPrefix(cfg.RepoURL, "https://") && cfg.DeployKeyPrivateEnc != "" {
 		key, err := utils.DecryptString(s.cfg.Security.StorageKey(), cfg.DeployKeyPrivateEnc)
 		if err != nil {
@@ -943,7 +1017,25 @@ func (s *PlatformOpsService) managedGit(ctx context.Context, op string, site *mo
 	}
 	result, err := hostops.Call(ctx, hostops.Request{Operation: op, Git: req}, nil)
 	if err != nil {
-		return "", fmt.Errorf("Git operation refused. Check the managed platform, remote, SSH host key, branch, clean working tree and optional linked runtime")
+		switch result {
+		case "toolchain":
+			return "", fmt.Errorf("check that the selected build runtime and its tools are installed")
+		case "stopped":
+			return "", fmt.Errorf("start the linked service or disable restart after deployment")
+		case "busy":
+			return "", fmt.Errorf("another deployment is running for this site")
+		case "checkout":
+			return "", fmt.Errorf("checkout failed. Check repository access, branch, SSH host key and the working tree")
+		case "build":
+			return "", fmt.Errorf("preset %s failed before publication. Check the build folder, dependencies and scripts", req.BuildPreset)
+		case "publish":
+			return "", fmt.Errorf("could not confirm publication. Inspect the site files before retrying")
+		case "dependencies":
+			return "", fmt.Errorf("runtime setup failed. Check the dependency files and verify the previous checkout")
+		case "restart":
+			return "", fmt.Errorf("runtime did not start or listen on its assigned port. Review the service journal and verify the previous checkout")
+		}
+		return "", fmt.Errorf("Git operation refused. Check the managed platform, remote, SSH host key, branch, clean working tree, build prerequisites and optional linked runtime")
 	}
 	return result, nil
 }
@@ -952,6 +1044,6 @@ func (s *PlatformOpsService) saveManagedGit(cfg *models.PlatformDeployConfig, ac
 	if err := s.repos.DeployConfigs.SaveManaged(cfg); err != nil {
 		return err
 	}
-	s.audit.Record(actor, "platform.deploy_config.update", "website", fmt.Sprint(cfg.WebsiteID), ip, map[string]string{"repo": cfg.RepoURL, "branch": cfg.Branch})
+	s.audit.Record(actor, "platform.deploy_config.update", "website", fmt.Sprint(cfg.WebsiteID), ip, map[string]string{"repo": cfg.RepoURL, "branch": cfg.Branch, "build": cfg.BuildPreset, "subdir": cfg.BuildSubdir})
 	return nil
 }

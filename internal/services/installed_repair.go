@@ -79,10 +79,11 @@ func installedRepairs(repos *repositories.Repositories, secret string) ([]instal
 		}
 		ref, ok := refs[item.WebsiteID]
 		pass, err := utils.DecryptString(secret, item.PasswordEnc)
-		if !ok || item.HomeDir != ref.Home()+"/htdocs" || err != nil || pass == "" {
+		login, homeErr := hostops.FTPForHome(item.WebsiteID, item.Username, pass, item.HomeDir)
+		if !ok || homeErr != nil || login.SiteRef != ref || err != nil || pass == "" {
 			return nil, fmt.Errorf("invalid virtual FTP account %d", item.ID)
 		}
-		login := hostops.FTP{SiteRef: ref, User: item.Username, Password: pass}
+
 		plan = append(plan, installedRepair{fmt.Sprintf("virtual FTP account %d", item.ID), hostops.Request{Operation: "ftp-repair", FTP: &login}})
 	}
 	caches, err := repos.Redis.List()
@@ -105,10 +106,10 @@ func installedRepairs(repos *repositories.Repositories, secret string) ([]instal
 		return nil, err
 	}
 	for _, item := range rules {
-		if !item.Enabled {
+		if !item.Enabled || ImportedFirewallRule(item) {
 			continue
 		}
-		rule := hostops.FirewallRule{Action: item.Action, Protocol: item.Protocol, Port: item.Port, Source: item.Source}
+		rule := workerRule(item)
 		plan = append(plan, installedRepair{fmt.Sprintf("firewall rule %d", item.ID), hostops.Request{Operation: "ufw-repair", Firewall: &rule}})
 	}
 	for _, job := range plan {

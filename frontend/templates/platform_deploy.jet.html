@@ -11,7 +11,7 @@
       </div>
       {{ end }}{{ end }}
     </div>
-    <form action="{{ OpsActionBase }}/deploy-config" method="post" class="space-y-4" data-runtime-loading>
+    <form id="git-config" action="{{ OpsActionBase }}/deploy-config" method="post" class="space-y-4" data-runtime-loading>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_140px]">
         <label class="block text-sm font-medium">Repository URL
@@ -22,7 +22,28 @@
         </label>
       </div>
       {{ if ManagedRestore }}
-      <p class="text-sm opacity-70">Deployments sync a clean, fast-forward checkout in htdocs. Run builds before publishing the branch.</p>
+      <p class="text-sm opacity-70">Deployments require a clean, fast-forward checkout in htdocs.</p>
+      {{ if (PlatformKind == "website" && (Item.ShellRuntime == "node" || Item.ShellRuntime == "go")) || (PlatformKind == "app" && (Status.App.Runtime == "node" || Status.App.Runtime == "go")) }}
+      <div class="form-grid">
+        <label class="block text-sm font-medium">Build before publishing
+          <select class="field mt-2" name="build_preset" onchange="this.form.elements.build_subdir.disabled = !this.value">
+            <option value="">No build</option>
+            {{ if (PlatformKind == "website" && Item.ShellRuntime == "node") || (PlatformKind == "app" && Status.App.Runtime == "node") }}
+            <option value="npm-build" {{ if Ops.DeployConfig && Ops.DeployConfig.BuildPreset == "npm-build" }}selected{{ end }}>npm run build</option>
+            <option value="npm-ci-build" {{ if Ops.DeployConfig && Ops.DeployConfig.BuildPreset == "npm-ci-build" }}selected{{ end }}>npm ci --ignore-scripts + npm run build</option>
+            <option value="npm-ci-test-build" {{ if Ops.DeployConfig && Ops.DeployConfig.BuildPreset == "npm-ci-test-build" }}selected{{ end }}>npm ci --ignore-scripts + test + build</option>
+            {{ else }}
+            <option value="go-build" {{ if Ops.DeployConfig && Ops.DeployConfig.BuildPreset == "go-build" }}selected{{ end }}>go build -o app .</option>
+            <option value="go-test-build" {{ if Ops.DeployConfig && Ops.DeployConfig.BuildPreset == "go-test-build" }}selected{{ end }}>go test ./... + go build -o app .</option>
+            {{ end }}
+          </select>
+        </label>
+        <label class="block text-sm font-medium">Build subfolder
+          <input class="field mt-2" name="build_subdir" maxlength="255" placeholder="Repository root" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.BuildSubdir }}{{ end }}" {{ if !Ops.DeployConfig || Ops.DeployConfig.BuildPreset == "" }}disabled{{ end }}>
+        </label>
+      </div>
+      <p class="settings-section-copy">Use trusted code. Builds run offline as the site user in a staged checkout. Only npm ci uses the network. Build dependencies are temporary. Go dependencies must be vendored.</p>
+      {{ end }}
       {{ else }}
       <label class="block text-sm font-medium">Work Directory
         <input class="field mt-2 font-mono text-xs" name="work_dir" value="{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.WorkDir }}{{ else }}{{ if PlatformKind == "app" }}{{ AppWorkingDir }}{{ else }}{{ DefaultHomeDir }}/htdocs{{ end }}{{ end }}">
@@ -31,6 +52,32 @@
         <textarea class="field mt-2 font-mono text-xs" name="deploy_command" rows="5" placeholder="npm ci && npm run build">{{ if Ops.DeployConfig }}{{ Ops.DeployConfig.DeployCommand }}{{ end }}</textarea>
       </label>
       {{ end }}
+      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+        {{ if !ManagedRestore || PlatformKind == "app" || (isset(LinkedApp) && LinkedApp != nil && LinkedApp.ServiceName != "") }}
+        <div>
+          <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" name="restart_after_deploy" {{ if (Ops.DeployConfig && Ops.DeployConfig.RestartAfterDeploy) || (!Ops.DeployConfig && !RuntimeStopped) }}checked{{ end }}> Restart runtime after deploy</label>
+          {{ if RuntimeStopped }}<p class="settings-section-copy">Start the service first or clear this option to deploy without restarting.</p>{{ end }}
+        </div>
+        {{ end }}
+        <div class="flex flex-wrap gap-2">
+          <button class="btn" type="submit" data-loading-label="Saving..."><i data-lucide="save"></i> Save Config</button>
+        {{ if !ManagedRestore || PlatformKind == "app" || (isset(LinkedApp) && LinkedApp != nil && LinkedApp.ServiceName != "") }}
+          <button class="btn" formaction="{{ OpsActionBase }}/runtime-restart" type="submit" data-loading-label="Restarting..."><i data-lucide="refresh-cw"></i> Restart Runtime</button>
+        {{ end }}
+          <button class="btn btn-primary" type="submit" name="deploy_config_action" value="save_deploy" data-loading-label="Saving & deploying..."><i data-lucide="git-pull-request-arrow"></i> Save & Deploy</button>
+        </div>
+      </div>
+      {{ if ManagedRestore }}
+      <div class="text-sm flex flex-wrap gap-2" role="status" aria-live="polite">
+        <span id="git-progress"></span>
+        <a hidden id="git-result" class="underline" href="?tab=operations">View latest result</a>
+      </div>
+      {{ end }}
+    </form>
+    <form class="mt-4 space-y-3" method="post" action="{{ OpsActionBase }}/deploy-config" {{ if Ops.DeployConfig && Ops.DeployConfig.DeployKeyPublic }}data-confirm-message="Replace this site's deployment key? Register the new public key with the repository before deploying again."{{ end }}>
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <input type="hidden" name="key_only" value="true">
+      {{ if Ops.DeployConfig && Ops.DeployConfig.DeployKeyPublic }}<input type="hidden" name="replace_public" value="{{ Ops.DeployConfig.DeployKeyPublic }}">{{ end }}
       <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
         <div class="text-sm">
           <span class="font-medium">Deploy Key</span>
@@ -45,21 +92,10 @@
       <textarea class="field font-mono text-xs" rows="2" readonly>{{ Ops.DeployConfig.DeployKeyPublic }}</textarea>
       {{ end }}{{ end }}
       <details class="text-sm">
-        <summary class="cursor-pointer font-medium opacity-80">Rotate private key</summary>
-        <textarea class="field mt-2 font-mono text-xs" name="deploy_key_private" rows="4" placeholder="Paste a replacement private key only when rotating"></textarea>
+        <summary class="cursor-pointer font-medium opacity-80">Import a private key</summary>
+        <textarea class="field mt-2 font-mono text-xs" name="deploy_key_private" autocomplete="off" spellcheck="false" rows="4" placeholder="Paste a replacement private key only when rotating"></textarea>
+        <button class="btn mt-2" type="submit" name="deploy_key_action" value="import">Import key</button>
       </details>
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
-        {{ if !ManagedRestore || PlatformKind == "app" || (isset(LinkedApp) && LinkedApp != nil && LinkedApp.ServiceName != "") }}
-        <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" name="restart_after_deploy" {{ if !Ops.DeployConfig || Ops.DeployConfig.RestartAfterDeploy }}checked{{ end }}> Restart runtime after deploy</label>
-        {{ end }}
-        <div class="flex flex-wrap gap-2">
-        {{ if !ManagedRestore || PlatformKind == "app" || (isset(LinkedApp) && LinkedApp != nil && LinkedApp.ServiceName != "") }}
-          <button class="btn" formaction="{{ OpsActionBase }}/runtime-restart" type="submit" data-loading-label="Restarting..."><i data-lucide="refresh-cw"></i> Restart Runtime</button>
-        {{ end }}
-          <button class="btn" type="submit" data-loading-label="Saving..."><i data-lucide="save"></i> Save Config</button>
-          <button class="btn btn-primary" type="submit" name="deploy_config_action" value="save_deploy" data-loading-label="Saving & deploying..."><i data-lucide="git-pull-request-arrow"></i> Save & Deploy</button>
-        </div>
-      </div>
     </form>
     {{ if Ops.DeployConfig }}{{ if Ops.DeployConfig.LastDeployAt }}
     {{ if Ops.DeployConfig.LastDeployMessage }}

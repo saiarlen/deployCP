@@ -105,8 +105,8 @@ This document is written from the application code, not from assumptions about t
 ### Roles
 
 - `admin`: full panel and host-operation access.
-- `site_manager`: platform-scoped management depending on assigned access.
-- `user`: restricted platform-scoped access.
+- A `site_manager` can create platforms and manage sites across the server. Admin-only actions remain restricted.
+- Choose `user` to limit platform access to the sites selected under **Allowed Platforms**. Select at least one platform.
 
 ### Platform access
 

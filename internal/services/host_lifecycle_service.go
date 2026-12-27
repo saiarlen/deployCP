@@ -110,18 +110,22 @@ func (s *HostLifecycleService) Bootstrap(ctx context.Context, actor *uint, ip st
 	return result, nil
 }
 
-// PrepareUpdate refreshes only DeployCP's own restricted SSH bridge after a
-// binary update. It intentionally does not reconcile site users, FTP, nginx,
-// websites, applications, firewall rules, or any other platform state.
+// PrepareUpdate runs before the updated controller starts, with rollback available.
 func (s *HostLifecycleService) PrepareUpdate(ctx context.Context) (*HostLifecycleResult, error) {
 	result := &HostLifecycleResult{}
-	if s.platform == nil || strings.TrimSpace(s.cfg.Paths.RestrictedShellPath) == "" {
-		return result, nil
+	if s.platform != nil && strings.TrimSpace(s.cfg.Paths.RestrictedShellPath) != "" {
+		if err := s.platform.Users().EnsureRestrictedShell(ctx, s.cfg.Paths.RestrictedShellPath); err != nil {
+			return result, err
+		}
+		result.Steps = append(result.Steps, "restricted SSH bridge refreshed")
 	}
-	if err := s.platform.Users().EnsureRestrictedShell(ctx, s.cfg.Paths.RestrictedShellPath); err != nil {
-		return result, err
+	if s.cfg.App.Separated {
+		steps, err := hostops.UpgradeStatusPages(ctx)
+		if err != nil {
+			return result, fmt.Errorf("upgrade managed site configuration: %w", err)
+		}
+		result.Steps = append(result.Steps, steps...)
 	}
-	result.Steps = append(result.Steps, "restricted SSH bridge refreshed")
 	return result, nil
 }
 
@@ -143,7 +147,7 @@ func (s *HostLifecycleService) TeardownManaged(ctx context.Context, actor *uint,
 			return result, err
 		}
 		for i := range rules {
-			if !s.cfg.App.Separated || rules[i].Enabled {
+			if rules[i].Enabled && !ImportedFirewallRule(rules[i]) {
 				if err := s.firewall.DeleteRule(ctx, &rules[i], actor, ip); err != nil {
 					return result, err
 				}
@@ -152,7 +156,7 @@ func (s *HostLifecycleService) TeardownManaged(ctx context.Context, actor *uint,
 				return result, err
 			}
 		}
-		add(fmt.Sprintf("removed %d managed firewall rules", len(rules)))
+		add(fmt.Sprintf("removed %d firewall records", len(rules)))
 	}
 
 	if s.websites != nil {

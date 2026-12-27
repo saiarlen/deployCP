@@ -34,7 +34,7 @@ func TestSharedServiceDependencies(t *testing.T) {
 	check := func(unit string, blocked bool) {
 		t.Helper()
 		item := &models.ManagedService{Name: unit}
-		for _, action := range []string{"start", "enable", "restart", "stop", "disable"} {
+		for _, action := range []string{"start", "enable", "reload", "restart", "stop", "disable"} {
 			err := s.Action(ctx, item, action, nil, "127.0.0.1")
 			if blocked && (action == "stop" || action == "disable") {
 				if err == nil || !strings.Contains(err.Error(), "depends on it") {
@@ -43,6 +43,9 @@ func TestSharedServiceDependencies(t *testing.T) {
 			} else if err != nil {
 				t.Fatalf("%s %s failed: %v", action, unit, err)
 			}
+		}
+		if !blocked && s.Action(ctx, item, "reload", nil, "127.0.0.1") == nil {
+			t.Fatalf("inactive %s accepted reload", unit)
 		}
 		state, err := adapter.Services().Status(ctx, unit)
 		if err != nil || state.Active != blocked || state.Enabled != blocked {
@@ -67,6 +70,15 @@ func TestSharedServiceDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("php8.2-fpm", false)
+	check("nginx", true) // Nginx still serves the maintenance page.
+	if err := db.Model(&models.Website{}).Where("type = ?", "php").Update("maintenance_bypass_ips", "192.0.2.1").Error; err != nil {
+		t.Fatal(err)
+	}
+	check("php8.2-fpm", true)
+	check("php8.3-fpm", false)
+	if err := db.Where("type = ?", "php").Delete(&models.Website{}).Error; err != nil {
+		t.Fatal(err)
+	}
 	check("nginx", false)
 	insert(&models.Setting{Key: "panel_custom_domain", Value: "panel.example.test"})
 	check("nginx.service", true)
@@ -94,6 +106,15 @@ func TestSharedServiceDependencies(t *testing.T) {
 	}
 	check("cron", true)
 	if err := os.Remove(backup); err != nil {
+		t.Fatal(err)
+	}
+	catalog := filepath.Join(cfg.Paths.CronDir, "deploycp-catalog")
+	if err := os.WriteFile(catalog, []byte("refresh-runtime-catalogs"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("cron", true)
+	check("crond", true)
+	if err := os.Remove(catalog); err != nil {
 		t.Fatal(err)
 	}
 	insert(&models.CronJob{WebsiteID: 1})

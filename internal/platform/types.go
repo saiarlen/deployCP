@@ -18,11 +18,15 @@ type ServiceDefinition struct {
 }
 
 type ServiceStatus struct {
-	Name      string
-	Active    bool
-	Enabled   bool
-	SubState  string
-	RawOutput string
+	ActiveState   string
+	LoadState     string
+	UnitFileState string
+	FragmentPath  string
+	Name          string
+	Active        bool
+	Enabled       bool
+	SubState      string
+	RawOutput     string
 }
 
 type SiteUserSpec struct {
@@ -38,6 +42,7 @@ type ServiceManager interface {
 	Start(ctx context.Context, name string) error
 	Stop(ctx context.Context, name string) error
 	Restart(ctx context.Context, name string) error
+	Reload(ctx context.Context, name string) error
 	Enable(ctx context.Context, name string) error
 	Disable(ctx context.Context, name string) error
 	Status(ctx context.Context, name string) (ServiceStatus, error)

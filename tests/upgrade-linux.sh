@@ -21,7 +21,7 @@ if [[ -x "$release/candidate" ]]; then
   mv "$release/candidate" "$release/deploycp"
   echo "Testing upgrade between different controller builds"
 fi
-export DEPLOYCP_VERSION=v1.2.7
+export DEPLOYCP_VERSION=v1.2.8
 sqlite3() { command sqlite3 -cmd '.timeout 10000' "$@"; }
 scratch=$(mktemp -d)
 old_tree=$(stat -c '%d:%i' "$CORE_DIR")
@@ -30,6 +30,33 @@ cp bin/deploycp "$scratch/previous"
 cp bin/deploycp-ingress "$scratch/previous-ingress"
 echo 'customer content' > "$SITES_DIR/index.html"
 echo '# unmanaged nginx' > /etc/nginx/sites-available/customer.conf
+# Host actions invoke systemctl by absolute path. Use the same disposable
+# service shim as the installer, with a real reload of the lab Nginx.
+if [[ ! -e /usr/bin/systemctl ]]; then ln -s /tmp/install-tools/systemctl /usr/bin/systemctl; fi
+touch /tmp/install-tools/native
+systemctl start nginx
+# A managed Node site from v1.2.7, independent of the current generator.
+useradd -U -m -d "$SITES_DIR/older.test" -s /usr/sbin/nologin older
+install -d -m 0700 /var/lib/deploycp/registry
+printf '{"ID":19,"Domain":"older.test","Kind":"node","User":"older","UID":%d,"GID":%d}' \
+  "$(id -u older)" "$(id -g older)" >/var/lib/deploycp/registry/dcp-19.json
+vhost=/etc/nginx/sites-enabled/dcp-19.conf
+cat >"$scratch/old-vhost" <<'CONF'
+server {
+ listen 80;
+ server_name older.test;
+@SPACE@
+ root /home/deploycp-sites/older.test/htdocs;
+ disable_symlinks on;
+ index index.php index.html;
+ location ^~ /.well-known/acme-challenge/ { root /var/lib/deploycp/acme; }
+ location ~ /\. { deny all; }
+ location / { return 503; }
+}
+CONF
+# The old template includes one space on the empty TLS line.
+sed -i 's/^@SPACE@$/ /' "$scratch/old-vhost"
+install -m 0644 "$scratch/old-vhost" "$vhost"
 systemctl stop deploycp
 sqlite3 "$db" <<'SQL'
 INSERT INTO users(username,email,password_hash) VALUES('fixture','fixture@example.invalid','preserve-hash');
@@ -57,6 +84,7 @@ check_previous() {
   cmp "$scratch/previous" /usr/local/libexec/deploycp-transfer
   cmp "$scratch/previous-ingress" "$CORE_DIR/bin/deploycp-ingress"
   cmp "$scratch/original" "$ENV_FILE"
+  cmp "$scratch/old-vhost" "$vhost"
   [[ "$(sqlite3 "$db" "SELECT count(*) FROM sqlite_master WHERE name='deploycp_schema'")" == 1 ]]
 }
 systemctl start deploycp
@@ -121,10 +149,18 @@ page /profile
 [[ ! -e /etc/logrotate.d/deploycp-site-logs ]]
 echo 'PASS rollback remains pending until HTTP is ready'
 update
+# The exchange removed the directory inherited from the old installation.
+# Re-enter the new release before check_data starts the systemctl shim.
+cd "$CORE_DIR"
 check_data
 [[ $(stat -c '%d:%i' "$CORE_DIR") != "$old_tree" && ! -e /opt/.deploycp-update ]]
 diff <(grep -v '^APP_VERSION=' "$scratch/original") <(grep -v '^APP_VERSION=' "$ENV_FILE")
-[[ "$(sqlite3 "$db" 'SELECT MAX(version) FROM deploycp_schema')" -ge 5 ]]
+[[ "$(sqlite3 "$db" 'SELECT MAX(version) FROM deploycp_schema')" -ge 7 ]]
+sqlite3 "$db" 'SELECT build_preset, build_subdir FROM platform_deploy_configs LIMIT 0'
+grep -q '<h1>Awaiting deployment</h1>' "$vhost"
+grep -q 'client_max_body_size 5M;' "$vhost"
+[[ $(sqlite3 "$db" 'SELECT coalesce(length(maintenance_message),0) FROM platforms WHERE id=1') == 0 ]]
+echo 'PASS legacy vhost rollback and upgrade with empty maintenance message'
 [[ "$(sqlite3 "$db" 'SELECT cpu_quota FROM platforms WHERE id=1')" == 0 ]]
 if [[ ${prior_build:-false} == true ]]; then
   # Earlier controller builds used unkeyed session fingerprints. Always
@@ -134,7 +170,7 @@ else
   page /profile
 fi
 cmp "$CORE_DIR/bin/deploycp" /usr/local/libexec/deploycp-transfer
-grep -qx APP_VERSION=v1.2.7 "$ENV_FILE"
+grep -qx APP_VERSION=v1.2.8 "$ENV_FILE"
 for action in prepare-update bootstrap-host verify-host; do
   if "$release/deploycp" "$action" >/tmp/unpacked-maintenance 2>&1; then exit 1; fi
   grep -Fq 'use the installed /opt/deploycp/bin/deploycp' /tmp/unpacked-maintenance
@@ -145,7 +181,6 @@ grep -q refresh-runtime-catalogs /etc/cron.d/deploycp-catalog
 cmp /tmp/original-log-policy /etc/logrotate.d/deploycp
 cmp /tmp/fresh-site-log-policy /etc/logrotate.d/deploycp-site-logs
 echo 'PASS upgrade, login and version'
-cd "$CORE_DIR"
 bin/deploycp inventory > "$scratch/inventory"
 grep -q "references=1 platform=1" "$scratch/inventory"
 bin/deploycp reconcile-managed --preview --platform 1 | grep -q client
@@ -186,7 +221,7 @@ grep -q '^failed ' "$LOG_DIR/system/backup.status"
 echo 'PASS missing database refusal'
 # Prepare a failed snapshot without modifying the panel database.
 ln -s /bin/false "/tmp/install-tools/sqlite3"
-if DEPLOYCP_VERSION=v1.2.8 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
+if DEPLOYCP_VERSION=v1.2.9 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
 grep -i snapshot "$scratch/snapshot.log"
 mv "/tmp/install-tools/sqlite3" "$scratch/failed-snapshot"
 check_data

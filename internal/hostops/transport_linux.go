@@ -126,7 +126,7 @@ func Call(ctx context.Context, r Request, lock *os.File) (string, error) {
 	if r.Operation == "panel-domain" || r.Operation == "tls-issue" || r.Operation == "tls-renew" || r.Operation == "site-git" {
 		timeout = 4 * time.Minute
 	}
-	if r.Operation == "runtime-prepare" {
+	if r.Operation == "runtime-prepare" || r.Operation == "site-git" && r.Git != nil && r.Git.BuildPreset != "" {
 		timeout = 11 * time.Minute
 	}
 	if lock != nil {

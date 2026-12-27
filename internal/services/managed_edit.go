@@ -5,6 +5,7 @@ import (
 	"deploycp/internal/webpolicy"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,21 +59,30 @@ func (s *WebsiteService) updateManaged(ctx context.Context, id uint, in WebsiteI
 		if !webpolicy.ValidPublicSubpath(*in.PublicSubpath) {
 			return fmt.Errorf("use a folder relative to htdocs, such as public or build/dist")
 		}
-		if *in.PublicSubpath != "" && site.Type != "static" && site.Type != "php" {
+		if *in.PublicSubpath != "" && (site.UsesRuntimeProxy() || site.Type != "static" && site.Type != "php") {
 			return fmt.Errorf("only static and PHP sites serve a subfolder")
 		}
 		site.PublicSubpath = *in.PublicSubpath
 	}
+	if err := setManagedMaintenance(site, in); err != nil {
+		return err
+	}
+	site.Name = in.Name
+	site.Enabled = in.Enabled
+	site.PHPVersion = in.PHPVersion
+	return s.editManaged(ctx, site, "site-edit", hostops.SiteEdit{MaintenanceIPs: site.MaintenanceBypassIPs, MaintenanceMessage: site.MaintenanceMessage, Enabled: in.Enabled, PHP: in.PHPVersion, PublicSubpath: site.PublicSubpath}, actor, ip)
+}
+
+func setManagedMaintenance(site *models.Website, in WebsiteInput) error {
 	bypass, err := normalizeMaintenanceBypassIPs(in.MaintenanceBypassIPs)
 	if err != nil || strings.Count(bypass, "\n") >= 64 {
 		return fmt.Errorf("enter up to 64 valid maintenance addresses or networks")
 	}
 	site.MaintenanceBypassIPs = bypass
-	site.Name = in.Name
-	site.Enabled = in.Enabled
-	site.PHPVersion = in.PHPVersion
-	return s.editManaged(ctx, site, "site-edit", hostops.SiteEdit{MaintenanceIPs: site.MaintenanceBypassIPs, Enabled: in.Enabled, PHP: in.PHPVersion, PublicSubpath: site.PublicSubpath}, actor, ip)
+	site.MaintenanceMessage = in.MaintenanceMessage
+	return nil
 }
+
 func managedPHPOverrides(raw string) (hostops.PHPOverrides, error) {
 	var options hostops.PHPOverrides
 	for _, line := range strings.Split(raw, "\n") {
@@ -88,13 +98,24 @@ func managedPHPOverrides(raw string) (hostops.PHPOverrides, error) {
 				return options, fmt.Errorf("set display_errors once and use Off")
 			}
 			options.HideErrors = true
+		case "log_errors", "expose_php", "session.cookie_httponly", "session.cookie_secure":
+			flags := map[string]*bool{"log_errors": &options.LogErrors, "expose_php": &options.HideVersion, "session.cookie_httponly": &options.CookieHTTPOnly, "session.cookie_secure": &options.CookieSecure}
+			key = strings.ToLower(strings.TrimSpace(key))
+			want := "On"
+			if key == "expose_php" {
+				want = "Off"
+			}
+			if *flags[key] || !strings.EqualFold(value, want) {
+				return options, fmt.Errorf("set %s once and use %s", key, want)
+			}
+			*flags[key] = true
 		case "date.timezone":
 			if options.Timezone != "" || value == "" {
 				return options, fmt.Errorf("set date.timezone once and provide a timezone")
 			}
 			options.Timezone = value
 		default:
-			return options, fmt.Errorf("supported PHP directives are display_errors = Off and date.timezone")
+			return options, fmt.Errorf("unsupported PHP option. Use the listed PHP directives")
 		}
 	}
 	if !options.Valid() {
@@ -166,10 +187,10 @@ func (s *AppService) updateManaged(ctx context.Context, id uint, in AppInput, ac
 			env[ev.Key] = ev.Value
 		}
 	}
-	return s.saveManaged(ctx, app, env, actor, ip)
+	return s.saveManaged(ctx, app, env, actor, ip, false)
 }
 
-func (s *AppService) saveManaged(ctx context.Context, app *models.GoApp, env map[string]string, actor *uint, ip string) error {
+func (s *AppService) saveManaged(ctx context.Context, app *models.GoApp, env map[string]string, actor *uint, ip string, reset bool) error {
 	site, err := s.websites.Find(app.ID)
 	if err != nil {
 		return err
@@ -180,6 +201,17 @@ func (s *AppService) saveManaged(ctx context.Context, app *models.GoApp, env map
 	}
 	if site.Type != "proxy" || app.Runtime != site.ShellRuntime || app.Host != "127.0.0.1" || app.ServiceName != appSystemdServiceName(ref.Domain) {
 		return fmt.Errorf("use the linked systemd service and original website root")
+	}
+	status, statusErr := s.adapter.Services().Status(ctx, app.ServiceName)
+	if statusErr != nil {
+		return fmt.Errorf("cannot verify the runtime service: %w", statusErr)
+	}
+	if !status.Active {
+		return fmt.Errorf("start the runtime service before changing its settings")
+	}
+	operation := "runtime-edit"
+	if reset {
+		operation = "runtime-reset"
 	}
 	version := env["RUNTIME_VERSION"]
 	if version == "" {
@@ -221,13 +253,13 @@ func (s *AppService) saveManaged(ctx context.Context, app *models.GoApp, env map
 	app.ProxyTarget = "http://127.0.0.1:" + env["PORT"]
 	app.AppWorkingDirectory = app.WorkingDirectory
 	err = s.repo.EditManaged(app, env, func() error {
-		_, e := hostops.Call(ctx, hostops.Request{Operation: "runtime-edit", Runtime: op}, nil)
+		_, e := hostops.Call(ctx, hostops.Request{Operation: operation, Runtime: op}, nil)
 		return e
 	})
 	if err != nil {
 		return err
 	}
-	s.audit.Record(actor, "app.update", "app", fmt.Sprint(app.ID), ip, ref)
+	s.audit.Record(actor, operation, "app", fmt.Sprint(app.ID), ip, ref)
 	return nil
 }
 
@@ -278,6 +310,73 @@ func (s *WebsiteService) UpdateVhost(ctx context.Context, id uint, input string,
 	if err != nil {
 		return err
 	}
+	kind := site.Type
+	if site.UsesRuntimeProxy() {
+		kind = "proxy"
+	}
+	if _, err = webpolicy.Compile(value, kind); err != nil {
+		return err
+	}
 	site.CustomDirectives = value
 	return s.editManaged(ctx, site, "site-vhost", hostops.SiteEdit{Directives: value}, actor, ip)
+}
+
+// Apply a patch to the saved environment. Never send values back to the form.
+func patchEnvironment(vars []models.AppEnvVar, set, remove string) (map[string]string, error) {
+	env := map[string]string{}
+	for _, v := range vars {
+		env[v.Key] = v.Value
+	}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.ReplaceAll(set, "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		key = strings.TrimSpace(key)
+		if !ok || seen[key] || key == "HOST" || key == "PORT" || key == "RUNTIME_VERSION" || key == "PATH" {
+			return nil, fmt.Errorf("use one unique NAME=value per line. HOST, PORT, PATH and RUNTIME_VERSION are managed")
+		}
+		seen[key] = true
+		env[key] = value
+	}
+	for _, key := range strings.Fields(strings.ReplaceAll(remove, ",", " ")) {
+		if seen[key] || key == "HOST" || key == "PORT" || key == "RUNTIME_VERSION" || key == "PATH" {
+			return nil, fmt.Errorf("cannot remove a managed or updated variable")
+		}
+		if _, ok := env[key]; !ok {
+			return nil, fmt.Errorf("check the names of variables to remove")
+		}
+		delete(env, key)
+	}
+	if !(hostops.Runtime{Vars: runtimeVariables(env)}).ValidEnvironment() {
+		return nil, fmt.Errorf("check variable names and values. Use single-line values without single quotes and at most 4 KiB in total")
+	}
+	return env, nil
+}
+
+func (s *AppService) UpdateLaunch(ctx context.Context, id uint, work, entry, args, set, remove string, actor *uint, ip string) error {
+	app, err := s.repo.Find(id)
+	if err != nil {
+		return err
+	}
+	site, err := s.websites.Find(id)
+	if err != nil {
+		return err
+	}
+	if !s.cfg.App.Separated || !webpolicy.ValidPublicSubpath(work) || entry == "" || len(args) > 512 {
+		return fmt.Errorf("check the entry point, arguments and folder relative to htdocs")
+	}
+	env, err := patchEnvironment(app.EnvVars, set, remove)
+	if err != nil {
+		return err
+	}
+	app.WorkingDirectory = filepath.Join(site.RootPath, work)
+	app.StartArgs = args
+	if app.Runtime == "go" || app.Runtime == "binary" {
+		app.BinaryPath = entry
+	} else {
+		app.EntryPoint = entry
+	}
+	return s.saveManaged(ctx, app, env, actor, ip, false)
 }

@@ -47,7 +47,7 @@ func (s SiteArchive) worker(ctx context.Context, pipe *os.File, op string) error
 	// Independent SSH logins own private 0700 state. Do not walk their
 	// history or caches, or weaken the site UID's archive permissions.
 	cmd := exec.CommandContext(ctx, "/usr/bin/tar", "--create", "--file=-", "--hard-dereference",
-		"--exclude=./.deploycp-user-state", "--exclude=./.deploycp/deploy/id_deploy*",
+		"--exclude=./.deploycp-uploads", "--exclude=./.deploycp-user-state", "--exclude=./.deploycp/deploy/id_deploy*",
 		"--exclude=./.deploycp/managers", "--exclude=./.deploycp/npm-cache",
 		"--exclude=./.deploycp/npm-previous", "--exclude=./.deploycp/.npm-*",
 		"--exclude=./.deploycp-backup", "--directory", s.Home, ".")

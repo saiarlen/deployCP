@@ -39,7 +39,7 @@
     </div>
     <div class="manage-header-item">
       <span class="manage-header-label">Service</span>
-      <span class="manage-header-value">{{ if Status.Service.Active }}<span class="badge badge-ok">running</span>{{ else }}<span class="badge badge-danger">stopped</span>{{ end }}</span>
+      <span class="manage-header-value">{{ if Status.Service.Active }}<span class="badge badge-ok">running</span>{{ else }}<span class="badge badge-warn">{{ Status.State }}</span>{{ end }}</span>
     </div>
     <div class="manage-header-item">
       <span class="manage-header-label">Manager</span>
@@ -91,15 +91,8 @@
     </div>
   </div>
 
-  <!-- Delete App -->
-  <div class="surface p-5 border border-[var(--border)]">
-    <h3 class="text-sm font-semibold mb-2">Delete Platform</h3>
-    <p class="text-sm opacity-70 mb-4">Deleting this platform will remove runtime, users, database connections, configs, and files. This cannot be undone.</p>
-    <form action="/apps/{{ Status.App.ID }}/delete" method="post" data-confirm-message="Are you sure you want to delete this platform?" data-confirm-input-match="DELETE" data-confirm-input-label="Type DELETE to permanently remove this platform" data-confirm-input-hint="This removes users, database connections, runtime, and files.">
-      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-      <button class="btn btn-danger" type="submit">Delete Platform</button>
-    </form>
-  </div>
+  {{ include "platform_delete" }}
+
 </div>
 
 <!-- ═══════════ Runtime ═══════════ -->
@@ -184,11 +177,12 @@
       </div>
       <div class="rounded-md border border-[var(--border)] p-3">
         <p class="text-xs uppercase tracking-wide opacity-70">Service State</p>
-        <p class="mt-1">{{ if Status.Service.Active }}<span class="badge badge-ok">running</span>{{ else }}<span class="badge badge-danger">stopped</span>{{ end }}</p>
+        <p class="text-xs">Autostart {{ Status.Autostart }}</p>
+        <p class="mt-1">{{ if Status.Service.Active }}<span class="badge badge-ok">running</span>{{ else }}<span class="badge badge-warn">{{ Status.State }}</span>{{ end }}</p>
       </div>
       <div class="rounded-md border border-[var(--border)] p-3 sm:col-span-2">
         <p class="text-xs uppercase tracking-wide opacity-70">Health</p>
-        <p class="mt-1">{{ if Status.HealthOK }}<span class="badge badge-ok">healthy</span>{{ else }}<span class="badge badge-warn">degraded</span>{{ end }}</p>
+        <p class="mt-1">{{ if Status.State == "Unknown" }}<span class="badge badge-neutral">unknown</span>{{ else if Status.HealthOK }}<span class="badge badge-ok">healthy</span>{{ else }}<span class="badge badge-warn">degraded</span>{{ end }}</p>
       </div>
       {{ if Status.HealthError != "" }}
       <div class="rounded-xl border border-[var(--border)] p-3 text-sm sm:col-span-2">{{ Status.HealthError }}</div>
@@ -199,6 +193,7 @@
   <!-- Runtime Settings -->
   <div class="surface p-5">
     <h3 class="text-sm font-semibold mb-4">Runtime Settings</h3>
+    {{ if isset(RuntimeStopped) && RuntimeStopped }}<p class="settings-section-copy mb-3">Check the service status. Changes require a verified running service.</p>{{ end }}
     <form id="runtime-settings-form" action="/apps/{{ Status.App.ID }}/manage/runtime-settings" method="post" data-runtime-loading>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -206,24 +201,24 @@
         <label class="block text-sm font-medium">Process Manager
           <select class="field mt-2" name="process_manager" id="rt-pm" data-runtime="{{ Status.App.Runtime }}">
             <option value="systemd" {{ if Status.App.ProcessManager == "systemd" || Status.App.ProcessManager == "" }}selected{{ end }}>systemd</option>
-            <option value="pm2" {{ if Status.App.ProcessManager == "pm2" }}selected{{ end }}>pm2</option>
-            <option value="gunicorn" {{ if Status.App.ProcessManager == "gunicorn" }}selected{{ end }}>gunicorn</option>
-            <option value="uwsgi" {{ if Status.App.ProcessManager == "uwsgi" }}selected{{ end }}>uwsgi</option>
+            {{ if Status.App.Runtime == "node" }}<option value="pm2" {{ if Status.App.ProcessManager == "pm2" }}selected{{ end }}>pm2</option>{{ end }}
+            {{ if Status.App.Runtime == "python" }}<option value="gunicorn" {{ if Status.App.ProcessManager == "gunicorn" }}selected{{ end }}>gunicorn</option>{{ end }}
+            {{ if Status.App.Runtime == "python" }}<option value="uwsgi" {{ if Status.App.ProcessManager == "uwsgi" }}selected{{ end }}>uwsgi</option>{{ end }}
           </select>
         </label>
 
         <label class="block text-sm font-medium rt-pm-field rt-pm-pm2 rt-pm-gunicorn rt-pm-uwsgi">Workers
-          <input class="field mt-2" type="number" name="workers" min="0" value="{{ Status.App.Workers }}" placeholder="0 = auto/default">
+          <input class="field mt-2" type="number" name="workers" min="0" max="256" value="{{ Status.App.Workers }}" placeholder="0 = auto/default">
           <span class="text-xs opacity-50 mt-1">0 = use process manager default</span>
         </label>
 
         <label class="block text-sm font-medium rt-pm-field rt-pm-gunicorn rt-pm-uwsgi">Timeout (seconds)
-          <input class="field mt-2" type="number" name="timeout" min="0" value="{{ Status.App.Timeout }}" placeholder="0 = default">
+          <input class="field mt-2" type="number" name="timeout" min="0" max="86400" value="{{ Status.App.Timeout }}" placeholder="0 = default">
           <span class="text-xs opacity-50 mt-1">0 = use process manager default</span>
         </label>
 
         <label class="block text-sm font-medium">Proxy Port
-          <input class="field mt-2" type="number" name="port" min="1" max="65535" value="{{ Status.App.Port }}" placeholder="e.g. 8080">
+          <input class="field mt-2" type="number" name="port" min="{{ if ManagedRestore }}1024{{ else }}1{{ end }}" max="65535" value="{{ Status.App.Port }}" placeholder="e.g. 8080">
           <span class="text-xs opacity-50 mt-1">Updates bind/proxy port and reloads runtime config.</span>
         </label>
 
@@ -291,7 +286,7 @@
             <option value="on-failure" {{ if Status.App.RestartPolicy == "on-failure" }}selected{{ end }}>on-failure</option>
             <option value="always" {{ if Status.App.RestartPolicy == "always" }}selected{{ end }}>always</option>
             <option value="no" {{ if Status.App.RestartPolicy == "no" }}selected{{ end }}>no</option>
-            <option value="on-abnormal" {{ if Status.App.RestartPolicy == "on-abnormal" }}selected{{ end }}>on-abnormal</option>
+
           </select>
         </label>
 
@@ -307,15 +302,15 @@
 
         <label class="block text-sm font-medium rt-pm-field rt-pm-pm2">Exec Mode
           <select class="field mt-2" name="exec_mode">
-            <option value="fork" {{ if Status.App.ExecMode == "fork" || Status.App.ExecMode == "" }}selected{{ end }}>fork</option>
-            <option value="cluster" {{ if Status.App.ExecMode == "cluster" }}selected{{ end }}>cluster</option>
+            <option value="fork" {{ if Status.App.ExecMode == "fork" || (Status.App.ExecMode == "" && Status.App.Workers == 0) }}selected{{ end }}>fork</option>
+            <option value="cluster" {{ if Status.App.ExecMode == "cluster" || (Status.App.ExecMode == "" && Status.App.Workers > 0) }}selected{{ end }}>cluster</option>
           </select>
         </label>
 
       </div>
       <div class="mt-4 flex flex-wrap justify-end gap-2">
-        <button class="btn btn-primary" type="submit" name="runtime_apply" value="reconfigure" data-loading-label="Reconfiguring...">Reconfigure Runtime</button>
-        <button class="btn" type="submit" name="runtime_apply" value="reset" data-loading-label="Resetting...">Reset Runtime Process</button>
+        <button class="btn btn-primary" type="submit" name="runtime_apply" {{ if isset(RuntimeStopped) && RuntimeStopped }}disabled{{ end }} value="reconfigure" data-loading-label="Reconfiguring...">Reconfigure Runtime</button>
+        <button class="btn" type="submit" name="runtime_apply" {{ if isset(RuntimeStopped) && RuntimeStopped }}disabled{{ end }} value="reset" data-loading-label="Resetting...">Reset Runtime Process</button>
       </div>
     </form>
   </div>
@@ -335,7 +330,7 @@
         </div>
       </div>
     </div>
-    {{ if MariaDBItems }}
+    {{ if len(MariaDBItems) > 0 }}
     <div class="space-y-3 mb-5">
       {{ range _, db := MariaDBItems }}
       <div class="db-card">
@@ -352,7 +347,15 @@
             {{ if DBTools.MariaDB }}
             <a class="btn btn-sm" href="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/adminer" target="_blank" rel="noreferrer" title="Open in Adminer"><i data-lucide="table-2"></i> Adminer</a>
             {{ end }}
-            <form action="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/delete" method="post" data-confirm-message="Delete this database connection?">
+            <form action="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/delete" method="post"
+              {{ if localDatabase(db.Host) }}
+              data-confirm-title="Delete database" data-confirm-cta="Delete database"
+              data-confirm-message="Permanently delete {{ db.Database }}, all its data and the database user {{ db.Username }} on {{ db.Host }}:{{ db.Port }}? Make sure you have a backup."
+              data-confirm-input-match="{{ db.Database }}">
+              <input type="hidden" name="confirm_database" value="">
+              {{ else }}
+              data-confirm-message="Remove the saved connection to {{ db.Database }} on {{ db.Host }}:{{ db.Port }}? The external database and user will stay in place." data-confirm-cta="Remove connection">
+              {{ end }}
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
@@ -378,7 +381,7 @@
       <p>No MariaDB databases yet. Add one below.</p>
     </div>
     {{ end }}
-    <details class="db-add-section" {{ if !MariaDBItems }}open{{ end }}>
+    <details class="db-add-section" {{ if len(MariaDBItems) == 0 }}open{{ end }}>
       <summary class="db-add-toggle"><i data-lucide="plus"></i> Add MariaDB Database</summary>
       <form class="db-add-form" action="/apps/{{ Status.App.ID }}/manage/database" method="post" data-db-validate novalidate>
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
@@ -421,7 +424,7 @@
         </div>
       </div>
     </div>
-    {{ if PostgresItems }}
+    {{ if len(PostgresItems) > 0 }}
     <div class="space-y-3 mb-5">
       {{ range _, db := PostgresItems }}
       <div class="db-card">
@@ -438,7 +441,15 @@
             {{ if DBTools.Postgres }}
             <a class="btn btn-sm btn-ghost" href="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/postgres-adminer" target="_blank" title="Open this PostgreSQL connection directly in Adminer"><i data-lucide="layout-dashboard"></i> Adminer</a>
             {{ end }}
-            <form action="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/delete" method="post" data-confirm-message="Delete this database connection?">
+            <form action="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/delete" method="post"
+              {{ if localDatabase(db.Host) }}
+              data-confirm-title="Delete database" data-confirm-cta="Delete database"
+              data-confirm-message="Permanently delete {{ db.Database }}, all its data and the database user {{ db.Username }} on {{ db.Host }}:{{ db.Port }}? Make sure you have a backup."
+              data-confirm-input-match="{{ db.Database }}">
+              <input type="hidden" name="confirm_database" value="">
+              {{ else }}
+              data-confirm-message="Remove the saved connection to {{ db.Database }} on {{ db.Host }}:{{ db.Port }}? The external database and user will stay in place." data-confirm-cta="Remove connection">
+              {{ end }}
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
@@ -464,7 +475,7 @@
       <p>No PostgreSQL databases yet. Add one below.</p>
     </div>
     {{ end }}
-    <details class="db-add-section" {{ if !PostgresItems }}open{{ end }}>
+    <details class="db-add-section" {{ if len(PostgresItems) == 0 }}open{{ end }}>
       <summary class="db-add-toggle"><i data-lucide="plus"></i> Add PostgreSQL Database</summary>
       <form class="db-add-form" action="/apps/{{ Status.App.ID }}/manage/database" method="post" data-db-validate novalidate>
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
@@ -503,11 +514,11 @@
         <div class="db-engine-icon db-engine-redis"><i data-lucide="server"></i></div>
         <div>
           <h3 class="text-sm font-semibold">Redis</h3>
-          <p class="text-xs text-[var(--text-muted)] mt-0.5 font-mono">127.0.0.1:6379</p>
+          <p class="text-xs text-[var(--text-muted)] mt-0.5 font-mono">{{ if ManagedRestore }}Dedicated local instances or external connections{{ else }}127.0.0.1:6379{{ end }}</p>
         </div>
       </div>
     </div>
-    {{ if RedisItems }}
+    {{ if len(RedisItems) > 0 }}
     <div class="space-y-3 mb-5">
       {{ range _, r := RedisItems }}
       <div class="db-card">
@@ -523,18 +534,25 @@
             {{ if DBTools.Redis }}
             <a class="btn btn-sm btn-ghost" href="/apps/{{ Status.App.ID }}/manage/redis/{{ r.ID }}/info"><i data-lucide="activity"></i> Info</a>
             {{ end }}
-            <form action="/apps/{{ Status.App.ID }}/manage/redis/{{ r.ID }}/delete" method="post" data-confirm-message="Delete this Redis connection?">
+            <form action="/apps/{{ Status.App.ID }}/manage/redis/{{ r.ID }}/delete" method="post"
+              {{ if localDatabase(r.Host) }}
+              data-confirm-title="Remove Redis instance" data-confirm-cta="Remove instance"
+              data-confirm-message="Stop and remove the Redis instance on {{ r.Host }}:{{ r.Port }}? Apps using it will lose access.{{ if ManagedRestore }} Its data files will remain on the server for recovery.{{ end }}">
+              {{ else }}
+              data-confirm-message="Remove the saved connection to Redis on {{ r.Host }}:{{ r.Port }}? The external server and its data will stay in place." data-confirm-cta="Remove connection">
+              {{ end }}
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
           </div>
         </div>
         <details class="db-card-expand">
-          <summary class="db-expand-toggle"><i data-lucide="key"></i> Change Password</summary>
+          <summary class="db-expand-toggle"><i data-lucide="key"></i> {{ if !localDatabase(r.Host) }}Update saved credentials{{ else }}Change Password{{ end }}</summary>
           <form class="db-expand-form" action="/apps/{{ Status.App.ID }}/manage/redis/{{ r.ID }}/password" method="post">
             <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+            {{ if !localDatabase(r.Host) }}<p class="text-xs mb-2">Change the password on the external Redis server first. Only the saved connection changes here.</p>{{ end }}
             <div class="flex gap-2">
-              <input class="field flex-1" type="text" name="password" autocomplete="new-password" placeholder="New Redis password" required>
+              <input class="field flex-1" type="text" name="password" autocomplete="new-password" title="For external Redis this updates only the stored connection password" placeholder="Connection password" required>
               <button type="button" class="btn" onclick="this.previousElementSibling.value=generatePanelPassword()">Generate</button>
               <button class="btn btn-primary" type="submit">Update</button>
             </div>
@@ -549,7 +567,7 @@
       <p>No Redis connections yet. Add one below.</p>
     </div>
     {{ end }}
-    <details class="db-add-section" {{ if !RedisItems }}open{{ end }}>
+    <details class="db-add-section" {{ if len(RedisItems) == 0 }}open{{ end }}>
       <summary class="db-add-toggle"><i data-lucide="plus"></i> Add Redis Connection</summary>
       <form class="db-add-form" action="/apps/{{ Status.App.ID }}/manage/redis" method="post" data-db-validate novalidate>
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
@@ -561,11 +579,11 @@
             <input class="field mt-2" name="host" value="127.0.0.1">
           </label>
           <label class="block text-sm font-medium">Port
-            <input class="field mt-2" name="port" value="6379">
+            <input class="field mt-2" name="port" type="number" min="1" max="65535" {{ if ManagedRestore }}data-redis-port placeholder="Automatic (6380+)"{{ else }}value="6379"{{ end }}>
           </label>
           <label class="block text-sm font-medium">DB Number
             <input class="field mt-2" type="number" name="db" value="0" min="0">
-            <span class="text-xs text-[var(--text-muted)] mt-1 block">Already-used numbers are auto-incremented.</span>
+            <span class="text-xs text-[var(--text-muted)] mt-1 block">{{ if ManagedRestore }}<span data-redis-help>Local instances use an available port from 6380 and a private DB number from 0 to 255.</span>{{ else }}Already-used numbers are auto-incremented.{{ end }}</span>
           </label>
           <label class="block text-sm font-medium">Password
             <div class="flex gap-2 mt-2">
@@ -600,7 +618,7 @@
       <div class="ssl-progress-item">Requesting certificate from Let’s Encrypt</div>
       <div class="ssl-progress-item">Writing cert paths back into DeployCP</div>
     </div>
-    <form class="ssl-issue-form flex flex-wrap items-end gap-2" action="/apps/{{ Status.App.ID }}/manage/ssl/letsencrypt" method="post" data-progress-target="#app-ssl-progress">
+    <form class="ssl-issue-form flex flex-wrap items-end gap-2" action="/apps/{{ Status.App.ID }}/manage/ssl/letsencrypt" method="post" {{ if ManagedRestore }}data-confirm-message="This will replace any active certificate for the site and all aliases. Continue?"{{ end }} data-progress-target="#app-ssl-progress">
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <label class="block flex-1 text-sm font-medium">Domain
         <input class="field mt-2" name="domain" placeholder="example.com" required>
@@ -619,7 +637,7 @@
   <div class="surface p-5 mb-5">
     <h3 class="text-sm font-semibold mb-2">Import Certificate</h3>
     <p class="text-sm opacity-70 mb-4">Paste your existing certificate PEM files below.</p>
-    <form class="space-y-4" action="/apps/{{ Status.App.ID }}/manage/ssl/import" method="post">
+    <form class="space-y-4" action="/apps/{{ Status.App.ID }}/manage/ssl/import" method="post" {{ if ManagedRestore }}data-confirm-message="This will replace any active certificate for the site and all aliases. Continue?"{{ end }}>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <label class="block text-sm font-medium">Domain
         <input class="field mt-2" name="domain" placeholder="example.com" required>
@@ -643,7 +661,7 @@
   <div class="surface p-5">
     <h3 class="text-sm font-semibold mb-2">Self-Signed Certificate</h3>
     <p class="text-sm opacity-70 mb-4">Generate a self-signed certificate for development or internal use.</p>
-    <form class="flex flex-wrap items-end gap-2" action="/apps/{{ Status.App.ID }}/manage/ssl/self-signed" method="post">
+    <form class="flex flex-wrap items-end gap-2" action="/apps/{{ Status.App.ID }}/manage/ssl/self-signed" method="post" {{ if ManagedRestore }}data-confirm-message="A self-signed certificate causes browser warnings. This will replace any active certificate for the site and all aliases. Continue?"{{ end }}>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <label class="block flex-1 text-sm font-medium">Domain
         <input class="field mt-2" name="domain" placeholder="example.com" required>
@@ -741,11 +759,11 @@
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div>
         <h3 class="text-sm font-semibold">FTP Users</h3>
-        <p class="text-xs opacity-60 mt-1">Manage FTP access accounts for this application.</p>
+        <p class="text-xs opacity-60 mt-1">{{ if ManagedRestore }}Use explicit FTPS on port 21 and verify the server certificate. Plain FTP is disabled.{{ else }}Manage FTP access accounts for this application.{{ end }}</p>
       </div>
     </div>
 
-    {{ if FTPUsers }}
+    {{ if len(FTPUsers) > 0 }}
     <div class="space-y-3 mb-4">
       {{ range _, u := FTPUsers }}
       <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] p-4">
@@ -782,7 +800,7 @@
     <p class="text-sm opacity-70 mb-4">No FTP users configured. Add one below to enable FTP access.</p>
     {{ end }}
 
-    <details class="pt-3 border-t border-[var(--border)]" {{ if !FTPUsers }}open{{ end }}>
+    <details class="pt-3 border-t border-[var(--border)]" {{ if len(FTPUsers) == 0 }}open{{ end }}>
       <summary class="cursor-pointer text-sm font-semibold hover:underline select-none">+ Add FTP User</summary>
       <form class="mt-4 space-y-4" action="/apps/{{ Status.App.ID }}/manage/ftp-users" method="post">
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
@@ -798,11 +816,11 @@
           </label>
         </div>
         <label class="block text-sm font-medium">Home Directory
-          <input class="field mt-2 font-mono text-xs" name="home_dir" value="{{ DefaultHomeDir }}" placeholder="/home/app/workdir">
+          <input class="field mt-2 font-mono text-xs" name="home_dir" value="{{ DefaultHomeDir }}" {{ if ManagedRestore }}readonly{{ end }}>
           <span class="text-xs opacity-50 mt-1">The root directory this FTP user can access. Defaults to the application working directory.</span>
         </label>
         <div class="flex justify-end">
-          <button class="btn btn-primary" type="submit">Add FTP User</button>
+          <button class="btn btn-primary" type="submit">Add FTPS User</button>
         </div>
       </form>
     </details>
@@ -829,21 +847,21 @@
         <strong><span class="badge {{ if Ops.HealthLatest.Status == "ok" }}badge-ok{{ else if Ops.HealthLatest.Status == "critical" }}badge-danger{{ else }}badge-warn{{ end }}">{{ Ops.HealthLatest.Status }}</span></strong>
         <small>{{ formatTime(Ops.HealthLatest.CheckedAt) }}</small>
       </div>
-      <div class="ops-health-metric"><span>Service</span><strong>{{ Ops.HealthLatest.ServiceStatus }}</strong></div>
-      <div class="ops-health-metric"><span>HTTP</span><strong>{{ Ops.HealthLatest.HTTPStatusCode }}</strong></div>
-      <div class="ops-health-metric"><span>SSL</span><strong>{{ Ops.HealthLatest.SSLStatus }}</strong></div>
-      <div class="ops-health-metric"><span>Disk</span><strong>{{ formatPct(Ops.HealthLatest.DiskUsedPct) }}</strong></div>
+      <div class="ops-health-metric"><span>Service</span><strong>{{ healthLabel(Ops.HealthLatest.ServiceStatus) }}</strong></div>
+      <div class="ops-health-metric"><span>HTTP</span><strong>{{ if Ops.HealthLatest.HTTPStatusCode }}{{ Ops.HealthLatest.HTTPStatusCode }}{{ else }}Unknown{{ end }}</strong></div>
+      <div class="ops-health-metric"><span>SSL</span><strong>{{ healthLabel(Ops.HealthLatest.SSLStatus) }}</strong></div>
+      <div class="ops-health-metric"><span>Disk</span><strong>{{ if Ops.HealthLatest.DiskUsedPct < 0 }}Unknown{{ else }}{{ formatPct(Ops.HealthLatest.DiskUsedPct) }}{{ end }}</strong></div>
     </div>
     <div class="ops-health-message">{{ Ops.HealthLatest.Message }}</div>
     {{ else }}
     <div class="ops-health-empty">No health checks have been recorded yet.</div>
     {{ end }}
-    {{ if Ops.HealthHistory }}
+    {{ if len(Ops.HealthHistory) > 0 }}
     <details class="ops-health-history">
       <summary>
         <span>
           <strong>Recent health history</strong>
-          <small>{{ len(Ops.HealthHistory) }} latest checks</small>
+          <small>{{ if len(Ops.HealthHistory) == 1 }}1 check{{ else }}{{ len(Ops.HealthHistory) }} checks{{ end }}</small>
         </span>
         <i data-lucide="chevron-down"></i>
       </summary>
@@ -852,10 +870,10 @@
         <div class="ops-health-history-row">
           <div class="ops-health-history-time">{{ formatTime(check.CheckedAt) }}</div>
           <div><span class="badge {{ if check.Status == "ok" }}badge-ok{{ else if check.Status == "critical" }}badge-danger{{ else }}badge-warn{{ end }}">{{ check.Status }}</span></div>
-          <div><span>Service</span><strong>{{ check.ServiceStatus }}</strong></div>
-          <div><span>HTTP</span><strong>{{ check.HTTPStatusCode }}</strong></div>
-          <div><span>SSL</span><strong>{{ check.SSLStatus }}</strong></div>
-          <div><span>Disk</span><strong>{{ formatPct(check.DiskUsedPct) }}</strong></div>
+          <div><span>Service</span><strong>{{ healthLabel(check.ServiceStatus) }}</strong></div>
+          <div><span>HTTP</span><strong>{{ if check.HTTPStatusCode }}{{ check.HTTPStatusCode }}{{ else }}Unknown{{ end }}</strong></div>
+          <div><span>SSL</span><strong>{{ healthLabel(check.SSLStatus) }}</strong></div>
+          <div><span>Disk</span><strong>{{ if check.DiskUsedPct < 0 }}Unknown{{ else }}{{ formatPct(check.DiskUsedPct) }}{{ end }}</strong></div>
         </div>
         {{ end }}
       </div>
@@ -876,7 +894,7 @@
 
   <div class="surface p-5 border border-[var(--border)]">
     <h3 class="text-sm font-semibold mb-2">Repair Platform</h3>
-    <p class="text-sm opacity-70 mb-4">{{ if ManagedRestore }}Recreate missing managed Nginx and runtime service files. Review manually edited files separately.{{ else }}Rebuild the platform configuration and permissions from saved settings.{{ end }}</p>
+    <p class="text-sm opacity-70 mb-4">{{ if ManagedRestore }}Recreate missing managed Nginx, PHP-FPM pool and runtime service files. Stopped apps stay stopped. Review manually edited files separately.{{ else }}Rebuild the platform configuration and permissions from saved settings.{{ end }}</p>
     <form action="{{ OpsActionBase }}/repair" method="post" data-confirm-message="Repair this platform from saved metadata now?" data-runtime-loading>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <button class="btn btn-warning" type="submit" data-loading-label="Repairing..."><i data-lucide="wrench"></i> Repair Platform</button>
@@ -885,65 +903,7 @@
   {{ end }}
 </div>
 
-<!-- ═══════════ Logs ═══════════ -->
-<div class="manage-panel" data-panel="logs">
-  <div class="log-panel" id="app-log-controls" data-app-id="{{ Status.App.ID }}">
-    <div class="log-head">
-      <div class="log-head-left">
-        <div class="log-head-icon-wrap"><i data-lucide="scroll-text"></i></div>
-        <div class="log-head-copy">
-          <div class="log-head-title">Logs</div>
-          <div class="log-head-sub">Application stdout, stderr and process output</div>
-        </div>
-      </div>
-      <div class="log-head-right">
-        <label class="log-toggle" title="Auto-scroll to bottom">
-          <input type="checkbox" id="app-log-autoscroll" checked>
-          <span>Auto-scroll</span>
-        </label>
-        <label class="log-toggle" title="Auto-refresh every 3s">
-          <input type="checkbox" id="app-log-live">
-          <span>Live tail</span>
-        </label>
-      </div>
-    </div>
-    <div class="log-controls-row">
-      <label class="log-field">
-        <span>Log file</span>
-        <select class="field log-ctl log-ctl-file" id="app-log-file">
-          <option value="">Loading...</option>
-        </select>
-      </label>
-      <label class="log-field">
-        <span>Lines</span>
-        <select class="field log-ctl log-ctl-sm" id="app-log-lines">
-          <option value="100">100</option>
-          <option value="250">250</option>
-          <option value="500" selected>500</option>
-          <option value="1000">1000</option>
-          <option value="2000">2000</option>
-        </select>
-      </label>
-      <div class="log-search-wrap">
-        <i data-lucide="search" class="log-search-icon"></i>
-        <input class="field log-search-input" id="app-log-search" placeholder="Filter lines or use a regex" spellcheck="false">
-      </div>
-      <button class="btn btn-primary log-refresh-btn" id="app-log-update"><i data-lucide="refresh-cw"></i> Refresh</button>
-    </div>
-    <div class="log-stats-bar">
-      <div class="log-stats-main">
-        <span id="app-log-summary-label">Select a log file and click Refresh</span>
-        <span class="log-header-file" id="app-log-meta"></span>
-      </div>
-      <span id="app-log-summary-count"></span>
-    </div>
-    <div class="log-viewer-shell">
-      <div class="log-terminal" id="app-log-viewer">
-        <div class="log-empty">Select a log file and press Refresh to load the latest lines.</div>
-      </div>
-    </div>
-  </div>
-</div>
+{{ include "platform_logs" }}
 
 <script>
 $(function () {
@@ -956,6 +916,8 @@ $(function () {
     $('.manage-panel').each(function () {
       $(this).toggleClass('manage-panel-active', $(this).data('panel') === name);
     });
+    if (name === 'logs') $(document).trigger('deploycp:logs');
+    if (name === 'file-manager') $(document).trigger('deploycp:files');
     var bar = document.getElementById('manage-tabs');
     var selected = bar && bar.querySelector('.manage-tab-active');
     if (selected) bar.scrollLeft = Math.max(0, selected.offsetLeft - bar.offsetLeft - 12);
@@ -1058,6 +1020,16 @@ $(function () {
       copyNotify(false, 'Could not copy');
     });
   });
+  $('[data-redis-port]').each(function() {
+    var port = $(this), form = port.closest('form');
+    form.find('[name=host]').on('input', function(){
+      var local = ['', 'localhost', '127.0.0.1', '::1'].indexOf(this.value.trim().toLowerCase()) >= 0;
+      port.attr('placeholder', local ? 'Automatic (6380+)' : '6379');
+      form.find('[name=db]').attr('max',local ? '255' : null);
+      form.find('[name=password]').prop('required',local);
+      form.find('[data-redis-help]').text(local ? 'Local instances use an available port from 6380 and a private DB number from 0 to 255.' : 'External connections default to port 6379. A used DB number advances to the next free number.');
+    }).trigger('input');
+  });
   $(document).on('submit', 'form[data-runtime-loading]', function(e) {
     if (e.isDefaultPrevented && e.isDefaultPrevented()) return;
     var form = this;
@@ -1077,8 +1049,11 @@ $(function () {
     var pm = $('#rt-pm').val() || 'systemd';
     $('.rt-pm-field').hide().find(':input').prop('disabled', true);
     $('.rt-pm-' + pm).show().find(':input').prop('disabled', false);
+      if (pm === 'pm2' && $('[name=exec_mode]', $('#rt-pm').closest('form')).val() === 'fork') {
+        $('.rt-pm-field [name=workers]').prop('disabled', true).closest('label').hide();
+      }
   }
-  $('#rt-pm').on('change', togglePmFields);
+  $('#rt-pm, .rt-pm-field [name=exec_mode]').on('change', togglePmFields);
   togglePmFields();
 });
 if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -1093,7 +1068,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     <form action="/websites/{{ Item.ID }}/toggle" method="post" style="display:inline" {{ if Item.Enabled }}data-confirm-message="Enable maintenance mode for this platform?"{{ end }}>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <input type="hidden" name="enabled" value="{{ if Item.Enabled }}false{{ else }}true{{ end }}">
-      <button class="btn {{ if Item.Enabled }}btn-warning{{ else }}btn-success{{ end }}" type="submit">{{ if Item.Enabled }}Enable Maintenance{{ else }}Disable Maintenance{{ end }}</button>
+      <button class="btn {{ if Item.Enabled }}btn-warning{{ else }}btn-success{{ end }}" type="submit" {{ if CacheOn && Item.Enabled }}disabled title="Disable the Varnish policy first"{{ end }}>{{ if Item.Enabled }}Enable Maintenance{{ else }}Disable Maintenance{{ end }}</button>
     </form>
   </div>
   <div class="manage-header-grid">
@@ -1147,15 +1122,21 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 
 <!-- ═══════════ Settings ═══════════ -->
 <div class="manage-panel manage-panel-active" data-panel="settings">
+  {{ if CacheOn }}<p class="surface p-4 mb-4 text-sm">Disable the Varnish policy before enabling maintenance, changing the public root or deleting this site.</p>{{ end }}
   <div class="platform-settings-stack">
 
   <!-- Domain Settings -->
+  {{ if ManagedVhost && ProxySite }}
+  <div class="surface p-5">
+    <h3 class="settings-section-title">Platform Structure</h3>
+    <p class="settings-section-copy">Application files are under <code>{{ RootPathBase }}</code>. {{ if LinkedApp != nil }}Nginx forwards requests to the runtime service.{{ else }}Visitors see the awaiting deployment page until you attach a service.{{ end }}</p>
+  </div>
+  {{ else }}
   <div class="surface p-5">
     <form action="/websites/{{ Item.ID }}" method="post">
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <input type="hidden" name="type" value="{{ Item.Type }}">
-      <input type="hidden" name="enabled" value="{{ Item.Enabled }}">
-      <input type="hidden" name="primary_domain" value="{{ if len(Item.Domains) > 0 }}{{ Item.Domains[0].Domain }}{{ end }}">
+      <input type="hidden" name="primary_domain" value="{{ PrimaryDomain }}">
       <div class="settings-section-head">
         <div>
           <h3 class="settings-section-title">Platform Structure</h3>
@@ -1176,22 +1157,23 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         </div>
         <label class="platform-structure-subfolder">
           <span class="platform-structure-kicker">Served subfolder</span>
-          <input class="field font-mono text-sm" name="root_subpath" value="{{ RootPathSuffix }}" maxlength="255" placeholder="htdocs default">
+          <input class="field font-mono text-sm" name="root_subpath" value="{{ RootPathSuffix }}" {{ if CacheOn }}readonly{{ end }} maxlength="255" placeholder="htdocs default">
         </label>
       </div>
       <div class="platform-structure-foot">Leave the subfolder blank to serve directly from <span class="font-mono">htdocs</span>.</div>
       <div class="mt-4 flex justify-end">
-        <button class="btn btn-primary" type="submit">Save</button>
+        <button class="btn btn-primary" type="submit" {{ if CacheOn }}disabled{{ end }}>Save</button>
       </div>
     </form>
   </div>
 
+  {{ end }}
   <!-- Site User Settings -->
   <div class="surface p-5">
     <div class="settings-section-head">
       <div>
         <h3 class="settings-section-title">Primary Access</h3>
-        <p class="settings-section-copy">SSH opens in the platform home directory while the public site is served from <span class="font-mono text-xs">{{ PublicRoot }}</span>.</p>
+        <p class="settings-section-copy">SSH opens in the platform home directory.{{ if !ProxySite }} The public root is <code>{{ PublicRoot }}</code>.{{ end }}</p>
       </div>
       {{ if Item.SiteUser }}
       <span class="badge {{ if Item.SiteUser.IsActive && Item.SiteUser.SSHEnabled }}badge-ok{{ else }}badge-neutral{{ end }}">{{ if !Item.SiteUser.IsActive }}Inactive{{ else if Item.SiteUser.SSHEnabled }}Active{{ else }}SSH disabled{{ end }}</span>
@@ -1269,7 +1251,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     <div class="settings-section-head">
       <div>
         <h3 class="settings-section-title">PHP Runtime</h3>
-        <p class="settings-section-copy">Tune the PHP-FPM version and common request limits for this platform.</p>
+        <p class="settings-section-copy">{{ if ManagedVhost }}{{ if !Item.PhpSettings }}These are pool defaults. Saving makes the limits mandatory for this site. {{ end }}Nginx also limits each request to {{ if Item.ClientMaxBodySize }}{{ Item.ClientMaxBodySize }}{{ else }}5M{{ end }}. Check the Vhost tab for larger uploads.{{ else }}Tune the PHP-FPM version and common request limits for this platform.{{ end }}</p>
       </div>
     </div>
     {{ if PHPRuntimeHealth.Applicable }}
@@ -1303,79 +1285,34 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <label class="block text-sm font-medium">PHP-FPM Version
-          <select class="field mt-2" name="php_version">
-            {{ if len(PHPVersions) == 0 }}
-              <option value="" selected disabled>No PHP-FPM versions installed</option>
-            {{ else }}
-              {{ range _, v := PHPVersions }}
-                <option value="{{ v }}" {{ if v == Item.PHPVersion }}selected{{ end }}>PHP {{ v }}</option>
-              {{ end }}
+          <select class="field mt-2" name="php_version" required>
+            {{ if !PHPVersionAvailable }}
+              <option value="" selected disabled>{{ if Item.PHPVersion }}PHP {{ Item.PHPVersion }} unavailable{{ else }}Select a PHP-FPM version{{ end }}</option>
+            {{ end }}
+            {{ range _, v := PHPVersions }}
+              <option value="{{ v }}" {{ if v == Item.PHPVersion }}selected{{ end }}>PHP {{ v }}</option>
             {{ end }}
           </select>
-          <span class="text-xs opacity-70 mt-1 block">PHP websites use host PHP-FPM services. Managed PHP CLI runtimes are separate.</span>
+          <span class="text-xs opacity-70 mt-1 block">{{ if len(PHPVersions) == 0 }}No PHP-FPM versions installed. Install PHP-FPM before saving.{{ else if !PHPVersionAvailable }}Choose an installed PHP-FPM version before saving.{{ else }}PHP websites use host PHP-FPM services. Managed PHP CLI runtimes are separate.{{ end }}</span>
         </label>
-        <label class="block text-sm font-medium">memory_limit
-          <select class="field mt-2" name="memory_limit">
-            <option value="64M" {{ if PhpCfg.MemoryLimit == "64M" }}selected{{ end }}>64M</option>
-            <option value="128M" {{ if PhpCfg.MemoryLimit == "128M" }}selected{{ end }}>128M</option>
-            <option value="256M" {{ if PhpCfg.MemoryLimit == "256M" }}selected{{ end }}>256M</option>
-            <option value="512M" {{ if PhpCfg.MemoryLimit == "512M" }}selected{{ end }}>512M</option>
-            <option value="1024M" {{ if PhpCfg.MemoryLimit == "1024M" }}selected{{ end }}>1024M</option>
+        {{ range _, field := PHPLimits }}
+        <label class="block text-sm font-medium">{{ field.Name }}
+          <select class="field mt-2" name="{{ field.Name }}">
+            {{ range _, value := field.Options }}
+            <option value="{{ value }}" {{ if value == field.Value }}selected{{ end }}>{{ value }}</option>
+            {{ end }}
           </select>
         </label>
-        <label class="block text-sm font-medium">max_execution_time
-          <select class="field mt-2" name="max_execution_time">
-            <option value="30" {{ if PhpCfg.MaxExecutionTime == "30" }}selected{{ end }}>30</option>
-            <option value="60" {{ if PhpCfg.MaxExecutionTime == "60" }}selected{{ end }}>60</option>
-            <option value="120" {{ if PhpCfg.MaxExecutionTime == "120" }}selected{{ end }}>120</option>
-            <option value="300" {{ if PhpCfg.MaxExecutionTime == "300" }}selected{{ end }}>300</option>
-            <option value="600" {{ if PhpCfg.MaxExecutionTime == "600" }}selected{{ end }}>600</option>
-          </select>
-        </label>
-        <label class="block text-sm font-medium">max_input_time
-          <select class="field mt-2" name="max_input_time">
-            <option value="30" {{ if PhpCfg.MaxInputTime == "30" }}selected{{ end }}>30</option>
-            <option value="60" {{ if PhpCfg.MaxInputTime == "60" }}selected{{ end }}>60</option>
-            <option value="120" {{ if PhpCfg.MaxInputTime == "120" }}selected{{ end }}>120</option>
-            <option value="300" {{ if PhpCfg.MaxInputTime == "300" }}selected{{ end }}>300</option>
-          </select>
-        </label>
-        <label class="block text-sm font-medium">max_input_vars
-          <select class="field mt-2" name="max_input_vars">
-            <option value="1000" {{ if PhpCfg.MaxInputVars == "1000" }}selected{{ end }}>1000</option>
-            <option value="5000" {{ if PhpCfg.MaxInputVars == "5000" }}selected{{ end }}>5000</option>
-            <option value="10000" {{ if PhpCfg.MaxInputVars == "10000" }}selected{{ end }}>10000</option>
-          </select>
-        </label>
-        <label class="block text-sm font-medium">post_max_size
-          <select class="field mt-2" name="post_max_size">
-            <option value="8M" {{ if PhpCfg.PostMaxSize == "8M" }}selected{{ end }}>8M</option>
-            <option value="16M" {{ if PhpCfg.PostMaxSize == "16M" }}selected{{ end }}>16M</option>
-            <option value="32M" {{ if PhpCfg.PostMaxSize == "32M" }}selected{{ end }}>32M</option>
-            <option value="64M" {{ if PhpCfg.PostMaxSize == "64M" }}selected{{ end }}>64M</option>
-            <option value="128M" {{ if PhpCfg.PostMaxSize == "128M" }}selected{{ end }}>128M</option>
-            <option value="256M" {{ if PhpCfg.PostMaxSize == "256M" }}selected{{ end }}>256M</option>
-          </select>
-        </label>
-        <label class="block text-sm font-medium">upload_max_filesize
-          <select class="field mt-2" name="upload_max_filesize">
-            <option value="8M" {{ if PhpCfg.UploadMaxFilesize == "8M" }}selected{{ end }}>8M</option>
-            <option value="16M" {{ if PhpCfg.UploadMaxFilesize == "16M" }}selected{{ end }}>16M</option>
-            <option value="32M" {{ if PhpCfg.UploadMaxFilesize == "32M" }}selected{{ end }}>32M</option>
-            <option value="64M" {{ if PhpCfg.UploadMaxFilesize == "64M" }}selected{{ end }}>64M</option>
-            <option value="128M" {{ if PhpCfg.UploadMaxFilesize == "128M" }}selected{{ end }}>128M</option>
-            <option value="256M" {{ if PhpCfg.UploadMaxFilesize == "256M" }}selected{{ end }}>256M</option>
-          </select>
-        </label>
+        {{ end }}
       </div>
       <div class="mt-4">
         <label class="block text-sm font-medium">Additional Configuration Directives
           <textarea class="field mt-2 font-mono text-xs" name="additional_directives" rows="5" {{ if ManagedVhost }}aria-describedby="php-directive-help"{{ end }} placeholder="e.g. display_errors = Off&#10;date.timezone = UTC">{{ PhpCfg.AdditionalDirectives }}</textarea>
         </label>
-        {{ if ManagedVhost }}<p id="php-directive-help" class="settings-section-copy">You can set <code>display_errors = Off</code> and <code>date.timezone = UTC</code>, one per line. Replace UTC with your preferred time zone.</p>{{ end }}
+        {{ if ManagedVhost }}<p id="php-directive-help" class="settings-section-copy">Enter one directive per line. Supported values include <code>display_errors = Off</code>, <code>log_errors = On</code>, <code>expose_php = Off</code>, <code>session.cookie_httponly = On</code>, <code>session.cookie_secure = On</code> (HTTPS only) and <code>date.timezone = UTC</code> or another time zone.</p>{{ end }}
       </div>
       <div class="mt-4 flex justify-end">
-        <button class="btn btn-primary" type="submit">Save PHP Settings</button>
+        <button class="btn btn-primary" type="submit" {{ if len(PHPVersions) == 0 }}disabled{{ end }}>Save PHP Settings</button>
       </div>
     </form>
 	  </div>
@@ -1386,7 +1323,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 	    <div class="settings-section-head">
 	      <div>
 	        <h3 class="settings-section-title">Platform Runtime</h3>
-	        <p class="settings-section-copy">Controls the runtime version used by the site user's SSH shell and deployment commands. If a managed service exists, it is reconfigured with the same version.</p>
+	        <p class="settings-section-copy">Controls the runtime version used by new SSH sessions, scheduled jobs and deployment builds. If a managed service exists, it is reconfigured with the same version.</p>
 	      </div>
 	    </div>
 	    <form action="/websites/{{ Item.ID }}/manage/platform-runtime" method="post" data-runtime-loading>
@@ -1427,19 +1364,19 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 	          <input type="hidden" name="runtime_version" value="">
 	          <input class="field mt-2" type="text" value="Not required for Binary / Other" readonly>
 	          {{ end }}
-	          <span class="text-xs opacity-50 mt-1">Open a new SSH session after changing this value.</span>
+	          <span class="text-xs opacity-50 mt-1">{{ if RuntimeStopped }}Start the service to change its version.{{ else }}Open a new SSH session after changing this value.{{ end }}</span>
 	        </label>
 	      </div>
 	      {{ if RuntimeSetupRuntime != "binary" }}
 	      <div class="mt-4 flex justify-end">
-	        <button class="btn btn-primary" type="submit" data-loading-label="Updating...">Update Runtime Version</button>
+	        <button class="btn btn-primary" type="submit" {{ if isset(RuntimeStopped) && RuntimeStopped }}disabled{{ end }} data-loading-label="Updating...">Update Runtime Version</button>
 	      </div>
 	      {{ end }}
 	    </form>
 	  </div>
 	  {{ end }}
 
-	  {{ if Item.Type == "proxy" || Item.ShellRuntime != "" }}
+	  {{ if ProxySite }}
 	  {{ if isset(LinkedApp) && LinkedApp != nil }}
   <!-- ── Runtime Info & Controls (app exists) ── -->
   <div class="surface p-5">
@@ -1462,7 +1399,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
           <span class="runtime-service-dot is-stopped"></span>
           <div>
             <span class="runtime-service-label">Service Status</span>
-            <strong>Stopped</strong>
+            <strong>{{ if isset(LinkedAppStatus) && LinkedAppStatus != nil && LinkedAppStatus.State }}{{ LinkedAppStatus.State }}{{ else }}Unknown{{ end }}</strong>
           </div>
           {{ end }}
         </div>
@@ -1500,11 +1437,11 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         <strong>{{ if LinkedRuntimeHealth.SSHVersion != "" }}{{ LinkedRuntimeHealth.SSHVersion }}{{ else }}Unavailable{{ end }}</strong>
       </div>
       <div>
-        <span>Service</span>
+        <span>Unit version</span>
         <strong>{{ if LinkedRuntimeHealth.ServiceVersion != "" }}{{ LinkedRuntimeHealth.ServiceVersion }}{{ else }}Unavailable{{ end }}</strong>
       </div>
       <div>
-        <span>Health</span>
+        <span>Configuration</span>
         <strong>{{ if LinkedRuntimeHealth.Healthy }}Healthy{{ else }}Needs attention{{ end }}</strong>
       </div>
     </div>
@@ -1522,10 +1459,11 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 
     <div class="runtime-detail-grid">
       <div class="runtime-detail-row"><span>Runtime</span><strong>{{ LinkedApp.Runtime }}</strong></div>
+      <div class="runtime-detail-row"><span>Autostart</span><strong>{{ if isset(LinkedAppStatus) && LinkedAppStatus != nil && LinkedAppStatus.Autostart }}{{ LinkedAppStatus.Autostart }}{{ else }}Unknown{{ end }}</strong></div>
       <div class="runtime-detail-row"><span>Process Manager</span><strong>{{ if LinkedApp.ProcessManager }}{{ LinkedApp.ProcessManager }}{{ else }}systemd{{ end }}</strong></div>
       <div class="runtime-detail-row"><span>Bind</span><code>{{ LinkedApp.Host }}:{{ LinkedApp.Port }}</code></div>
-      <div class="runtime-detail-row"><span>Execution</span><strong>{{ LinkedApp.ExecutionMode }}</strong></div>
-      <div class="runtime-detail-row is-wide"><span>{{ if LinkedApp.ExecutionMode == "interpreted" }}Interpreter{{ else }}Binary{{ end }}</span><code>{{ LinkedApp.BinaryPath }}</code></div>
+      <div class="runtime-detail-row"><span>Execution</span><strong>{{ if LinkedApp.ExecutionMode }}{{ LinkedApp.ExecutionMode }}{{ else }}Unknown{{ end }}</strong></div>
+      <div class="runtime-detail-row is-wide"><span>{{ if LinkedApp.ExecutionMode == "interpreted" }}Interpreter{{ else }}Binary{{ end }}</span><code>{{ if LinkedApp.BinaryPath }}{{ LinkedApp.BinaryPath }}{{ else }}Unverified{{ end }}</code></div>
       {{ if LinkedApp.EntryPoint }}
       <div class="runtime-detail-row"><span>Entry Point</span><code>{{ LinkedApp.EntryPoint }}</code></div>
       {{ end }}
@@ -1533,6 +1471,24 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     </div>
 
     {{ if LinkedApp.Runtime == "python" }}
+    {{ if ManagedRestore }}
+    <div class="runtime-venv-command">
+      <h4 class="text-sm font-semibold">Python environment</h4>
+      {{ if isset(ManagedRuntimeInfo) && ManagedRuntimeInfo != nil }}
+        {{ if ManagedRuntimeInfo.PythonEnv }}
+        <div class="runtime-venv-grid">
+          <div class="runtime-copy-row"><span class="runtime-copy-label">Activate</span><code>source {{ ManagedRuntimeInfo.PythonEnv }}/bin/activate</code>
+          <button type="button" class="platform-copy-action" data-copy-value="source {{ ManagedRuntimeInfo.PythonEnv }}/bin/activate" data-copy-success="Activation command copied">Copy</button></div>
+          <div class="runtime-copy-row"><span class="runtime-copy-label">Check version</span><code>{{ ManagedRuntimeInfo.PythonEnv }}/bin/python --version</code>
+          <button type="button" class="platform-copy-action" data-copy-value="{{ ManagedRuntimeInfo.PythonEnv }}/bin/python --version" data-copy-success="Version command copied">Copy</button></div>
+          <div class="runtime-copy-row"><span class="runtime-copy-label">Packages</span><code>{{ ManagedRuntimeInfo.PythonEnv }}/bin/python -m pip list</code><button type="button" class="platform-copy-action" data-copy-value="{{ ManagedRuntimeInfo.PythonEnv }}/bin/python -m pip list">Copy</button></div>
+          <div class="runtime-copy-row"><span class="runtime-copy-label">Check dependencies</span><code>{{ ManagedRuntimeInfo.PythonEnv }}/bin/python -m pip check</code><button type="button" class="platform-copy-action" data-copy-value="{{ ManagedRuntimeInfo.PythonEnv }}/bin/python -m pip check">Copy</button></div>
+        </div>
+        {{ else }}<p class="settings-section-copy">This service uses the selected interpreter directly. Check it with <code>python3 --version</code> in a new site SSH session.</p>{{ end }}
+        <p class="settings-section-copy">Manage dependencies in requirements.txt in the working directory, then reconfigure the runtime.</p>
+      {{ else }}<p class="settings-section-copy">Unable to verify the current Python environment. Check the runtime service and refresh.</p>{{ end }}
+    </div>
+    {{ else }}
     <div class="runtime-venv-command">
       <div class="runtime-venv-head">
         <div>
@@ -1565,8 +1521,28 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     </div>
     {{ end }}
 
+    {{ end }}
+    {{ if ManagedRestore }}
+    <details class="mb-5 border-t border-[var(--border)] pt-4">
+      <summary class="cursor-pointer text-sm font-semibold">Startup and environment</summary>
+      <form action="/apps/{{ LinkedApp.ID }}" method="post" class="space-y-3 mt-3" data-confirm-message="Apply these startup settings and restart the application?">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <input type="hidden" name="launch_edit" value="1">
+        <div class="grid gap-3 md:grid-cols-2">
+          <label class="text-sm">Working folder inside htdocs<input class="field mt-2" name="work_subdir" value="{{ WorkSubdir }}" maxlength="255" placeholder="htdocs root"></label>
+          <label class="text-sm">Entry point or binary<input class="field mt-2" name="entry" value="{{ LaunchEntry }}" required maxlength="240"></label>
+        </div>
+        <label class="block text-sm">Start arguments<input class="field mt-2" name="start_args" value="{{ LinkedApp.StartArgs }}" maxlength="512"><span class="settings-section-copy">Arguments appear in the service unit. Use variables for secrets.</span></label>
+        <label class="block text-sm">Set or replace variables<textarea class="field mt-2 font-mono text-xs" rows="3" name="set_vars" autocomplete="off" spellcheck="false" placeholder="NAME=value"></textarea></label>
+        <p class="settings-section-copy">One per line. Unlisted values stay unchanged. Saved values are hidden.{{ if VariableNames }} Current names include {{ VariableNames }}{{ end }}</p>
+        <label class="block text-sm">Remove variables<input class="field mt-2" name="remove_vars" placeholder="Comma-separated names"></label>
+        <button class="btn btn-primary" type="submit" {{ if RuntimeStopped }}disabled{{ end }}>Apply and restart</button>
+      </form>
+    </details>
+    {{ end }}
     <!-- Editable Runtime Tuning -->
     <h4 class="text-sm font-medium mb-3">Tuning</h4>
+    {{ if isset(RuntimeStopped) && RuntimeStopped }}<p class="settings-section-copy mb-3">Check the service status. Changes require a verified running service.</p>{{ end }}
     <form id="runtime-settings-form" action="/apps/{{ LinkedApp.ID }}/manage/runtime-settings" method="post" data-runtime-loading>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1574,23 +1550,23 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         <label class="block text-sm font-medium">Process Manager
           <select class="field mt-2" name="process_manager" id="rt-pm" data-runtime="{{ LinkedApp.Runtime }}">
             <option value="systemd" {{ if LinkedApp.ProcessManager == "systemd" || LinkedApp.ProcessManager == "" }}selected{{ end }}>systemd</option>
-            <option value="pm2" {{ if LinkedApp.ProcessManager == "pm2" }}selected{{ end }}>pm2</option>
-            <option value="gunicorn" {{ if LinkedApp.ProcessManager == "gunicorn" }}selected{{ end }}>gunicorn</option>
-            <option value="uwsgi" {{ if LinkedApp.ProcessManager == "uwsgi" }}selected{{ end }}>uwsgi</option>
+            {{ if LinkedApp.Runtime == "node" }}<option value="pm2" {{ if LinkedApp.ProcessManager == "pm2" }}selected{{ end }}>pm2</option>{{ end }}
+            {{ if LinkedApp.Runtime == "python" }}<option value="gunicorn" {{ if LinkedApp.ProcessManager == "gunicorn" }}selected{{ end }}>gunicorn</option>{{ end }}
+            {{ if LinkedApp.Runtime == "python" }}<option value="uwsgi" {{ if LinkedApp.ProcessManager == "uwsgi" }}selected{{ end }}>uwsgi</option>{{ end }}
           </select>
         </label>
 
         <label class="block text-sm font-medium rt-pm-field rt-pm-pm2 rt-pm-gunicorn rt-pm-uwsgi">Workers
-          <input class="field mt-2" type="number" name="workers" min="0" value="{{ LinkedApp.Workers }}" placeholder="0 = auto/default">
+          <input class="field mt-2" type="number" name="workers" min="0" max="256" value="{{ LinkedApp.Workers }}" placeholder="0 = auto/default">
           <span class="text-xs opacity-50 mt-1">0 = use process manager default</span>
         </label>
 
         <label class="block text-sm font-medium rt-pm-field rt-pm-gunicorn rt-pm-uwsgi">Timeout (seconds)
-          <input class="field mt-2" type="number" name="timeout" min="0" value="{{ LinkedApp.Timeout }}" placeholder="0 = default">
+          <input class="field mt-2" type="number" name="timeout" min="0" max="86400" value="{{ LinkedApp.Timeout }}" placeholder="0 = default">
         </label>
 
         <label class="block text-sm font-medium">Proxy Port
-          <input class="field mt-2" type="number" name="port" min="1" max="65535" value="{{ LinkedApp.Port }}" placeholder="e.g. 8080">
+          <input class="field mt-2" type="number" name="port" min="{{ if ManagedRestore }}1024{{ else }}1{{ end }}" max="65535" value="{{ LinkedApp.Port }}" placeholder="e.g. 8080">
           <span class="text-xs opacity-50 mt-1">Updates bind/proxy port and reloads runtime config.</span>
         </label>
 
@@ -1599,7 +1575,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
           <span class="text-xs opacity-50 mt-1">Leave blank when the app has no dedicated health endpoint.</span>
         </label>
 
-	        <input type="hidden" name="runtime_version" value="{{ LinkedRuntimeVersion }}">
+	        {{ if !ManagedRestore }}<input type="hidden" name="runtime_version" value="{{ LinkedRuntimeVersion }}">{{ end }}
 
         <label class="block text-sm font-medium">Max Memory
           <input class="field mt-2" type="text" name="max_memory" value="{{ LinkedApp.MaxMemory }}" placeholder="e.g. 512M">
@@ -1616,7 +1592,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             <option value="on-failure" {{ if LinkedApp.RestartPolicy == "on-failure" }}selected{{ end }}>on-failure</option>
             <option value="always" {{ if LinkedApp.RestartPolicy == "always" }}selected{{ end }}>always</option>
             <option value="no" {{ if LinkedApp.RestartPolicy == "no" }}selected{{ end }}>no</option>
-            <option value="on-abnormal" {{ if LinkedApp.RestartPolicy == "on-abnormal" }}selected{{ end }}>on-abnormal</option>
+
           </select>
         </label>
 
@@ -1632,15 +1608,15 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 
         <label class="block text-sm font-medium rt-pm-field rt-pm-pm2">Exec Mode
           <select class="field mt-2" name="exec_mode">
-            <option value="fork" {{ if LinkedApp.ExecMode == "fork" || LinkedApp.ExecMode == "" }}selected{{ end }}>fork</option>
-            <option value="cluster" {{ if LinkedApp.ExecMode == "cluster" }}selected{{ end }}>cluster</option>
+            <option value="fork" {{ if LinkedApp.ExecMode == "fork" || (LinkedApp.ExecMode == "" && LinkedApp.Workers == 0) }}selected{{ end }}>fork</option>
+            <option value="cluster" {{ if LinkedApp.ExecMode == "cluster" || (LinkedApp.ExecMode == "" && LinkedApp.Workers > 0) }}selected{{ end }}>cluster</option>
           </select>
         </label>
 
       </div>
       <div class="mt-4 flex flex-wrap justify-end gap-2">
-        <button class="btn btn-primary" type="submit" name="runtime_apply" value="reconfigure" data-loading-label="Reconfiguring...">Reconfigure Runtime</button>
-        <button class="btn" type="submit" name="runtime_apply" value="reset" data-loading-label="Resetting...">Reset Runtime Process</button>
+        <button class="btn btn-primary" type="submit" name="runtime_apply" {{ if isset(RuntimeStopped) && RuntimeStopped }}disabled{{ end }} value="reconfigure" data-loading-label="Reconfiguring...">Reconfigure Runtime</button>
+        <button class="btn" type="submit" name="runtime_apply" {{ if isset(RuntimeStopped) && RuntimeStopped }}disabled{{ end }} value="reset" data-loading-label="Resetting...">Reset Runtime Process</button>
       </div>
     </form>
 
@@ -1742,7 +1718,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         </label>
 
         <label class="block text-sm font-medium">Port
-          <input class="field mt-2" type="number" name="port" min="1" max="65535" placeholder="8080" required>
+          <input class="field mt-2" type="number" name="port" min="{{ if ManagedRestore }}1024{{ else }}1{{ end }}" max="65535" placeholder="8080" required>
           <span class="text-xs opacity-50 mt-1">The managed process will bind to this local port.</span>
         </label>
 
@@ -1752,12 +1728,12 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         </label>
 
         <label class="block text-sm font-medium ca-pm-field ca-pm-pm2 ca-pm-gunicorn ca-pm-uwsgi" style="display:none">Workers
-          <input class="field mt-2" type="number" name="workers" min="0" value="0" placeholder="0 = auto/default">
+          <input class="field mt-2" type="number" name="workers" min="0" max="256" value="0" placeholder="0 = auto/default">
           <span class="text-xs opacity-50 mt-1">0 = use process manager default</span>
         </label>
 
         <label class="block text-sm font-medium ca-pm-field ca-pm-gunicorn ca-pm-uwsgi" style="display:none">Timeout (seconds)
-          <input class="field mt-2" type="number" name="timeout" min="0" value="0" placeholder="0 = default">
+          <input class="field mt-2" type="number" name="timeout" min="0" max="86400" value="0" placeholder="0 = default">
         </label>
 
         <label class="block text-sm font-medium">Max Memory
@@ -1774,7 +1750,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             <option value="on-failure" selected>on-failure</option>
             <option value="always">always</option>
             <option value="no">no</option>
-            <option value="on-abnormal">on-abnormal</option>
+
           </select>
         </label>
 
@@ -1804,15 +1780,8 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
   {{ end }}
   {{ end }}
 
-  <!-- Delete Site -->
-  <div class="surface p-5 border border-[var(--border)]">
-    <h3 class="settings-section-title mb-2">Delete Platform</h3>
-    <p class="text-sm opacity-70 mb-4">Remove this platform and its managed runtime, users, databases, configs, certificates, and files. This action cannot be undone.</p>
-    <form action="/websites/{{ Item.ID }}/delete" method="post" data-confirm-message="Are you sure you want to delete this platform? This action cannot be undone." data-confirm-input-match="DELETE" data-confirm-input-label="Type DELETE to permanently remove this platform" data-confirm-input-hint="This removes users, database connections, runtime, and files.">
-      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-      <button class="btn btn-danger" type="submit">Delete Platform</button>
-    </form>
-  </div>
+  {{ include "platform_delete" }}
+
   </div>
 </div>
 
@@ -1836,21 +1805,21 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         <strong><span class="badge {{ if Ops.HealthLatest.Status == "ok" }}badge-ok{{ else if Ops.HealthLatest.Status == "critical" }}badge-danger{{ else }}badge-warn{{ end }}">{{ Ops.HealthLatest.Status }}</span></strong>
         <small>{{ formatTime(Ops.HealthLatest.CheckedAt) }}</small>
       </div>
-      <div class="ops-health-metric"><span>Service</span><strong>{{ Ops.HealthLatest.ServiceStatus }}</strong></div>
-      <div class="ops-health-metric"><span>HTTP</span><strong>{{ Ops.HealthLatest.HTTPStatusCode }}</strong></div>
-      <div class="ops-health-metric"><span>SSL</span><strong>{{ Ops.HealthLatest.SSLStatus }}</strong></div>
-      <div class="ops-health-metric"><span>Disk</span><strong>{{ formatPct(Ops.HealthLatest.DiskUsedPct) }}</strong></div>
+      <div class="ops-health-metric"><span>Service</span><strong>{{ healthLabel(Ops.HealthLatest.ServiceStatus) }}</strong></div>
+      <div class="ops-health-metric"><span>HTTP</span><strong>{{ if Ops.HealthLatest.HTTPStatusCode }}{{ Ops.HealthLatest.HTTPStatusCode }}{{ else }}Unknown{{ end }}</strong></div>
+      <div class="ops-health-metric"><span>SSL</span><strong>{{ healthLabel(Ops.HealthLatest.SSLStatus) }}</strong></div>
+      <div class="ops-health-metric"><span>Disk</span><strong>{{ if Ops.HealthLatest.DiskUsedPct < 0 }}Unknown{{ else }}{{ formatPct(Ops.HealthLatest.DiskUsedPct) }}{{ end }}</strong></div>
     </div>
     <div class="ops-health-message">{{ Ops.HealthLatest.Message }}</div>
     {{ else }}
     <div class="ops-health-empty">No health checks have been recorded yet.</div>
     {{ end }}
-    {{ if Ops.HealthHistory }}
+    {{ if len(Ops.HealthHistory) > 0 }}
     <details class="ops-health-history">
       <summary>
         <span>
           <strong>Recent health history</strong>
-          <small>{{ len(Ops.HealthHistory) }} latest checks</small>
+          <small>{{ if len(Ops.HealthHistory) == 1 }}1 check{{ else }}{{ len(Ops.HealthHistory) }} checks{{ end }}</small>
         </span>
         <i data-lucide="chevron-down"></i>
       </summary>
@@ -1859,10 +1828,10 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         <div class="ops-health-history-row">
           <div class="ops-health-history-time">{{ formatTime(check.CheckedAt) }}</div>
           <div><span class="badge {{ if check.Status == "ok" }}badge-ok{{ else if check.Status == "critical" }}badge-danger{{ else }}badge-warn{{ end }}">{{ check.Status }}</span></div>
-          <div><span>Service</span><strong>{{ check.ServiceStatus }}</strong></div>
-          <div><span>HTTP</span><strong>{{ check.HTTPStatusCode }}</strong></div>
-          <div><span>SSL</span><strong>{{ check.SSLStatus }}</strong></div>
-          <div><span>Disk</span><strong>{{ formatPct(check.DiskUsedPct) }}</strong></div>
+          <div><span>Service</span><strong>{{ healthLabel(check.ServiceStatus) }}</strong></div>
+          <div><span>HTTP</span><strong>{{ if check.HTTPStatusCode }}{{ check.HTTPStatusCode }}{{ else }}Unknown{{ end }}</strong></div>
+          <div><span>SSL</span><strong>{{ healthLabel(check.SSLStatus) }}</strong></div>
+          <div><span>Disk</span><strong>{{ if check.DiskUsedPct < 0 }}Unknown{{ else }}{{ formatPct(check.DiskUsedPct) }}{{ end }}</strong></div>
         </div>
         {{ end }}
       </div>
@@ -1883,7 +1852,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 
   <div class="surface p-5 border border-[var(--border)]">
     <h3 class="text-sm font-semibold mb-2">Repair Platform</h3>
-    <p class="text-sm opacity-70 mb-4">{{ if ManagedRestore }}Recreate missing managed Nginx and runtime service files. Review manually edited files separately.{{ else }}Rebuild the platform configuration and permissions from saved settings.{{ end }}</p>
+    <p class="text-sm opacity-70 mb-4">{{ if ManagedRestore }}Recreate missing managed Nginx, PHP-FPM pool and runtime service files. Stopped apps stay stopped. Review manually edited files separately.{{ else }}Rebuild the platform configuration and permissions from saved settings.{{ end }}</p>
     <form action="{{ OpsActionBase }}/repair" method="post" data-confirm-message="Repair this platform from saved metadata now?" data-runtime-loading>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <button class="btn btn-warning" type="submit" data-loading-label="Repairing..."><i data-lucide="wrench"></i> Repair Platform</button>
@@ -1897,6 +1866,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
   <div class="surface p-5 mb-5">
     <h3 class="text-sm font-semibold mb-2">Upload / Request Body Limit</h3>
     <p class="text-sm opacity-70 mb-4">Nginx rejects larger requests with 413. This setting applies only to this platform. Use values such as 5M or 1G.</p>
+    {{ if IsAdmin }}
     <form action="/websites/{{ Item.ID }}/manage/upload-limit" method="post" class="flex flex-wrap items-end gap-3">
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <label class="block text-sm font-medium">Maximum body size
@@ -1904,6 +1874,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       </label>
       <button class="btn btn-primary" type="submit">Save upload limit</button>
     </form>
+    {{ else }}<p class="text-sm">Current limit · {{ if Item.ClientMaxBodySize }}{{ Item.ClientMaxBodySize }}{{ else if ManagedVhost }}5M{{ else }}Nginx default{{ end }}</p>{{ end }}
   </div>
   <div class="surface p-5">
     <h3 class="text-sm font-semibold mb-4">Nginx Vhost Configuration</h3>
@@ -1913,6 +1884,13 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <label for="site-directives" class="text-sm font-medium">Server directives</label>
       <p id="directive-help" class="text-xs opacity-70 mt-1 leading-relaxed">Use one directive per line. Set gzip, etag, tcp_nodelay or log_not_found to on or off. Set client_body_timeout, keepalive_timeout or send_timeout to a value from 1s to 300s.</p>
+      <details class="text-xs mt-3"><summary class="cursor-pointer">Supported site rules and examples</summary>
+      <div class="mt-2 space-y-2">
+      {{ if Item.Type == "static" && !ProxySite }}<p><code>spa_fallback on;</code> serves index.html for missing routes. Set <code>asset_cache 7d;</code> for CSS, JS, images and fonts. Choose 1h, 1d, 7d or 30d.</p>{{ end }}
+      {{ if ProxySite }}<p>Use <code>websocket on;</code> for upgrades. Set proxy_read_timeout, proxy_connect_timeout or proxy_send_timeout from 1s to 300s.</p>{{ end }}
+      <p><code>redirect /old /new;</code> sends a permanent redirect. <code>rewrite /help /guide;</code> routes internally. Use exact local paths without chains.</p>
+      <p><code>add_header X-Content-Type-Options nosniff;</code> · X-Frame-Options accepts DENY or SAMEORIGIN. Referrer-Policy accepts no-referrer or strict-origin-when-cross-origin.</p>
+      </div></details>
       <textarea class="field font-mono text-xs mt-3" id="site-directives" name="directives" rows="5" maxlength="1024" aria-describedby="directive-help" spellcheck="false" placeholder="gzip on;&#10;send_timeout 60s;">{{ Item.CustomDirectives }}</textarea>
       <div class="mt-3 flex justify-end"><button class="btn btn-primary" type="submit">Validate and save</button></div>
     </form>
@@ -1947,7 +1925,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         </div>
       </div>
     </div>
-    {{ if MariaDBItems }}
+    {{ if len(MariaDBItems) > 0 }}
     <div class="space-y-3 mb-5">
       {{ range _, db := MariaDBItems }}
       <div class="db-card">
@@ -1964,7 +1942,15 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             {{ if DBTools.MariaDB }}
             <a class="btn btn-sm" href="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/adminer" target="_blank" rel="noreferrer" title="Open in Adminer"><i data-lucide="table-2"></i> Adminer</a>
             {{ end }}
-            <form action="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/delete" method="post" data-confirm-message="Delete this database connection?">
+            <form action="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/delete" method="post"
+              {{ if localDatabase(db.Host) }}
+              data-confirm-title="Delete database" data-confirm-cta="Delete database"
+              data-confirm-message="Permanently delete {{ db.Database }}, all its data and the database user {{ db.Username }} on {{ db.Host }}:{{ db.Port }}? Make sure you have a backup."
+              data-confirm-input-match="{{ db.Database }}">
+              <input type="hidden" name="confirm_database" value="">
+              {{ else }}
+              data-confirm-message="Remove the saved connection to {{ db.Database }} on {{ db.Host }}:{{ db.Port }}? The external database and user will stay in place." data-confirm-cta="Remove connection">
+              {{ end }}
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
@@ -1990,7 +1976,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <p>No MariaDB databases yet. Add one below.</p>
     </div>
     {{ end }}
-    <details class="db-add-section" {{ if !MariaDBItems }}open{{ end }}>
+    <details class="db-add-section" {{ if len(MariaDBItems) == 0 }}open{{ end }}>
       <summary class="db-add-toggle"><i data-lucide="plus"></i> Add MariaDB Database</summary>
       <form class="db-add-form" action="/websites/{{ Item.ID }}/manage/database" method="post" data-db-validate novalidate>
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
@@ -2033,7 +2019,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         </div>
       </div>
     </div>
-    {{ if PostgresItems }}
+    {{ if len(PostgresItems) > 0 }}
     <div class="space-y-3 mb-5">
       {{ range _, db := PostgresItems }}
       <div class="db-card">
@@ -2050,7 +2036,15 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             {{ if DBTools.Postgres }}
             <a class="btn btn-sm btn-ghost" href="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/postgres-adminer" target="_blank" title="Open this PostgreSQL connection directly in Adminer"><i data-lucide="layout-dashboard"></i> Adminer</a>
             {{ end }}
-            <form action="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/delete" method="post" data-confirm-message="Delete this database connection?">
+            <form action="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/delete" method="post"
+              {{ if localDatabase(db.Host) }}
+              data-confirm-title="Delete database" data-confirm-cta="Delete database"
+              data-confirm-message="Permanently delete {{ db.Database }}, all its data and the database user {{ db.Username }} on {{ db.Host }}:{{ db.Port }}? Make sure you have a backup."
+              data-confirm-input-match="{{ db.Database }}">
+              <input type="hidden" name="confirm_database" value="">
+              {{ else }}
+              data-confirm-message="Remove the saved connection to {{ db.Database }} on {{ db.Host }}:{{ db.Port }}? The external database and user will stay in place." data-confirm-cta="Remove connection">
+              {{ end }}
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
@@ -2076,7 +2070,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <p>No PostgreSQL databases yet. Add one below.</p>
     </div>
     {{ end }}
-    <details class="db-add-section" {{ if !PostgresItems }}open{{ end }}>
+    <details class="db-add-section" {{ if len(PostgresItems) == 0 }}open{{ end }}>
       <summary class="db-add-toggle"><i data-lucide="plus"></i> Add PostgreSQL Database</summary>
       <form class="db-add-form" action="/websites/{{ Item.ID }}/manage/database" method="post" data-db-validate novalidate>
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
@@ -2115,11 +2109,11 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         <div class="db-engine-icon db-engine-redis"><i data-lucide="server"></i></div>
         <div>
           <h3 class="text-sm font-semibold">Redis</h3>
-          <p class="text-xs text-[var(--text-muted)] mt-0.5 font-mono">127.0.0.1:6379</p>
+          <p class="text-xs text-[var(--text-muted)] mt-0.5 font-mono">{{ if ManagedRestore }}Dedicated local instances or external connections{{ else }}127.0.0.1:6379{{ end }}</p>
         </div>
       </div>
     </div>
-    {{ if RedisItems }}
+    {{ if len(RedisItems) > 0 }}
     <div class="space-y-3 mb-5">
       {{ range _, r := RedisItems }}
       <div class="db-card">
@@ -2135,18 +2129,25 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             {{ if DBTools.Redis }}
             <a class="btn btn-sm btn-ghost" href="/websites/{{ Item.ID }}/manage/redis/{{ r.ID }}/info"><i data-lucide="activity"></i> Info</a>
             {{ end }}
-            <form action="/websites/{{ Item.ID }}/manage/redis/{{ r.ID }}/delete" method="post" data-confirm-message="Delete this Redis connection?">
+            <form action="/websites/{{ Item.ID }}/manage/redis/{{ r.ID }}/delete" method="post"
+              {{ if localDatabase(r.Host) }}
+              data-confirm-title="Remove Redis instance" data-confirm-cta="Remove instance"
+              data-confirm-message="Stop and remove the Redis instance on {{ r.Host }}:{{ r.Port }}? Apps using it will lose access.{{ if ManagedRestore }} Its data files will remain on the server for recovery.{{ end }}">
+              {{ else }}
+              data-confirm-message="Remove the saved connection to Redis on {{ r.Host }}:{{ r.Port }}? The external server and its data will stay in place." data-confirm-cta="Remove connection">
+              {{ end }}
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
           </div>
         </div>
         <details class="db-card-expand">
-          <summary class="db-expand-toggle"><i data-lucide="key"></i> Change Password</summary>
+          <summary class="db-expand-toggle"><i data-lucide="key"></i> {{ if !localDatabase(r.Host) }}Update saved credentials{{ else }}Change Password{{ end }}</summary>
           <form class="db-expand-form" action="/websites/{{ Item.ID }}/manage/redis/{{ r.ID }}/password" method="post">
             <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+            {{ if !localDatabase(r.Host) }}<p class="text-xs mb-2">Change the password on the external Redis server first. Only the saved connection changes here.</p>{{ end }}
             <div class="flex gap-2">
-              <input class="field flex-1" type="text" name="password" autocomplete="new-password" placeholder="New Redis password" required>
+              <input class="field flex-1" type="text" name="password" autocomplete="new-password" title="For external Redis this updates only the stored connection password" placeholder="Connection password" required>
               <button type="button" class="btn" onclick="this.previousElementSibling.value=generatePanelPassword()">Generate</button>
               <button class="btn btn-primary" type="submit">Update</button>
             </div>
@@ -2161,7 +2162,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <p>No Redis connections yet. Add one below.</p>
     </div>
     {{ end }}
-    <details class="db-add-section" {{ if !RedisItems }}open{{ end }}>
+    <details class="db-add-section" {{ if len(RedisItems) == 0 }}open{{ end }}>
       <summary class="db-add-toggle"><i data-lucide="plus"></i> Add Redis Connection</summary>
       <form class="db-add-form" action="/websites/{{ Item.ID }}/manage/redis" method="post" data-db-validate novalidate>
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
@@ -2173,11 +2174,11 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             <input class="field mt-2" name="host" value="127.0.0.1">
           </label>
           <label class="block text-sm font-medium">Port
-            <input class="field mt-2" name="port" value="6379">
+            <input class="field mt-2" name="port" type="number" min="1" max="65535" {{ if ManagedRestore }}data-redis-port placeholder="Automatic (6380+)"{{ else }}value="6379"{{ end }}>
           </label>
           <label class="block text-sm font-medium">DB Number
             <input class="field mt-2" type="number" name="db" value="0" min="0">
-            <span class="text-xs text-[var(--text-muted)] mt-1 block">Already-used numbers are auto-incremented.</span>
+            <span class="text-xs text-[var(--text-muted)] mt-1 block">{{ if ManagedRestore }}<span data-redis-help>Local instances use an available port from 6380 and a private DB number from 0 to 255.</span>{{ else }}Already-used numbers are auto-incremented.{{ end }}</span>
           </label>
           <label class="block text-sm font-medium">Password
             <div class="flex gap-2 mt-2">
@@ -2197,15 +2198,22 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 <!-- ═══════════ Varnish Cache ═══════════ -->
 <div class="manage-panel" data-panel="varnish">
   <div class="surface p-5 mb-5">
-    <form action="/websites/{{ Item.ID }}/manage/varnish" method="post">
+    <form action="/websites/{{ Item.ID }}/manage/varnish" method="post" {{ if ManagedVhost }}id="varnish-policy"{{ end }}>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-      <div class="flex items-center gap-3 mb-5">
+      <div class="flex flex-wrap items-center gap-3 mb-5">
         <label class="relative inline-flex items-center cursor-pointer">
-          <input type="checkbox" name="enabled" value="true" class="sr-only peer" {{ if VarnishCfg }}{{ if VarnishCfg.Enabled }}checked{{ end }}{{ end }}>
+          <input type="checkbox" name="enabled" value="true" class="sr-only peer" {{ if VarnishCfg }}{{ if VarnishCfg.Enabled }}checked{{ end }}{{ end }} {{ if CacheBlocked }}disabled{{ end }} aria-label="Varnish policy">
           <span class="toggle-track"></span>
         </label>
-        <span class="text-sm font-semibold">Varnish Cache</span>
+        <span class="text-sm font-semibold">Varnish policy</span>
+        {{ if ManagedVhost }}<span class="badge {{ if CacheOn }}badge-ok{{ else }}badge-neutral{{ end }}">{{ if CacheOn }}Enabled{{ else }}Off{{ end }}</span><span class="text-xs opacity-70">{{ CacheStatus }}</span>{{ end }}
       </div>
+      {{ if ManagedVhost }}
+      <p class="settings-section-copy mb-4">Traffic routing is unverified. The managed Nginx site does not forward requests to Varnish. Only traffic routed through local Varnish uses this policy.</p>
+      {{ if CacheBlocked && !CacheReady }}<p class="text-sm mb-4">Enabling or purging requires a verified active Varnish service.</p>{{ else if CacheBlocked }}<p class="text-sm mb-4">To enable caching, the site must be live without Basic Auth, IP or bot blocks.</p>{{ end }}
+      {{ end }}
+      {{ if ManagedVhost && !CacheBlocked }}<p class="settings-section-copy mb-4" data-cache-off {{ if CacheOn }}hidden{{ end }}>Turn on the policy to edit settings. Turning it off keeps the last saved settings.</p>{{ end }}
+      <fieldset {{ if CacheBlocked || (ManagedVhost && !CacheOn) }}disabled{{ end }} class="min-w-0">
       <div class="form-grid">
         <label class="block text-sm font-medium">Varnish Server *
           <input type="hidden" name="server" value="{{ if VarnishCfg }}{{ VarnishCfg.Server }}{{ else }}127.0.0.1:6081{{ end }}">
@@ -2213,11 +2221,11 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
           <span class="text-xs opacity-50 mt-1">Managed by DeployCP and the host Varnish service.</span>
         </label>
         <label class="block text-sm font-medium">Cache Lifetime *
-          <input class="field mt-2" name="cache_lifetime" type="number" value="{{ if VarnishCfg }}{{ VarnishCfg.CacheLifetime }}{{ else }}604800{{ end }}">
-          <span class="text-xs opacity-50 mt-1">Cache Lifetime in seconds before being refreshed.</span>
+          <input class="field mt-2" name="cache_lifetime" required min="1" max="31536000" type="number" value="{{ if VarnishCfg }}{{ VarnishCfg.CacheLifetime }}{{ else }}604800{{ end }}">
+          <span class="text-xs opacity-50 mt-1">Maximum lifetime in seconds, up to one year.</span>
         </label>
-        <label class="block text-sm font-medium">Cache Tag Prefix *
-          <input class="field mt-2" name="cache_tag_prefix" value="{{ if VarnishCfg }}{{ VarnishCfg.CacheTagPrefix }}{{ end }}" placeholder="Se10">
+        <label class="block text-sm font-medium">Cache Tag Prefix
+          <input class="field mt-2" name="cache_tag_prefix" maxlength="60" pattern="[a-zA-Z0-9_\-]{1,60}" value="{{ if VarnishCfg }}{{ VarnishCfg.CacheTagPrefix }}{{ end }}" placeholder="Se10">
         </label>
         <label class="block text-sm font-medium">Excluded Params
           <input class="field mt-2" name="excluded_params" value="{{ if VarnishCfg }}{{ VarnishCfg.ExcludedParams }}{{ end }}" placeholder="__SID,noCache">
@@ -2225,32 +2233,51 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         </label>
       </div>
       <label class="block text-sm font-medium mt-3">Excludes
-        <textarea class="field mt-2 font-mono text-xs" name="excludes" rows="5" placeholder="^/admin/">{{ if VarnishCfg }}{{ VarnishCfg.Excludes }}{{ end }}</textarea>
-        <span class="text-xs opacity-50 mt-1">Urls and files that Varnish Cache shouldn't cache.</span>
+        <textarea class="field mt-2 font-mono text-xs" name="excludes" rows="5" placeholder="/admin/">{{ if VarnishCfg }}{{ VarnishCfg.Excludes }}{{ end }}</textarea>
+        <span class="text-xs opacity-50 mt-1">Literal path prefixes, one per line. Use /admin/ to exclude the admin directory.</span>
       </label>
+      </fieldset>
       <div class="mt-4 flex justify-end">
-        <button class="btn btn-primary" type="submit">Save</button>
+        <button class="btn btn-primary" type="submit" {{ if ManagedVhost && !CacheOn }}disabled{{ end }}>{{ if CacheBlocked && CacheOn }}Disable policy{{ else }}Save{{ end }}</button>
       </div>
     </form>
   </div>
 
   <div class="surface p-5">
     <h3 class="text-sm font-semibold mb-3">Purge Cache</h3>
-    <input class="field" placeholder="https://{{ if len(Item.Domains) > 0 }}{{ Item.Domains[0].Domain }}{{ end }}/sample-site" disabled>
-    <span class="text-xs opacity-50 mt-2 block">You can purge single urls or tags separated by comma.</span>
-    <div class="mt-4 flex justify-end">
-      <button class="btn btn-primary" disabled>Purge Cache</button>
+    {{ if CacheOn && CacheReady }}
+    <p class="settings-section-copy mb-4">Clear one path including its query variants, or clear this site and its aliases. The tag prefix is a response header only.</p>
+    <div class="flex flex-wrap items-end gap-3">
+      <form action="/websites/{{ Item.ID }}/manage/varnish" method="post" class="flex flex-wrap items-end gap-3">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <input type="hidden" name="cache_action" value="purge-path">
+        <label class="text-sm">Exact path<input class="field mt-2" name="purge_path" required maxlength="120" placeholder="/news"></label>
+        <button class="btn btn-primary" type="submit">Purge path</button>
+      </form>
+      <form action="/websites/{{ Item.ID }}/manage/varnish" method="post" data-confirm-message="Clear all cached paths for this site and its aliases?">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <input type="hidden" name="cache_action" value="purge-site">
+        <button class="btn" type="submit">Purge entire site</button>
+      </form>
     </div>
+    {{ else }}<p class="settings-section-copy">Purge actions are available with an active managed Varnish policy.</p>{{ end }}
   </div>
 </div>
 
 <!-- ═══════════ SSL/TLS ═══════════ -->
 <div class="manage-panel" data-panel="ssl">
+  {{ if CacheOn }}<p class="surface p-4 mb-4 text-sm">Disable the Varnish policy before adding or removing aliases.</p>{{ end }}
 
+  {{ if ManagedVhost && len(CertificateCoverage)>1 }}
+  <section class="surface p-5 mb-5"><h3 class="text-sm font-semibold mb-3">Certificate coverage</h3>
+    {{ range _, d := CertificateCoverage }}<div class="flex items-center justify-between gap-2 py-1 text-sm"><code class="break-all">{{ d.Domain }}</code><span class="badge {{ if d.Status == "Covered" }}badge-ok{{ else }}badge-warn{{ end }}">{{ d.Status }}</span></div>{{ end }}
+  </section>
+  {{ end }}
+  {{ if ManagedVhost && RenewFailed }}<p class="surface p-4 mb-4 text-sm">Automatic renewal failed {{ formatTimePtr(RenewFailed) }}. Next retry expected around {{ formatTimePtr(RenewRetry) }}. Check DNS and port 80 for every domain.</p>{{ end }}
   <!-- Certificates table -->
   <div class="surface p-5 mb-5">
     <h3 class="text-sm font-semibold mb-4">Certificates</h3>
-    {{ if SSLItems }}
+    {{ if len(SSLItems) > 0 }}
     <div class="overflow-x-auto">
       <table class="w-full text-sm text-left">
         <thead>
@@ -2268,9 +2295,14 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             <td class="py-2.5 pr-4 font-medium">{{ if cert.Issuer }}{{ cert.Issuer }}{{ else }}Unknown{{ end }}</td>
             <td class="py-2.5 pr-4 ">{{ cert.Domain }}</td>
             <td class="py-2.5 pr-4  text-xs">{{ if cert.NotAfter }}{{ cert.NotAfter.Format("Jan 2, 2006") }}{{ else }}&mdash;{{ end }}</td>
-            <td class="py-2.5 pr-4"><span class="badge {{ if cert.Status == "active" }}badge-ok{{ else }}badge-warn{{ end }}">{{ cert.Status }}</span></td>
+            <td class="py-2.5 pr-4"><span class="badge {{ if cert.Status == "active" }}badge-ok{{ else }}badge-warn{{ end }}">{{ cert.Status }}</span>
+              {{ if ManagedVhost && cert.Status == "active" }}
+              <div class="mt-1 text-xs opacity-70">{{ if cert.Issuer == "Let's Encrypt" }}Auto-renewal {{ if cert.AutoRenew }}on{{ if cert.RenewalNextAt }} · due {{ cert.RenewalNextAt.Format("Jan 2, 2006") }}{{ end }}{{ else }}off{{ end }}
+              {{ if cert.RenewalLastAt }}<br>Last updated {{ cert.RenewalLastAt.Format("Jan 2, 2006") }}{{ end }}
+              {{ else }}Manual replacement{{ end }}</div>
+              {{ end }}</td>
             <td class="py-2.5 flex gap-2">
-              {{ if cert.Status == "active" }}
+              {{ if cert.Status == "active" && (!ManagedVhost || cert.Issuer == "Let's Encrypt") }}
               <form action="/websites/{{ Item.ID }}/manage/ssl/{{ cert.ID }}/renew" method="post" style="display:inline">
                 <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
                 <button class="text-xs hover:underline" type="submit">Renew</button>
@@ -2312,7 +2344,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <div class="ssl-progress-item">Requesting certificate from Let’s Encrypt</div>
       <div class="ssl-progress-item">Updating certificate records and reloading Nginx</div>
     </div>
-    <form class="ssl-issue-form" action="/websites/{{ Item.ID }}/manage/ssl/letsencrypt" method="post" data-progress-target="#site-ssl-progress">
+    <form class="ssl-issue-form" action="/websites/{{ Item.ID }}/manage/ssl/letsencrypt" method="post" {{ if ManagedRestore }}data-confirm-message="This will replace any active certificate for the site and all aliases. Continue?"{{ end }} data-progress-target="#site-ssl-progress">
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <button class="btn btn-primary" type="submit" data-loading-label="Requesting certificate...">Issue Let's Encrypt Certificate</button>
     </form>
@@ -2323,7 +2355,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       </div>
     </details>
     {{ else }}
-    <p class="text-sm opacity-70">No domains configured. Add a domain in the Domains tab first.</p>
+    <p class="text-sm opacity-70">No domains configured. Configure a primary domain before requesting a certificate.</p>
     {{ end }}
   </div>
 
@@ -2331,9 +2363,9 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
   <div class="surface p-5 mb-5">
     <h3 class="text-sm font-semibold mb-2">Import Certificate</h3>
     <p class="text-sm opacity-70 mb-4">Paste your existing certificate PEM files below.</p>
-    <form class="space-y-4" action="/websites/{{ Item.ID }}/manage/ssl/import" method="post">
+    <form class="space-y-4" action="/websites/{{ Item.ID }}/manage/ssl/import" method="post" {{ if ManagedRestore }}data-confirm-message="This will replace any active certificate for the site and all aliases. Continue?"{{ end }}>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-      <input type="hidden" name="domain" value="{{ if len(Item.Domains) > 0 }}{{ Item.Domains[0].Domain }}{{ end }}">
+      <input type="hidden" name="domain" value="{{ PrimaryDomain }}">
       <label class="block text-sm font-medium">Private Key *
         <textarea class="field mt-2 font-mono text-xs" name="private_key" rows="6" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----" required></textarea>
       </label>
@@ -2354,7 +2386,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
   <div class="surface p-5">
     <h3 class="text-sm font-semibold mb-2">Self-Signed Certificate</h3>
     <p class="text-sm opacity-70 mb-4">Generate a self-signed certificate for development or internal use. Browsers will show a warning.</p>
-    <form action="/websites/{{ Item.ID }}/manage/ssl/self-signed" method="post">
+    <form action="/websites/{{ Item.ID }}/manage/ssl/self-signed" method="post" {{ if ManagedRestore }}data-confirm-message="A self-signed certificate causes browser warnings. This will replace any active certificate for the site and all aliases. Continue?"{{ end }}>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <button class="btn" type="submit">Generate Self-Signed Certificate</button>
     </form>
@@ -2363,6 +2395,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 
 <!-- ═══════════ Security ═══════════ -->
 <div class="manage-panel" data-panel="security">
+  {{ if CacheOn }}<p class="surface p-4 mb-4 text-sm">Disable the Varnish policy before changing access rules.</p>{{ end }}
 
   <!-- Maintenance Access -->
   <div class="surface p-5 mb-5">
@@ -2375,13 +2408,15 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     <form action="/websites/{{ Item.ID }}" method="post">
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <input type="hidden" name="type" value="{{ Item.Type }}">
-      <input type="hidden" name="enabled" value="{{ Item.Enabled }}">
       <input type="hidden" name="root_path" value="{{ Item.RootPath }}">
-      <input type="hidden" name="primary_domain" value="{{ if len(Item.Domains) > 0 }}{{ Item.Domains[0].Domain }}{{ end }}">
       <label class="block text-sm font-medium">Allowed IPs / CIDRs
         <textarea class="field mt-2 font-mono text-xs" name="maintenance_bypass_ips" rows="4" placeholder="203.0.113.10&#10;198.51.100.0/24">{{ Item.MaintenanceBypassIPs }}</textarea>
       </label>
       <p class="text-xs opacity-70 mt-2">Leave blank to show the maintenance page to everyone.</p>
+      <label class="block mt-4 text-sm font-medium">Public maintenance message <span class="font-normal opacity-70">(optional)</span>
+        <input class="field mt-2" type="text" name="maintenance_message" maxlength="200" value="{{ Item.MaintenanceMessage }}" aria-describedby="maintenance-help">
+      </label>
+      <p id="maintenance-help" class="text-xs opacity-70 mt-2">Visitors see this during maintenance. Leave blank for the default message.</p>
       <div class="mt-4 flex justify-end">
         <button class="btn btn-primary" type="submit">Save Maintenance Access</button>
       </div>
@@ -2393,7 +2428,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <h3 class="text-sm font-semibold">IP Blocking</h3>
     </div>
-    {{ if IPBlocks }}
+    {{ if len(IPBlocks) > 0 }}
     <div class="overflow-x-auto mb-4">
       <table class="w-full text-sm text-left">
         <thead>
@@ -2409,7 +2444,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             <td class="py-2.5">
               <form action="/websites/{{ Item.ID }}/manage/security/ip-block/{{ b.ID }}/delete" method="post" style="display:inline" data-confirm-message="Delete this blocked IP entry?">
                 <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-                <button class="text-xs hover:underline" type="submit">Delete</button>
+                <button class="text-xs hover:underline" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Delete</button>
               </form>
             </td>
           </tr>
@@ -2425,7 +2460,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <label class="block flex-1 text-sm font-medium">IP Address
         <input class="field mt-2" name="ip" placeholder="192.168.1.1" required>
       </label>
-      <button class="btn btn-primary" type="submit">Add IP</button>
+      <button class="btn btn-primary" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Add IP</button>
     </form>
   </div>
 
@@ -2434,7 +2469,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <h3 class="text-sm font-semibold">Bots Blocking</h3>
     </div>
-    {{ if BotBlocks }}
+    {{ if len(BotBlocks) > 0 }}
     <div class="overflow-x-auto mb-4">
       <table class="w-full text-sm text-left">
         <thead>
@@ -2450,7 +2485,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             <td class="py-2.5">
               <form action="/websites/{{ Item.ID }}/manage/security/bot-block/{{ b.ID }}/delete" method="post" style="display:inline" data-confirm-message="Delete this bot-block rule?">
                 <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-                <button class="text-xs hover:underline" type="submit">Delete</button>
+                <button class="text-xs hover:underline" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Delete</button>
               </form>
             </td>
           </tr>
@@ -2466,7 +2501,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <label class="block flex-1 text-sm font-medium">Bot Name
         <input class="field mt-2" name="bot_name" placeholder="AhrefsBot" required>
       </label>
-      <button class="btn btn-primary" type="submit">Add Bot</button>
+      <button class="btn btn-primary" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Add Bot</button>
     </form>
   </div>
 
@@ -2494,7 +2529,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         <span class="text-xs opacity-50 mt-1">List of IPs for bypassing the basic authentication, comma separated.</span>
       </label>
       <div class="mt-4 flex justify-end">
-        <button class="btn btn-primary" type="submit">Save</button>
+        <button class="btn btn-primary" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Save</button>
       </div>
     </form>
   </div>
@@ -2513,7 +2548,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <p class="text-sm opacity-70">Restore real visitor IP from Cloudflare proxy</p>
       <p class="text-xs opacity-50 mt-1">Adds <code>set_real_ip_from</code> and <code>real_ip_header CF-Connecting-IP</code> to the nginx server block so logs and apps see the actual visitor IP instead of Cloudflare's proxy IP. Requires the proxy (orange cloud) to be enabled in Cloudflare DNS.</p>
       <div class="mt-4 flex justify-end">
-        <button class="btn btn-primary" type="submit">Save</button>
+        <button class="btn btn-primary" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Save</button>
       </div>
     </form>
   </div>
@@ -2562,6 +2597,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
           </div>
         </div>
         {{ if u.ID != PrimarySSHUserID && u.IsActive && u.SSHEnabled }}
+        {{ if SSHCommands[u.Username] }}<div class="runtime-copy-row mt-2"><code>{{ SSHCommands[u.Username] }}</code><button type="button" class="platform-copy-action" data-copy-value="{{ SSHCommands[u.Username] }}">Copy SSH command</button></div>{{ end }}
         <details class="mt-3 pt-3 border-t border-[var(--border)]">
           <summary class="cursor-pointer text-xs font-semibold hover:underline select-none">Reset Password</summary>
           <form action="/websites/{{ Item.ID }}/manage/site-user/{{ u.ID }}/password" method="post" class="mt-3 flex flex-wrap items-end gap-2">
@@ -2607,11 +2643,11 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div>
         <h3 class="text-sm font-semibold">FTP Users</h3>
-        <p class="text-xs opacity-60 mt-1">Manage FTP access accounts for this site.</p>
+        <p class="text-xs opacity-60 mt-1">Use explicit FTPS (FTP over TLS) on port 21. Verify the server certificate before connecting. Plain FTP is disabled on managed servers.</p>
       </div>
     </div>
 
-    {{ if FTPUsers }}
+    {{ if len(FTPUsers) > 0 }}
     <div class="space-y-3 mb-4">
       {{ range _, u := FTPUsers }}
       <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] p-4">
@@ -2648,7 +2684,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     <p class="text-sm opacity-70 mb-4">No FTP users configured. Add one below to enable FTP access.</p>
     {{ end }}
 
-    <details class="pt-3 border-t border-[var(--border)]" {{ if !FTPUsers }}open{{ end }}>
+    <details class="pt-3 border-t border-[var(--border)]" {{ if len(FTPUsers) == 0 }}open{{ end }}>
       <summary class="cursor-pointer text-sm font-semibold hover:underline select-none">+ Add FTP User</summary>
       <form class="mt-4 space-y-4" action="/websites/{{ Item.ID }}/manage/ftp-users" method="post">
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
@@ -2664,11 +2700,12 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
           </label>
         </div>
         <label class="block text-sm font-medium">Home Directory
-          <input class="field mt-2 font-mono text-xs" name="home_dir" value="{{ DefaultHomeDir }}" placeholder="/home/site/htdocs">
-          <span class="text-xs opacity-50 mt-1">The root directory this FTP user can access. Defaults to the site root.</span>
+          <input class="field mt-2 font-mono text-xs" name="home_dir" {{ if ManagedRestore }}readonly value="{{ RootPathBase }}"{{ else }}value="{{ DefaultHomeDir }}" placeholder="/home/site/htdocs"{{ end }}>
+          <span class="text-xs opacity-50 mt-1">This folder is the base for the account.</span>
         </label>
+        {{ if ManagedRestore }}<label class="block text-sm font-medium">Existing subfolder (optional)<input class="field mt-2 font-mono text-xs" name="ftp_subdir" maxlength="255" placeholder="uploads/images"><span class="text-xs opacity-60">Relative to htdocs. Leave empty for the entire folder.</span></label>{{ end }}
         <div class="flex justify-end">
-          <button class="btn btn-primary" type="submit">Add FTP User</button>
+          <button class="btn btn-primary" type="submit">Add FTPS User</button>
         </div>
       </form>
     </details>
@@ -2690,7 +2727,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             </div>
           </div>
           <div class="fm-actions">
-            <button class="btn fm-btn" id="fm-btn-upload" type="button" title="Upload"><i data-lucide="upload"></i></button>
+            <button class="btn fm-btn" id="fm-btn-upload" type="button" disabled title="Upload"><i data-lucide="upload"></i></button>
             <button class="btn fm-btn" id="fm-btn-newfolder" type="button" title="New Folder"><i data-lucide="folder-plus"></i></button>
             <button class="btn fm-btn" id="fm-btn-newfile" type="button" title="New File"><i data-lucide="file-plus"></i></button>
             <button class="btn fm-btn" id="fm-btn-select-all" type="button" title="Select All"><i data-lucide="list-checks"></i></button>
@@ -2731,7 +2768,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <div class="fm-modal-head">
         <div>
           <h3 class="fm-modal-title">Upload Files</h3>
-          <p class="fm-modal-subtitle">Upload multiple files into the current folder and track progress live.</p>
+          <p class="fm-modal-subtitle">You’ll be asked before replacing a file. Closing this window clears the queue.</p>
         </div>
         <button class="btn btn-ghost fm-modal-close" id="fm-upload-close" type="button" aria-label="Close"><i data-lucide="x"></i></button>
       </div>
@@ -2739,7 +2776,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         <button class="fm-upload-dropzone" id="fm-upload-dropzone" type="button">
           <i data-lucide="cloud-upload"></i>
           <span>Select files or drag them here</span>
-          <small>Multiple files supported</small>
+          <small>Multiple files supported · 128 MiB per file</small>
         </button>
         <div class="fm-upload-list" id="fm-upload-list"></div>
       </div>
@@ -2755,6 +2792,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
         <div class="fm-editor-meta">
           <span class="fm-editor-title" id="fm-editor-title"></span>
           <span class="fm-editor-subtitle" id="fm-editor-subtitle"></span>
+          <span class="fm-editor-subtitle" id="fm-editor-status" role="status"></span>
         </div>
         <div class="fm-editor-actions">
           <button class="btn btn-primary fm-btn" id="fm-editor-save"><i data-lucide="save"></i> Save</button>
@@ -2775,11 +2813,11 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <div class="settings-section-head">
         <div>
           <h3 class="settings-section-title">Scheduled Jobs</h3>
-          <p class="settings-section-copy">Run maintenance scripts, queue workers, or periodic tasks with a visual scheduler that still saves a real cron expression.</p>
+          <p class="settings-section-copy">{{ if ManagedRestore }}Jobs start in the site home as the primary user. They use the selected runtime and managed Python environment when configured. Service secrets are not inherited.{{ else }}Run scripts on a schedule using a cron expression.{{ end }}</p>
         </div>
       </div>
 
-      {{ if CronJobs }}
+      {{ if len(CronJobs) > 0 }}
       <div class="cron-job-list">
         {{ range _, cj := CronJobs }}
         <div class="cron-job-card">
@@ -2802,7 +2840,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       {{ else }}
       <div class="cron-empty-state">
         <div class="cron-empty-title">No cron jobs configured</div>
-        <div class="cron-empty-copy">Use the scheduler below to add recurring tasks for this platform.</div>
+        <div class="cron-empty-copy">Create a job to run a command on a schedule.</div>
       </div>
       {{ end }}
     </div>
@@ -2827,7 +2865,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             </select>
           </label>
           <label class="block text-sm font-medium">Command
-            <input class="field mt-2 font-mono text-xs" name="command" placeholder="/usr/bin/php /home/site/htdocs/cron.php" required>
+            <input class="field mt-2 font-mono text-xs" name="command" placeholder="php htdocs/cron.php" required>
           </label>
         </div>
         <div class="cron-builder-grid">
@@ -2862,7 +2900,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
           </label>
         </div>
         <label class="block text-sm font-medium cron-custom-field hidden">Custom cron expression
-          <input class="field mt-2 font-mono text-xs" id="cron-custom" placeholder="0 */6 * * *">
+          <input class="field mt-2 font-mono text-xs" id="cron-custom" maxlength="128" placeholder="0 */6 * * *">
         </label>
         <div class="cron-preview-panel">
           <label class="block text-sm font-medium">Schedule Preview
@@ -2879,65 +2917,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
   </div>
 </div>
 
-<!-- ═══════════ Logs ═══════════ -->
-<div class="manage-panel" data-panel="logs">
-  <div class="log-panel" id="log-controls" data-site-id="{{ Item.ID }}">
-    <div class="log-head">
-      <div class="log-head-left">
-        <div class="log-head-icon-wrap"><i data-lucide="scroll-text"></i></div>
-        <div class="log-head-copy">
-          <div class="log-head-title">Logs</div>
-          <div class="log-head-sub">{{ DefaultHomeDir }}/logs</div>
-        </div>
-      </div>
-      <div class="log-head-right">
-        <label class="log-toggle" id="log-autoscroll-toggle" title="Auto-scroll to bottom">
-          <input type="checkbox" id="log-autoscroll" checked>
-          <span>Auto-scroll</span>
-        </label>
-        <label class="log-toggle" id="log-live-toggle" title="Auto-refresh every 3s">
-          <input type="checkbox" id="log-live">
-          <span>Live tail</span>
-        </label>
-      </div>
-    </div>
-    <div class="log-controls-row">
-      <label class="log-field log-field-file">
-        <span>Log File</span>
-        <select class="field log-ctl log-ctl-file" id="log-file">
-          <option value="">Loading...</option>
-        </select>
-      </label>
-      <label class="log-field log-field-lines">
-        <span>Lines</span>
-        <select class="field log-ctl log-ctl-sm" id="log-lines">
-          <option value="100">100</option>
-          <option value="250">250</option>
-          <option value="500" selected>500</option>
-          <option value="1000">1000</option>
-          <option value="2000">2000</option>
-        </select>
-      </label>
-      <div class="log-search-wrap">
-        <i data-lucide="search" class="log-search-icon"></i>
-        <input class="field log-search-input" id="log-search" placeholder="Search lines or use a regex" spellcheck="false">
-      </div>
-      <button class="btn btn-primary log-refresh-btn" id="log-update"><i data-lucide="refresh-cw"></i> Refresh</button>
-    </div>
-    <div class="log-stats-bar">
-      <div class="log-stats-main">
-        <span id="log-summary-label">Select a log file and click Refresh</span>
-        <span class="log-header-file" id="log-meta"></span>
-      </div>
-      <span id="log-summary-count"></span>
-    </div>
-    <div class="log-viewer-shell">
-      <div class="log-terminal" id="log-viewer">
-        <div class="log-empty">Select a log file and press Refresh to load the latest lines.</div>
-      </div>
-    </div>
-  </div>
-</div>
+{{ include "platform_logs" }}
 
 <!-- Monaco Editor -->
 <script src="/assets/vendor/vs/loader.js"></script>
@@ -3028,9 +3008,10 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
   .fm-editor-overlay { position: fixed; inset: 0; z-index: 240; background: rgba(8, 12, 20, 0.62); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 22px; }
   .fm-editor-shell { display: flex; flex-direction: column; width: min(96vw, 1240px); height: min(88vh, 860px); min-height: 420px; border-radius: 18px; overflow: hidden; background: var(--bg-card); border: 1px solid var(--border); box-shadow: var(--shadow-lg); }
   .fm-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 18px; background: var(--bg-elevated); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-  .fm-editor-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .fm-editor-meta { max-width: 100%; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .fm-editor-title { font-size: 0.92rem; font-weight: 700; color: var(--text); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fm-editor-subtitle { font-size: 0.76rem; color: var(--text-muted); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fm-editor-status { white-space: normal; }
   .fm-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
   .fm-editor-body-wrap { flex: 1; min-height: 0; background: var(--bg); }
   .fm-editor-body { height: 100%; min-height: 0; overflow: hidden; }
@@ -3055,96 +3036,17 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     background: rgba(8, 12, 20, 0.62) !important;
     padding: 22px !important;
   }
-  .cron-builder-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .cron-builder-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 14px; }
   .hidden { display: none !important; }
   .ssl-progress-shell { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: color-mix(in srgb, var(--bg-elevated) 92%, var(--bg-card)); display: grid; gap: 8px; }
   .ssl-progress-item { position: relative; padding-left: 28px; font-size: 0.84rem; color: var(--text-sec); }
   .ssl-progress-item::before { content: ''; position: absolute; left: 0; top: 4px; width: 14px; height: 14px; border-radius: 999px; border: 1px solid var(--border-strong); background: transparent; }
   .ssl-progress-item.is-active { color: var(--text); font-weight: 600; }
   .ssl-progress-item.is-active::before { background: var(--primary); border-color: var(--primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 18%, transparent); }
-  /* ── Log Panel ── */
-  .log-panel { border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; display: flex; flex-direction: column; background: var(--bg-card); min-height: 720px; }
-  /* Head */
-  .log-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); flex-shrink: 0; }
-  .log-head-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
-  .log-head-icon-wrap { width: 34px; height: 34px; border-radius: 10px; background: color-mix(in srgb, var(--primary) 12%, var(--bg-card)); border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border)); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-  .log-head-icon-wrap [data-lucide] { width: 15px; height: 15px; color: var(--primary-light); stroke-width: 2; }
-  .log-head-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .log-head-title { font-size: 0.9375rem; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
-  .log-head-sub { font-size: 0.72rem; font-family: var(--mono); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
-  .log-head-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-  /* Toggles */
-  .log-toggle { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 8px; border-radius: 999px; background: var(--bg-card); border: 1px solid var(--border); font-size: 0.75rem; font-weight: 600; color: var(--text-sec); cursor: pointer; white-space: nowrap; user-select: none; transition: background 0.12s, border-color 0.12s, color 0.12s; }
-  .log-toggle:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text); }
-  .log-toggle input { width: 13px; height: 13px; accent-color: var(--primary); cursor: pointer; flex-shrink: 0; }
-  .log-toggle:has(input:checked) { background: color-mix(in srgb, var(--primary) 10%, var(--bg-card)); border-color: color-mix(in srgb, var(--primary) 35%, transparent); color: var(--primary-light); }
-  body.light-theme .log-toggle:has(input:checked) { color: var(--primary-dark); }
-  /* Controls row */
-  .log-controls-row { display: grid; grid-template-columns: minmax(200px, 1.2fr) 90px minmax(180px, 1fr) auto; align-items: end; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--bg-card); flex-shrink: 0; }
-  .log-field { display: flex; flex-direction: column; gap: 5px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); min-width: 0; }
-  .log-ctl { height: 2.375rem; font-size: 0.86rem; width: 100%; min-width: 0; }
-  .log-search-wrap { position: relative; min-width: 0; }
-  .log-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--text-muted); stroke-width: 2; pointer-events: none; }
-  .log-search-input { height: 2.375rem; font-size: 0.86rem; padding-left: 32px; font-family: var(--mono); width: 100%; }
-  .log-refresh-btn { height: 2.375rem; gap: 6px; white-space: nowrap; }
-  .log-refresh-btn [data-lucide] { width: 14px; height: 14px; }
-  /* Stats bar */
-  .log-stats-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 20px; font-size: 0.75rem; color: var(--text-muted); background: color-mix(in srgb, var(--bg-elevated) 55%, var(--bg-card)); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-  .log-stats-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
-  .log-header-file { font-size: 0.72rem; font-family: var(--mono); color: var(--text-sec); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .log-header-file:not(:empty)::before { content: '·'; margin-right: 10px; color: var(--border-strong); }
-  /* Viewer shell */
-  .log-viewer-shell { display: flex; flex: 1; min-height: 0; padding: 14px; background: var(--bg-subtle); }
-  /* Terminal */
-  .log-terminal { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); font-family: var(--mono); font-size: 0.8125rem; line-height: 1.65; background: #0d0e10; color: #c9d1d9; }
-  .log-empty { padding: 72px 24px; text-align: center; color: var(--text-muted); font-family: var(--font); font-size: 0.9rem; }
-  .log-error { color: var(--danger); }
-  /* Log lines */
-  .log-line { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; padding: 4px 16px; border-bottom: 1px solid rgba(255,255,255,0.04); transition: background 0.08s; color: #c9d1d9; }
-  .log-line:last-child { border-bottom: none; }
-  .log-line:hover { background: rgba(255,255,255,0.04); }
-  .log-line-no { text-align: right; color: rgba(100,116,139,0.55); user-select: none; font-size: 0.7rem; padding-top: 1px; }
-  .log-line-text { white-space: pre-wrap; word-break: break-word; }
-  .log-line-highlight { background: rgba(245,158,11,0.12) !important; }
-  .log-line-highlight .log-line-text mark { background: rgba(245,158,11,0.28); color: inherit; border-radius: 3px; padding: 0 2px; }
-  /* Syntax — dark (vibrant, readable on near-black bg) */
-  .log-date     { color: #6b7280; }
-  .log-ip       { color: #7dd3fc; }
-  .log-method   { color: #60a5fa; font-weight: 600; }
-  .log-path     { color: #a78bfa; }
-  .log-ok       { color: #34d399; font-weight: 600; }
-  .log-redirect { color: #fbbf24; font-weight: 600; }
-  .log-warn     { color: #fb923c; font-weight: 600; }
-  .log-err      { color: #f87171; font-weight: 700; }
-  /* Light theme */
-  body.light-theme .log-head { background: var(--bg-elevated); }
-  body.light-theme .log-head-icon-wrap { background: color-mix(in srgb, var(--primary) 9%, #fff); border-color: color-mix(in srgb, var(--primary) 18%, transparent); }
-  body.light-theme .log-head-icon-wrap [data-lucide] { color: var(--primary); }
-  body.light-theme .log-controls-row,
-  body.light-theme .log-stats-bar { background: #ffffff; }
-  body.light-theme .log-viewer-shell { background: #eef2f7; }
-  body.light-theme .log-terminal { background: #ffffff; color: #1e293b; border-color: rgba(100,116,139,0.2); }
-  body.light-theme .log-line { border-bottom-color: rgba(0,0,0,0.05); color: #1e293b; }
-  body.light-theme .log-line:hover { background: rgba(37,99,235,0.04); }
-  body.light-theme .log-line-no { color: #94a3b8; }
-  body.light-theme .log-line-highlight { background: rgba(245,158,11,0.1) !important; }
-  body.light-theme .log-line-highlight .log-line-text mark { background: rgba(245,158,11,0.22); }
-  /* Syntax — light (darker, high-contrast on white bg) */
-  body.light-theme .log-date     { color: #94a3b8; }
-  body.light-theme .log-ip       { color: #0284c7; }
-  body.light-theme .log-method   { color: #2563eb; font-weight: 600; }
-  body.light-theme .log-path     { color: #7c3aed; }
-  body.light-theme .log-ok       { color: #059669; font-weight: 600; }
-  body.light-theme .log-redirect { color: #d97706; font-weight: 600; }
-  body.light-theme .log-warn     { color: #ea580c; font-weight: 600; }
-  body.light-theme .log-err      { color: #dc2626; font-weight: 700; }
   .btn.is-loading [data-lucide] { animation: fmSpin 0.9s linear infinite; }
   @keyframes fmSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
   @media (max-width: 980px) {
     .cron-builder-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .log-controls-row { grid-template-columns: minmax(0, 1fr) 90px; }
-    .log-search-wrap { grid-column: 1 / -1; }
-    .log-refresh-btn { grid-column: 1 / -1; }
     .fm-toolbar-top, .fm-toolbar-titleline { flex-direction: column; align-items: stretch; }
     .fm-actions { justify-content: flex-start; }
     .fm-location-bar { width: 100%; }
@@ -3153,11 +3055,6 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
   }
   @media (max-width: 720px) {
     .cron-builder-grid { grid-template-columns: minmax(0, 1fr); }
-    .log-controls-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-    .log-refresh-btn { width: 100%; justify-content: center; }
-    .log-head { flex-direction: column; align-items: stretch; gap: 10px; }
-    .log-head-right { flex-wrap: wrap; }
-    .log-line { grid-template-columns: 40px minmax(0, 1fr); gap: 10px; padding-inline: 12px; }
     .fm { min-height: 560px; }
     .fm-sidebar { display: none; }
     .fm-location-bar { width: 100%; }
@@ -3243,6 +3140,11 @@ $(function () {
     $('.manage-panel').each(function () {
       $(this).toggleClass('manage-panel-active', $(this).data('panel') === name);
     });
+    if (name === 'logs') $(document).trigger('deploycp:logs');
+    if (name === 'file-manager') $(document).trigger('deploycp:files');
+    var bar = document.getElementById('manage-tabs');
+    var selected = bar && bar.querySelector('.manage-tab-active');
+    if (selected) bar.scrollLeft = Math.max(0, selected.offsetLeft - bar.offsetLeft - 12);
     try { localStorage.setItem(pageKey, name); } catch(e) {}
   }
 
@@ -3322,6 +3224,16 @@ $(function () {
       copyNotify(false, 'Could not copy');
     });
   });
+  $('[data-redis-port]').each(function() {
+    var port = $(this), form = port.closest('form');
+    form.find('[name=host]').on('input', function(){
+      var local = ['', 'localhost', '127.0.0.1', '::1'].indexOf(this.value.trim().toLowerCase()) >= 0;
+      port.attr('placeholder', local ? 'Automatic (6380+)' : '6379');
+      form.find('[name=db]').attr('max',local ? '255' : null);
+      form.find('[name=password]').prop('required',local);
+      form.find('[data-redis-help]').text(local ? 'Local instances use an available port from 6380 and a private DB number from 0 to 255.' : 'External connections default to port 6379. A used DB number advances to the next free number.');
+    }).trigger('input');
+  });
   $(document).on('submit', 'form[data-runtime-loading]', function(e) {
     if (e.isDefaultPrevented && e.isDefaultPrevented()) return;
     var form = this;
@@ -3335,6 +3247,14 @@ $(function () {
     var label = $.trim(String(($btn.length ? $btn.data('loadingLabel') : '') || $(form).data('loadingLabel') || 'Working...'));
     pageSetButtonLoading($btn, true, label);
     $(form).find('button[type="submit"],input[type="submit"]').not($btn).prop('disabled', true);
+  });
+
+  $('#varnish-policy [name=enabled]:enabled').on('change', function() {
+    var form = $(this.form);
+    form.find('fieldset').prop('disabled', !this.checked);
+    form.find('[data-cache-off]').prop('hidden', this.checked);
+    form.find('button[type=submit]').prop('disabled', !this.checked && !this.defaultChecked)
+      .text(!this.checked && this.defaultChecked ? 'Disable policy' : 'Save');
   });
 
   // ── Custom File Manager + Monaco Editor ──
@@ -3356,26 +3276,10 @@ $(function () {
     var fmUploadQueue = [];
     var fmUploadBusy = false;
     var fmMonaco = null;
-    var fmMonacoReady = false;
-    var fmMonacoQueue = [];
     var fmKeyboardActive = false;
     var isDark = !document.body.classList.contains('light-theme');
 
     require.config({ paths: { vs: '/assets/vendor/vs' } });
-    function whenMonaco(fn) {
-      if (fmMonacoReady) return fn();
-      fmMonacoQueue.push(fn);
-      if (fmMonacoQueue.length !== 1) return;
-      require(['vs/editor/editor.main'], function () {
-      fmMonacoReady = true;
-      fmMonacoQueue.forEach(function(fn){ fn(); });
-      fmMonacoQueue = [];
-      }, function() {
-        fmMonacoQueue = [];
-        fmToast(false, 'Editor unavailable. Check installed panel assets.');
-      });
-    }
-
     var extLangs = {
       js:'javascript',jsx:'javascript',mjs:'javascript',ts:'typescript',tsx:'typescript',json:'json',
       html:'html',htm:'html',css:'css',scss:'scss',less:'less',php:'php',py:'python',go:'go',
@@ -3394,11 +3298,11 @@ $(function () {
     }
 
     function fmToast(ok, msg) {
-      copyNotify(ok, msg);
+      copyNotify(ok, fmEscape(msg));
     }
 
     function fmEscape(text) {
-      return $('<span>').text(text == null ? '' : String(text)).html();
+      return $('<span>').text(text == null ? '' : String(text)).html().replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     function fmSetButtonLoading($btn, loading, busyText) {
@@ -3433,9 +3337,14 @@ $(function () {
         data: params,
         dataType: 'json'
       }).done(function(data) {
-        if (data && data.error) {
-          if (!(options && options.silentError)) fmToast(false, data.error);
-          if (onErr) onErr(data.error, data);
+        var result = { rm: 'removed', chmod: 'changed', mkdir: 'added', mkfile: 'added', rename: 'added', paste: 'added', archive: 'added', extract: 'added' }[params.cmd];
+        var error = data && data.error;
+        if (!error && result && (!data || !Array.isArray(data[result]) || !data[result].length)) {
+          error = 'Could not verify the operation. Refresh the folder.';
+        }
+        if (error) {
+          if (!(options && options.silentError)) fmToast(false, error);
+          if (onErr) onErr(error, data);
           return;
         }
         if (cb) cb(data || {});
@@ -3609,6 +3518,7 @@ $(function () {
     $('#fm-modal-close, #fm-modal-cancel').on('click', fmHideModal);
     $('#fm-modal-form').on('submit', function(e) {
       e.preventDefault();
+      if ($('#fm-modal-confirm').prop('disabled')) return;
       var submit = $('#fm-modal').data('onSubmit');
       if (submit) submit(this);
     });
@@ -3707,7 +3617,10 @@ $(function () {
             fmHideModal();
             fmOpen(fmCwd);
             fmToast(true, files.length > 1 ? 'Items deleted' : 'Item deleted');
-          }, null, { button: $('#fm-modal-confirm'), buttonText: 'Deleting...', busyText: 'Deleting item...' });
+          }, function() {
+            fmHideModal();
+            fmOpen(fmCwd);
+          }, { button: $('#fm-modal-confirm'), buttonText: 'Deleting...', busyText: 'Deleting item...' });
         }
       });
     }
@@ -3734,10 +3647,14 @@ $(function () {
         fmOpen(dstHash || fmCwd);
         fmToast(true, wasCut ? 'Moved item' : 'Pasted item');
         fmUpdateStatusbar();
-      }, null, { busyText: 'Pasting selection...' });
+      }, function() { fmOpen(fmCwd); }, { busyText: 'Pasting selection...' });
     }
 
     function fmOpenUploadModal() {
+      if ($('#fm-btn-upload').prop('disabled')) {
+        fmToast(false, 'Wait for the folder to load before uploading.');
+        return;
+      }
       fmShowOverlay('#fm-upload-modal');
       fmRenderUploadQueue();
     }
@@ -3745,16 +3662,19 @@ $(function () {
     function fmHideUploadModal() {
       if (fmUploadBusy) return;
       fmHideOverlay('#fm-upload-modal');
-      if (!fmUploadQueue.length) $('#fm-upload-list').empty();
+      if (fmUploadQueue.some(function(item) { return item.status === 'Done'; })) fmOpen(fmCwd);
+      fmUploadQueue = [];
+      $('#fm-upload-list').empty();
     }
 
     function fmQueueFiles(files) {
+      if (fmUploadBusy || !$('#fm-upload-modal').is(':visible')) return;
       Array.prototype.forEach.call(files || [], function(file) {
         if (!file) return;
-        fmUploadQueue.push({ file: file, progress: 0, status: 'Queued' });
+        if (file.size > 128 * 1024 * 1024) { fmToast(false, 'Maximum file size is 128 MiB'); return; }
+        fmUploadQueue.push({ file: file, target: fmCwd, path: fmCwdPath, progress: 0, status: 'Queued' });
       });
       fmRenderUploadQueue();
-      fmOpenUploadModal();
     }
 
     function fmRenderUploadQueue() {
@@ -3786,25 +3706,51 @@ $(function () {
       if (typeof lucide !== 'undefined') lucide.createIcons();
     }
 
+    function fmUploadFailed(item, message) {
+      item.overwrite = false;
+      item.offset = 0;
+      item.progress = 0;
+      item.status = message || 'Upload failed';
+      fmUploadBusy = false;
+      fmSetButtonLoading($('#fm-upload-start'), false);
+      fmRenderUploadQueue();
+      fmUpdateStatusbar(fmVisibleFiles.length);
+      fmToast(false, item.status);
+    }
+
     function fmUploadNext(index) {
       if (index >= fmUploadQueue.length) {
         fmUploadBusy = false;
         fmSetButtonLoading($('#fm-upload-start'), false);
-        fmToast(true, 'Upload completed');
-        fmUploadQueue = [];
+        var skipped = fmUploadQueue.filter(function(item) { return item.status === 'Skipped'; }).length;
+        fmToast(true, skipped ? (fmUploadQueue.length - skipped) + ' uploaded, ' + skipped + ' skipped' : 'Upload completed');
+        fmUpdateStatusbar(fmVisibleFiles.length);
         fmHideUploadModal();
-        fmOpen(fmCwd);
         return;
       }
       var item = fmUploadQueue[index];
+      if (item.status === 'Done' || item.status === 'Skipped') return fmUploadNext(index + 1);
+      if (!item.offset) item.progress = 0;
+      var partBytes = 768 * 1024;
+      var chunk = {{ if ManagedRestore }}item.file.size > partBytes{{ else }}false{{ end }};
+      var offset = item.offset || 0;
+      if (!offset) {
+        if (chunk) item.uploadId = Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+      }
+      var end = chunk ? Math.min(offset + partBytes, item.file.size) : item.file.size;
       item.status = 'Uploading';
-      item.progress = 0;
       fmRenderUploadQueue();
       var fd = new FormData();
-      fd.append('cmd', 'upload');
-      fd.append('target', fmCwd);
+      fd.append('cmd', chunk ? 'upload-chunk' : 'upload');
+      fd.append('target', item.target);
+      if (item.overwrite) fd.append('overwrite', '1');
+      if (chunk) {
+        fd.append('upload_id', item.uploadId);
+        fd.append('offset', offset);
+        fd.append('total', item.file.size);
+      }
       fd.append('_csrf', fmCsrf);
-      fd.append('upload[]', item.file);
+      fd.append('upload[]', chunk ? item.file.slice(offset, end) : item.file, item.file.name);
       $.ajax({
         url: fmUrl,
         type: 'POST',
@@ -3817,31 +3763,37 @@ $(function () {
           if (xhr.upload) {
             xhr.upload.addEventListener('progress', function(e) {
               if (!e.lengthComputable) return;
-              item.progress = Math.max(1, Math.round((e.loaded / e.total) * 100));
+              item.progress = Math.max(1, Math.round((offset + (end - offset) * e.loaded / e.total) * 100 / Math.max(1, item.file.size)));
               fmRenderUploadQueue();
             });
           }
           return xhr;
         }
       }).done(function(data) {
-        if (data && data.error) {
-          item.status = data.error;
-          fmUploadBusy = false;
-          fmSetButtonLoading($('#fm-upload-start'), false);
-          fmRenderUploadQueue();
-          fmToast(false, data.error);
-          return;
+        if (chunk && end < item.file.size && data && data.next === end) {
+          item.offset = end;
+          return fmUploadNext(index);
+        }
+        item.offset = 0;
+        if (data && data.conflict && !item.overwrite) {
+          var dest = item.path.replace(/\/$/, '') + '/' + item.file.name;
+          if (window.confirm('Replace “' + dest + '”? The existing contents will be lost. Cancel to skip this file.')) {
+            item.overwrite = true;
+            return fmUploadNext(index);
+          }
+          item.status = 'Skipped';
+          item.progress = 0;
+          return fmUploadNext(index + 1);
+        }
+        if (end < item.file.size || !data || data.error || !data.added || !data.added.length) {
+          return fmUploadFailed(item, data && data.error);
         }
         item.progress = 100;
         item.status = 'Done';
         fmRenderUploadQueue();
         fmUploadNext(index + 1);
       }).fail(function() {
-        item.status = 'Failed';
-        fmUploadBusy = false;
-        fmSetButtonLoading($('#fm-upload-start'), false);
-        fmRenderUploadQueue();
-        fmToast(false, 'Upload failed');
+        fmUploadFailed(item);
       });
     }
 
@@ -3851,7 +3803,9 @@ $(function () {
       $('#fm-location-path').text(fullPath || '/');
     }
 
+    var treeRequest = 0;
     function fmRenderTree() {
+      var request = ++treeRequest;
       var $sidebar = $('#fm-sidebar').empty();
       var pathParts = fmCwdPath.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
       var rootHash = fmRootHash || '';
@@ -3870,6 +3824,7 @@ $(function () {
 
       function loadLevel(targetHash, depth, remainingParts) {
         fmApi({ cmd: 'tree', target: targetHash }, function(data) {
+          if (request !== treeRequest) return;
           var dirs = (data.tree || []).filter(function(f){ return f.mime === 'directory'; });
           dirs.sort(function(a, b) { return a.name.toLowerCase().localeCompare(b.name.toLowerCase()); });
           dirs.forEach(function(entry) {
@@ -3965,7 +3920,13 @@ $(function () {
       fmSyncSelectionUI();
     }
 
+    var folderRequest = 0;
     function fmOpen(hash) {
+      var request = ++folderRequest;
+      $('#fm-btn-upload').prop('disabled', true);
+      function folderFailed() {
+        if (request === folderRequest) $('#fm-btn-upload').prop('disabled', !fmCwd);
+      }
       var params = { cmd: 'open' };
       if (!hash && !fmCwd) {
         params.init = '1';
@@ -3974,7 +3935,14 @@ $(function () {
         params.target = hash || fmCwd;
       }
       fmApi(params, function(data) {
-        fmCwd = data.cwd ? data.cwd.hash : hash;
+        if (request !== folderRequest) return;
+        if (!data.cwd || !data.cwd.hash) {
+          folderFailed();
+          fmToast(false, 'Could not open the folder.');
+          return;
+        }
+        fmCwd = data.cwd.hash;
+        $('#fm-btn-upload').prop('disabled', false);
         if (!fmRootHash && data.cwd && data.options && data.options.path === '/') {
           fmRootHash = data.cwd.hash;
         }
@@ -3985,6 +3953,23 @@ $(function () {
         fmRenderFiles(data.files || []);
         fmRenderTree();
         fmUpdateStatusbar((data.files || []).filter(function(item){ return !item.volumeid; }).length);
+      }, folderFailed);
+    }
+
+    function fmPlaceContext($menu, x, y) {
+      var gap = 8;
+      var width = document.documentElement.clientWidth;
+      var height = document.documentElement.clientHeight;
+      $menu.css({
+        left: 0, top: 0, minWidth: Math.min(220, width - 2 * gap),
+        maxWidth: width - 2 * gap, maxHeight: height - 2 * gap,
+        overflow: 'auto', boxSizing: 'border-box'
+      }).appendTo('body');
+      if (typeof lucide !== 'undefined') lucide.createIcons();
+      var box = $menu[0].getBoundingClientRect();
+      $menu.css({
+        left: Math.max(gap, Math.min(x, width - box.width - gap)),
+        top: Math.max(gap, Math.min(y, height - box.height - gap))
       });
     }
 
@@ -4009,9 +3994,7 @@ $(function () {
         $menu.append($('<div class="fm-context-item"></div>').html('<i data-lucide="clipboard-paste"></i> Paste Here').toggleClass('is-disabled', !fmClipboard).on('click', function(){ if (!fmClipboard) return; fmHideContext(); fmPaste(fmDestinationHash(file)); }));
         $menu.append('<div class="fm-context-sep"></div>');
         $menu.append($('<div class="fm-context-item fm-context-danger"></div>').html('<i data-lucide="trash-2"></i> Delete Selected').on('click', function(){ fmHideContext(); fmConfirmDelete(selected); }));
-        $menu.css({ left: Math.min(x, window.innerWidth - 230) + 'px', top: Math.min(y, window.innerHeight - 260) + 'px' });
-        $('body').append($menu);
-        if (typeof lucide !== 'undefined') lucide.createIcons();
+        fmPlaceContext($menu, x, y);
         return;
       }
       if (isDir) {
@@ -4041,9 +4024,7 @@ $(function () {
         $menu.append('<div class="fm-context-sep"></div>');
         $menu.append($('<div class="fm-context-item fm-context-danger"></div>').html('<i data-lucide="trash-2"></i> Delete Selected').on('click', function(){ fmHideContext(); fmConfirmDelete(selected); }));
       }
-      $menu.css({ left: Math.min(x, window.innerWidth - 230) + 'px', top: Math.min(y, window.innerHeight - 260) + 'px' });
-      $('body').append($menu);
-      if (typeof lucide !== 'undefined') lucide.createIcons();
+      fmPlaceContext($menu, x, y);
     }
 
     function fmHideContext() { $('#fm-context').remove(); }
@@ -4062,20 +4043,19 @@ $(function () {
       var $input = $('<input class="fm-rename-input" type="text">').val(old);
       $name.replaceWith($input);
       $input.trigger('focus').trigger('select');
-      function doRename() {
+      $input.one('blur', function() {
         var newName = $.trim($input.val());
-        if (!newName || newName === old) {
-          $input.replaceWith($('<span></span>').text(old));
-          return;
-        }
+        $input.replaceWith($name);
+        if (!newName || newName === old) return;
         fmApi({ cmd: 'rename', target: file.hash, name: newName }, function() {
           fmOpen(fmCwd);
           fmToast(true, 'Renamed');
         });
-      }
-      $input.on('blur', doRename).on('keydown', function(e) {
-        if (e.key === 'Enter') doRename();
-        if (e.key === 'Escape') $input.replaceWith($('<span></span>').text(old));
+      }).on('keydown', function(e) {
+        if (e.key !== 'Enter' && e.key !== 'Escape') return;
+        e.preventDefault();
+        if (e.key === 'Escape') $input.val('');
+        this.blur();
       });
     }
 
@@ -4150,14 +4130,38 @@ $(function () {
       }
     });
 
+    var editorLimit = 256 * 1024;
+    var editorLimitMessage = 'The editor supports up to 256 KiB. Download larger files and upload your changes.';
+    var savedVersion, openingEditor = false;
+    function hasEdits() {
+      return fmMonaco && fmMonaco.getModel().getAlternativeVersionId() !== savedVersion;
+    }
+    function updateEditorStatus() {
+      $('#fm-editor-status').text(hasEdits() ? 'Unsaved changes' : 'Editor limit · 256 KiB');
+    }
+    window.addEventListener('beforeunload', function(event) {
+      if (!hasEdits()) return;
+      event.preventDefault();
+      event.returnValue = '';
+    });
+
     function fmEdit(file) {
+      if (openingEditor || $('#fm-editor-overlay').is(':visible')) return;
+      if (file.size > editorLimit) { fmToast(false, editorLimitMessage); return; }
+      openingEditor = true;
       fmApi({ cmd: 'get', target: file.hash }, function(data) {
+        openingEditor = false;
+        if (typeof data.content !== 'string' || !data.revision) { fmToast(false, 'Cannot read this file.'); return; }
+        var revision = data.revision;
         $('#fm-editor-title').text(file.name);
+        $('#fm-editor-status').text('Loading editor…');
         $('#fm-editor-subtitle').text(fmRootPath.replace(/\/$/, '') + (fmCwdPath === '/' ? '' : fmCwdPath) + '/' + file.name);
         fmShowOverlay('#fm-editor-overlay');
         var $body = $('#fm-editor-body').empty();
-        whenMonaco(function() {
-          fmMonaco = monaco.editor.create($body[0], {
+        var editorBody = $('<div class="fm-editor-body"></div>').appendTo($body)[0];
+        require(['vs/editor/editor.main'], function() {
+          if (!editorBody.isConnected) return;
+          fmMonaco = monaco.editor.create(editorBody, {
             value: data.content || '',
             language: getLang(file.name),
             theme: isDark ? 'vs-dark' : 'vs',
@@ -4172,20 +4176,41 @@ $(function () {
             bracketPairColorization: { enabled: true },
             padding: { top: 10, bottom: 10 }
           });
+          savedVersion = fmMonaco.getModel().getAlternativeVersionId();
+          fmMonaco.onDidChangeModelContent(updateEditorStatus);
+          updateEditorStatus();
+        }, function() {
+          if (editorBody.isConnected) $('#fm-editor-status').text('Editor unavailable. Check panel assets.');
         });
         $('#fm-editor-save').off('click').on('click', function() {
-          var $btn = $(this);
           if (!fmMonaco) return;
-          fmApi({ cmd: 'put', target: file.hash, content: fmMonaco.getValue() }, function() {
+          var content = fmMonaco.getModel().getValue(monaco.editor.EndOfLinePreference.TextDefined, true);
+          if (new Blob([content]).size > editorLimit) {
+            $('#fm-editor-status').text('Over 256 KiB · changes not saved');
+            fmToast(false, editorLimitMessage);
+            return;
+          }
+          var version = fmMonaco.getModel().getAlternativeVersionId();
+          $('#fm-editor-status').text('Saving…');
+          fmApi({ cmd: 'put', target: file.hash, content: content, revision: revision }, function(data) {
+            if (!data.changed || !data.changed.length || !data.revision) { saveFailed(); return; }
+            revision = data.revision;
+            savedVersion = version;
+            updateEditorStatus();
             fmToast(true, 'Saved');
             fmOpen(fmCwd);
-          }, null, { button: $btn, buttonText: 'Saving...', busyText: 'Saving file...' });
+          }, saveFailed, { button: $(this), buttonText: 'Saving...', busyText: 'Saving file...', silentError: true });
+          function saveFailed(message) {
+            $('#fm-editor-status').text('Save failed · ' + (message || 'Check the file before retrying.'));
+          }
         });
-        $('#fm-editor-close').off('click').on('click', function() { fmCloseEditor(); });
-      });
+      }, function() { openingEditor = false; });
     }
 
+    $('#fm-editor-close').on('click', fmCloseEditor);
     function fmCloseEditor() {
+      if ($('#fm-editor-save').prop('disabled')) return;
+      if (hasEdits() && !window.confirm('Discard your unsaved changes?')) return;
       if (fmMonaco) { fmMonaco.dispose(); fmMonaco = null; }
       fmHideOverlay('#fm-editor-overlay');
       $('#fm-editor-body').empty();
@@ -4208,301 +4233,88 @@ $(function () {
       }
     });
 
-    fmUpdateLocationPath();
-    fmOpen('');
+    function openFiles() {
+      if (!$fm.is(':visible') || $fm.data('started')) return;
+      $fm.data('started', true);
+      fmUpdateLocationPath();
+      fmOpen('');
+    }
+    $(document).on('deploycp:files', openFiles);
+    openFiles();
   }
 
-  // ── Log Viewer ──
-  var $logControls = $('#log-controls');
-  if ($logControls.length) {
-    var logSiteId = $logControls.data('site-id');
-    var logBase = '/websites/' + logSiteId + '/manage';
-    var allLogFiles = [];
-    var rawLogLines = [];
-    var logLiveInterval = null;
-
-    function loadLogFiles() {
-      $.getJSON(logBase + '/log-files', function (data) {
-        allLogFiles = data.files || [];
-        renderLogFileOptions();
-        if (allLogFiles.length) loadLogContent();
-      });
+  var cronForm = $('#cron-job-form');
+  if (cronForm.length) {
+    function describeSchedule(value) {
+      var parts = value.split(' ');
+      var minute = parts[0], hour = parts[1], day = parts[2], weekday = parts[4];
+      if (parts.length !== 5 || !/^\d+$/.test(minute) || parts[3] !== '*') return '';
+      if (day === '*' && weekday === '*' && (hour === '*' || /^\*\/\d+$/.test(hour))) {
+        return (hour === '*' ? 'Every hour' : 'Every ' + hour.slice(2) + ' hours') + ' at minute ' + minute;
+      }
+      if (!/^\d+$/.test(hour)) return '';
+      var time = hour.padStart(2,'0') + ':' + minute.padStart(2,'0');
+      if (day === '*' && weekday === '*') return 'Daily at ' + time;
+      if (weekday === '*' && /^\d+$/.test(day)) return 'Day ' + day + ' of each month at ' + time;
+      if (day === '*' && /^[0-7]$/.test(weekday)) {
+        return 'Every ' + $('#cron-weekday option[value="' + (Number(weekday)%7) + '"]').text() + ' at ' + time;
+      }
+      return '';
     }
-
-    function renderLogFileOptions() {
-      var $sel = $('#log-file').empty();
-      if (!allLogFiles.length) {
-        $sel.append('<option value="">No log files</option>');
-        return;
-      }
-      for (var i = 0; i < allLogFiles.length; i++) {
-        var item = allLogFiles[i];
-        var label = (item.type ? item.type.charAt(0).toUpperCase() + item.type.slice(1) : 'Log') + ' · ' + item.name;
-        $sel.append('<option value="' + item.name + '">' + label + '</option>');
-      }
-    }
-
-    function renderLogContent() {
-      var query = $.trim($('#log-search').val());
-      var lines = rawLogLines.slice();
-      var isRegex = false;
-      var re = null;
-      if (query) {
-        try { re = new RegExp(query, 'i'); isRegex = true; } catch(e) { re = null; }
-        lines = lines.filter(function(line) {
-          if (re) return re.test(line);
-          return line.toLowerCase().indexOf(query.toLowerCase()) !== -1;
-        });
-      }
-      $('#log-summary-count').text(lines.length + ' / ' + rawLogLines.length + ' lines');
-      if (!lines.length) {
-        $('#log-viewer').html('<div class="log-empty">' + (rawLogLines.length ? 'No lines match your filter' : 'Log file is empty') + '</div>');
-        return;
-      }
-      var html = '';
-      for (var i = 0; i < lines.length; i++) {
-        var colored = colorizeLog(lines[i]);
-        var highlighted = false;
-        if (query && re) {
-          var marked = colored.replace(re, function(m) { return '<mark>' + m + '</mark>'; });
-          if (marked !== colored) { highlighted = true; colored = marked; }
-        } else if (query) {
-          var ql = query.toLowerCase();
-          var idx = colored.toLowerCase().indexOf(ql);
-          if (idx >= 0) {
-            highlighted = true;
-            colored = colored.substring(0, idx) + '<mark>' + colored.substring(idx, idx + query.length) + '</mark>' + colored.substring(idx + query.length);
-          }
-        }
-        html += '<div class="log-line' + (highlighted ? ' log-line-highlight' : '') + '"><span class="log-line-no">' + (i + 1) + '</span><div class="log-line-text">' + colored + '</div></div>';
-      }
-      $('#log-viewer').html(html);
-      if ($('#log-autoscroll').is(':checked')) {
-        var viewer = document.getElementById('log-viewer');
-        viewer.scrollTop = viewer.scrollHeight;
-      }
-    }
-
-    function loadLogContent() {
-      var file = $('#log-file').val();
-      if (!file) {
-        rawLogLines = [];
-        $('#log-meta').text('No file loaded');
-        $('#log-summary-label').text('Select a log file');
-        $('#log-summary-count').text('');
-        $('#log-viewer').html('<div class="log-empty">Select a log file and press Refresh to load the latest lines.</div>');
-        return;
-      }
-      var lines = $('#log-lines').val();
-      pageSetButtonLoading($('#log-update'), true, 'Loading...');
-      $('#log-meta').text(file);
-      $('#log-summary-label').text('Fetching...');
-      $.getJSON(logBase + '/log-content', { file: file, lines: lines }, function (data) {
-        var content = (data.content || '').trim();
-        if (!content) {
-          rawLogLines = [];
-          $('#log-summary-label').text(file + ' is empty');
-          $('#log-summary-count').text('0 lines');
-          $('#log-viewer').html('<div class="log-empty">Log file is empty</div>');
-          return;
-        }
-        rawLogLines = content.split('\n');
-        $('#log-summary-label').text(file + ' · last ' + lines);
-        renderLogContent();
-      }).fail(function () {
-        rawLogLines = [];
-        $('#log-summary-label').text('Failed to load');
-        $('#log-summary-count').text('');
-        $('#log-viewer').html('<div class="log-empty">Failed to load log file</div>');
-      }).always(function () {
-        pageSetButtonLoading($('#log-update'), false);
-      });
-    }
-
-    function colorizeLog(line) {
-      return pageEscape(line)
-        .replace(/(\d{4}\/\d{2}\/\d{2}\s\d{2}:\d{2}:\d{2}|\d{2}\/\w+\/\d{4}:\d{2}:\d{2}:\d{2}\s[+\-]\d{4}|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})/g, '<span class="log-date">$1</span>')
-        .replace(/\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b/g, '<span class="log-ip">$1</span>')
-        .replace(/\s(2\d{2})\s/g, ' <span class="log-ok">$1</span> ')
-        .replace(/\s(3\d{2})\s/g, ' <span class="log-redirect">$1</span> ')
-        .replace(/\s(4\d{2})\s/g, ' <span class="log-warn">$1</span> ')
-        .replace(/\s(5\d{2})\s/g, ' <span class="log-err">$1</span> ')
-        .replace(/\"(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s/g, '"<span class="log-method">$1</span> ')
-        .replace(/(\/((?:[^\s"<>]|(?:&amp;)|(?:&lt;)|(?:&gt;))*?))(\s|"|$)/g, '<span class="log-path">$1</span>$3');
-    }
-
-    // Event bindings
-    $('#log-file').on('change', function() { loadLogContent(); });
-    $('#log-update').on('click', function() { loadLogContent(); });
-    var logSearchTimer = null;
-    $('#log-search').on('input', function() {
-      clearTimeout(logSearchTimer);
-      logSearchTimer = setTimeout(renderLogContent, 180);
+    $('.cron-human-label').each(function() {
+      $(this).text(describeSchedule($(this).attr('data-schedule')) || 'Custom schedule');
     });
-
-    // Live tail toggle
-    $('#log-live').on('change', function() {
-      if (this.checked) {
-        loadLogContent();
-        logLiveInterval = setInterval(loadLogContent, 3000);
+    function refreshCron() {
+      var mode = $('#cron-builder-mode').val();
+      var custom = mode === 'custom';
+      var grid = cronForm.find('.cron-builder-grid');
+      grid.toggle(!custom);
+      grid.find('label').each(function() {
+        var field = $(this).find('input,select');
+        var id = field.attr('id');
+        var active = !custom && (id === 'cron-minute' ||
+          (id === 'cron-hour' && mode !== 'hourly') ||
+          (id === 'cron-hourly-interval' && mode === 'hourly') ||
+          (id === 'cron-weekday' && mode === 'weekly') ||
+          (id === 'cron-monthday' && mode === 'monthly'));
+        $(this).toggle(active);
+        field.prop('disabled', !active).prop('required', active);
+      });
+      $('.cron-custom-field').toggleClass('hidden', !custom);
+      var expression = $('#cron-custom').prop('disabled', !custom).prop('required', custom);
+      var minute = $('#cron-minute').val(), hour = $('#cron-hour').val();
+      var schedule, preview;
+      if (custom) {
+        schedule = expression.val().trim().replace(/\s+/g,' ');
+        expression[0].setCustomValidity(schedule ? '' : 'Enter a cron expression.');
+        preview = 'Use five numeric fields or a preset such as @daily.';
       } else {
-        if (logLiveInterval) { clearInterval(logLiveInterval); logLiveInterval = null; }
-      }
-    });
-
-    // Keyboard shortcut: Ctrl+F focuses search
-    $(document).on('keydown', function(e) {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
-        var $search = $('#log-search');
-        if ($search.is(':visible') && $('[data-panel="logs"]').hasClass('manage-panel-active')) {
-          e.preventDefault();
-          $search.trigger('focus').trigger('select');
+        expression[0].setCustomValidity('');
+        var day = '*', weekday = '*';
+        if (mode === 'hourly') {
+          var interval = $('#cron-hourly-interval').val();
+          hour = interval === '1' ? '*' : '*/' + interval;
+        } else if (mode === 'weekly') {
+          weekday = $('#cron-weekday').val();
+        } else if (mode === 'monthly') {
+          day = $('#cron-monthday').val();
         }
+        schedule = [minute,hour,day,'*',weekday].join(' ');
+        preview = describeSchedule(schedule);
+        preview = preview ? preview + ' (server time).' : 'Enter a valid time.';
       }
-    });
-
-    loadLogFiles();
-  }
-
-  // ── App Log Viewer ──
-  var $appLogControls = $('#app-log-controls');
-  if ($appLogControls.length) {
-    var appLogId = $appLogControls.data('app-id');
-    var appLogBase = '/apps/' + appLogId + '/manage';
-    var appLogAllFiles = [];
-    var appLogRawLines = [];
-    var appLogLiveInterval = null;
-
-    function appLoadLogFiles() {
-      $.getJSON(appLogBase + '/log-files', function (data) {
-        appLogAllFiles = data.files || [];
-        appRenderLogFileOptions();
-        if (appLogAllFiles.length) appLoadLogContent();
-      });
+      $('#cron-schedule, #cron-schedule-preview').val(schedule);
+      $('#cron-human-preview').text(preview);
     }
-
-    function appRenderLogFileOptions() {
-      var $sel = $('#app-log-file').empty();
-      if (!appLogAllFiles.length) {
-        $sel.append('<option value="">No log files found</option>');
-        return;
-      }
-      for (var i = 0; i < appLogAllFiles.length; i++) {
-        var item = appLogAllFiles[i];
-        var label = (item.type ? item.type.charAt(0).toUpperCase() + item.type.slice(1) : 'Log') + ' · ' + item.name;
-        $sel.append('<option value="' + item.name + '">' + label + '</option>');
-      }
-    }
-
-    function appRenderLogContent() {
-      var query = $.trim($('#app-log-search').val());
-      var lines = appLogRawLines.slice();
-      var re = null;
-      if (query) {
-        try { re = new RegExp(query, 'i'); } catch(e) { re = null; }
-        lines = lines.filter(function(line) {
-          if (re) return re.test(line);
-          return line.toLowerCase().indexOf(query.toLowerCase()) !== -1;
-        });
-      }
-      $('#app-log-summary-count').text(lines.length + ' / ' + appLogRawLines.length + ' lines');
-      if (!lines.length) {
-        $('#app-log-viewer').html('<div class="log-empty">' + (appLogRawLines.length ? 'No lines match your filter' : 'Log file is empty') + '</div>');
-        return;
-      }
-      var html = '';
-      for (var i = 0; i < lines.length; i++) {
-        var colored = colorizeLog(lines[i]);
-        var highlighted = false;
-        if (query && re) {
-          var marked = colored.replace(re, function(m) { return '<mark>' + m + '</mark>'; });
-          if (marked !== colored) { highlighted = true; colored = marked; }
-        } else if (query) {
-          var ql = query.toLowerCase();
-          var idx = colored.toLowerCase().indexOf(ql);
-          if (idx >= 0) {
-            highlighted = true;
-            colored = colored.substring(0, idx) + '<mark>' + colored.substring(idx, idx + query.length) + '</mark>' + colored.substring(idx + query.length);
-          }
-        }
-        html += '<div class="log-line' + (highlighted ? ' log-line-highlight' : '') + '"><span class="log-line-no">' + (i + 1) + '</span><div class="log-line-text">' + colored + '</div></div>';
-      }
-      $('#app-log-viewer').html(html);
-      if ($('#app-log-autoscroll').is(':checked')) {
-        var viewer = document.getElementById('app-log-viewer');
-        viewer.scrollTop = viewer.scrollHeight;
-      }
-    }
-
-    function appLoadLogContent() {
-      var file = $('#app-log-file').val();
-      if (!file) {
-        appLogRawLines = [];
-        $('#app-log-meta').text('No file loaded');
-        $('#app-log-summary-label').text('Select a log file');
-        $('#app-log-summary-count').text('');
-        $('#app-log-viewer').html('<div class="log-empty">Select a log file and press Refresh to load the latest lines.</div>');
-        return;
-      }
-      var lines = $('#app-log-lines').val();
-      pageSetButtonLoading($('#app-log-update'), true, 'Loading...');
-      $('#app-log-meta').text(file);
-      $('#app-log-summary-label').text('Fetching...');
-      $.getJSON(appLogBase + '/log-content', { file: file, lines: lines }, function (data) {
-        var content = (data.content || '').trim();
-        if (!content) {
-          appLogRawLines = [];
-          $('#app-log-summary-label').text(file + ' is empty');
-          $('#app-log-summary-count').text('0 lines');
-          $('#app-log-viewer').html('<div class="log-empty">Log file is empty</div>');
-          return;
-        }
-        appLogRawLines = content.split('\n');
-        $('#app-log-summary-label').text(file + ' · last ' + lines);
-        appRenderLogContent();
-      }).fail(function () {
-        appLogRawLines = [];
-        $('#app-log-summary-label').text('Failed to load');
-        $('#app-log-summary-count').text('');
-        $('#app-log-viewer').html('<div class="log-empty">Failed to load log file</div>');
-      }).always(function () {
-        pageSetButtonLoading($('#app-log-update'), false);
-      });
-    }
-
-    $('#app-log-file').on('change', function() { appLoadLogContent(); });
-    $('#app-log-update').on('click', function() { appLoadLogContent(); });
-    var appLogSearchTimer = null;
-    $('#app-log-search').on('input', function() {
-      clearTimeout(appLogSearchTimer);
-      appLogSearchTimer = setTimeout(appRenderLogContent, 180);
-    });
-    $('#app-log-live').on('change', function() {
-      if (this.checked) {
-        appLoadLogContent();
-        appLogLiveInterval = setInterval(appLoadLogContent, 3000);
-      } else {
-        if (appLogLiveInterval) { clearInterval(appLogLiveInterval); appLogLiveInterval = null; }
-      }
-    });
-    $(document).on('keydown.applog', function(e) {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
-        var $search = $('#app-log-search');
-        if ($search.is(':visible') && $('[data-panel="logs"]').hasClass('manage-panel-active')) {
-          e.preventDefault();
-          $search.trigger('focus').trigger('select');
-        }
-      }
-    });
-
-    appLoadLogFiles();
+    cronForm.on('input change', 'select, input', refreshCron).on('submit', refreshCron);
+    refreshCron();
   }
 
   // PM options allowed per runtime
   var pmByRuntime = {
     go:     ['systemd'],
     binary: ['systemd'],
-    python: ['systemd', 'gunicorn', 'uwsgi', 'pm2'],
+    python: ['systemd', 'gunicorn', 'uwsgi'],
     node:   ['systemd', 'pm2']
   };
 
@@ -4512,8 +4324,11 @@ $(function () {
       var pm = $('#rt-pm').val() || 'systemd';
       $('.rt-pm-field').hide().find(':input').prop('disabled', true);
       $('.rt-pm-' + pm).show().find(':input').prop('disabled', false);
+      if (pm === 'pm2' && $('[name=exec_mode]', $('#rt-pm').closest('form')).val() === 'fork') {
+        $('.rt-pm-field [name=workers]').prop('disabled', true).closest('label').hide();
+      }
     }
-    $('#rt-pm').on('change', togglePmFields);
+    $('#rt-pm, .rt-pm-field [name=exec_mode]').on('change', togglePmFields);
     togglePmFields();
   }
 
@@ -4575,7 +4390,7 @@ $(function () {
       } else if (pm === 'pm2') {
         title = 'PM2 Command'; placeholder = 'pm2'; hint = rt === 'node' ? 'DeployCP installs PM2 per-site; package.json dependencies are installed during setup' : 'Leave blank to default to "pm2"';
       } else if (rt === 'python') {
-        title = 'Python Interpreter'; placeholder = 'python3'; hint = 'DeployCP creates a per-site venv; add requirements.txt for app packages';
+        title = 'Python Interpreter'; placeholder = 'python3'; hint = 'Add requirements.txt to use a managed virtual environment';
       } else if (rt === 'node') {
         title = 'Node Binary'; placeholder = 'node'; hint = 'DeployCP uses the selected Node version; add package.json to install app dependencies during setup';
       } else {
@@ -4617,10 +4432,13 @@ $(function () {
       var pm = $('#ca-pm').val() || 'systemd';
       $('.ca-pm-field').hide().find(':input').prop('disabled', true);
       $('.ca-pm-' + pm).show().find(':input').prop('disabled', false);
+      if (pm === 'pm2' && $('[name=exec_mode]', $('#ca-pm').closest('form')).val() === 'fork') {
+        $('.ca-pm-field [name=workers]').prop('disabled', true).closest('label').hide();
+      }
       updateBinaryHints();
     }
     $('#ca-runtime').on('change', toggleCaRuntime);
-    $('#ca-pm').on('change', toggleCaPm);
+    $('#ca-pm, .ca-pm-field [name=exec_mode]').on('change', toggleCaPm);
     toggleCaRuntime();
   }
 
@@ -4670,6 +4488,9 @@ $(function () {
       var label = dbFieldLabel($field);
       var hasValue = !!String(rawVal || '').trim();
 
+      if ($field[0].validity && !$field[0].validity.valid && hasValue) {
+        dbSetError($field, $field[0].validationMessage); return false;
+      }
       if ($field.prop('required') && !hasValue) {
         dbSetError($field, label + ' is required.');
         return false;

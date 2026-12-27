@@ -63,8 +63,9 @@ func (s *FTPService) Create(ctx context.Context, item *models.FTPUser, actor *ui
 	}
 	item.PasswordEnc = encrypted
 	if s.cfg.App.Separated {
-		root := strings.TrimSuffix(item.HomeDir, "/htdocs")
-		item.HomeDir = root + "/htdocs"
+		if _, err := hostops.FTPForHome(item.WebsiteID, item.Username, "", item.HomeDir); err != nil {
+			return fmt.Errorf("choose an existing subfolder under htdocs")
+		}
 		if err := s.repo.CreateVirtual(item, func() error { return s.virtual(ctx, item, "ftp-create", item.Password) }); err != nil {
 			return err
 		}
@@ -291,11 +292,10 @@ func (s *FTPService) ensureServerConfig(ctx context.Context, actor *uint, ip str
 }
 
 func (s *FTPService) virtual(ctx context.Context, item *models.FTPUser, op, password string) error {
-	home := filepath.Dir(item.HomeDir)
-	ref := hostops.SiteRef{ID: item.WebsiteID, Domain: filepath.Base(home)}
-	if item.HomeDir != ref.Home()+"/htdocs" {
-		return fmt.Errorf("use the managed site document root")
+	login, err := hostops.FTPForHome(item.WebsiteID, item.Username, password, item.HomeDir)
+	if err != nil {
+		return fmt.Errorf("invalid managed FTPS folder")
 	}
-	_, err := hostops.Call(ctx, hostops.Request{Operation: op, FTP: &hostops.FTP{SiteRef: ref, User: item.Username, Password: password}}, nil)
+	_, err = hostops.Call(ctx, hostops.Request{Operation: op, FTP: &login}, nil)
 	return err
 }

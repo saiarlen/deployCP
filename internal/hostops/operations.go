@@ -29,6 +29,7 @@ const (
 
 type Request struct {
 	Data       *DataTarget    `json:",omitempty"`
+	LogName    string         `json:",omitempty"`
 	Log        *SiteRef       `json:",omitempty"`
 	Panel      *PanelDomain   `json:",omitempty"`
 	Cache      *CacheChange   `json:",omitempty"`
@@ -60,7 +61,7 @@ type Request struct {
 	Cron       *CronJob `json:",omitempty"`
 }
 
-var service = regexp.MustCompile("^(nginx|mariadb|mysql|postgresql|redis-server|redis|(deploycp-)?php[0-9]{1,2}[.][0-9]{1,2}-fpm|php-fpm|varnish|proftpd|fail2ban|cron)$")
+var service = regexp.MustCompile("^(nginx|mariadb|mysql|mysqld|postgresql|redis-server|redis|(deploycp-)?php[0-9]{1,2}[.][0-9]{1,2}-fpm|php-fpm|varnish|proftpd|fail2ban|cron|crond)$")
 var appUnit = regexp.MustCompile("^deploycp-app-[a-z0-9][a-z0-9-]{0,120}$")
 var denied = errors.New("unsupported host operation")
 
@@ -85,6 +86,9 @@ func singleComponent(target string) bool {
 	return false
 }
 func (r Request) validate() error {
+	if r.LogName != "" && (r.Log == nil || r.Operation != "site-custom-log") {
+		return denied
+	}
 	if r.Data != nil {
 		if r != (Request{Operation: r.Operation, Data: r.Data}) {
 			return denied
@@ -92,11 +96,16 @@ func (r Request) validate() error {
 		return r.Data.validate(r.Operation)
 	}
 	if r.Log != nil {
-		if r != (Request{Operation: r.Operation, Log: r.Log, Lines: r.Lines}) || !r.Log.valid() || r.Lines < 1 || r.Lines > 1000 {
+		if r != (Request{Operation: r.Operation, Log: r.Log, LogName: r.LogName, Lines: r.Lines}) || !r.Log.valid() || r.Lines < 1 || r.Lines > 2000 {
 			return denied
 		}
 		switch r.Operation {
-		case "site-access", "site-error", "site-journal", "site-vhost", "site-unit":
+		case "site-custom-log":
+			if customLogName.MatchString(r.LogName) {
+				return nil
+			}
+			return denied
+		case "site-custom-logs", "site-journal-errors", "site-journal-other", "site-access", "site-error", "site-journal", "site-runtime-info", "site-vhost", "site-unit":
 			return nil
 		}
 		return denied
@@ -265,7 +274,7 @@ func (r Request) validate() error {
 		}
 		return nil
 	}
-	if r.Profile != "" || r.Components != "" || (!service.MatchString(r.Unit) && !appUnit.MatchString(r.Unit)) {
+	if r.Profile != "" || r.Components != "" || (!ApprovedService(r.Unit) && !appUnit.MatchString(r.Unit) && RedisUnitID(r.Unit) == 0) {
 		return denied
 	}
 	switch r.Operation {
@@ -277,7 +286,10 @@ func (r Request) validate() error {
 		if r.Lines > 0 && r.Lines <= 1000 {
 			return nil
 		}
-	case "start", "stop", "restart", "enable", "disable":
+	case "start", "stop", "restart", "reload", "enable", "disable":
+		if (r.Operation == "stop" || r.Operation == "disable") && (r.Unit == "fail2ban" || RedisUnitID(r.Unit) != 0) {
+			return denied
+		}
 		if r.Lines == 0 {
 			return nil
 		}
@@ -325,7 +337,7 @@ func execute(r Request, lock *os.File) response {
 	if r.Operation == "panel-domain" || r.Operation == "tls-issue" || r.Operation == "tls-renew" || r.Operation == "site-git" {
 		timeout = 3 * time.Minute
 	}
-	if r.Operation == "runtime-prepare" {
+	if r.Operation == "runtime-prepare" || r.Operation == "site-git" && r.Git != nil && r.Git.BuildPreset != "" {
 		timeout = 10 * time.Minute
 	}
 	if lock != nil {
@@ -335,6 +347,11 @@ func execute(r Request, lock *os.File) response {
 	defer cancel()
 	if r.Log != nil {
 		return r.siteLog(ctx)
+	}
+	if r.Unit != "" && !service.MatchString(r.Unit) && !appUnit.MatchString(r.Unit) {
+		if !verifiedUnit(ctx, r.Unit, RedisUnitID(r.Unit)) {
+			return response{Failed: true}
+		}
 	}
 	if strings.HasPrefix(r.Unit, "deploycp-php") {
 		v := strings.TrimSuffix(strings.TrimPrefix(r.Unit, "deploycp-php"), "-fpm")
@@ -346,7 +363,7 @@ func execute(r Request, lock *os.File) response {
 		return response{Failed: true}
 	}
 	if r.Cron != nil {
-		return response{Failed: applyCron(r.Operation, *r.Cron) != nil}
+		return response{Failed: withRegistry(func() error { return applyCron(r.Operation, *r.Cron) }) != nil}
 	}
 	if r.DB != nil {
 		return response{Failed: r.DB.apply(ctx, r.Operation) != nil}
@@ -370,8 +387,8 @@ func execute(r Request, lock *os.File) response {
 		if r.Operation == "runtime-prepare" {
 			return r.Runtime.prepareManager(ctx)
 		}
-		if r.Operation == "runtime-edit" {
-			return r.Runtime.replace(ctx)
+		if r.Operation == "runtime-edit" || r.Operation == "runtime-reset" {
+			return r.Runtime.replace(ctx, r.Operation == "runtime-reset")
 		}
 		return r.Runtime.apply(ctx)
 	}
@@ -386,7 +403,7 @@ func execute(r Request, lock *os.File) response {
 			_, err := r.Repair.repairRecord()
 			return response{Failed: err != nil}
 		}
-		return r.Repair.repair(ctx)
+		return r.Repair.repair(ctx, r.Operation == "site-repair")
 	}
 	if r.FTP != nil {
 		return r.FTP.apply(ctx, r.Operation)
@@ -451,7 +468,7 @@ profile_review`
 		cmd = exec.CommandContext(ctx, "/bin/bash", "-c", script, "deploycp-profile", r.Profile, r.Components)
 		cmd.ExtraFiles = []*os.File{lock}
 	case "status":
-		cmd = exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "--property=ActiveState,UnitFileState,SubState", "--", r.Unit+".service")
+		cmd = exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "--property=ActiveState,UnitFileState,SubState,LoadState,FragmentPath", "--", r.Unit+".service")
 	case "logs":
 		cmd = exec.CommandContext(ctx, "/usr/bin/journalctl", "-u", r.Unit+".service", "-n", strconv.Itoa(r.Lines), "--no-pager")
 	default:

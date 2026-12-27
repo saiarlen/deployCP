@@ -34,6 +34,7 @@ import (
 	"deploycp/internal/system/nginx"
 	"deploycp/internal/utils"
 	"deploycp/internal/validators"
+	"deploycp/internal/webpolicy"
 )
 
 type WebsiteInput struct {
@@ -50,6 +51,7 @@ type WebsiteInput struct {
 	Domains              []string
 	CustomDirectives     string
 	MaintenanceBypassIPs string
+	MaintenanceMessage   string
 	SiteUserID           *uint
 	Enabled              bool
 }
@@ -59,7 +61,7 @@ var clientMaxBodySizeDirectivePattern = regexp.MustCompile(`(?i)^\s*client_max_b
 var clientMaxBodySizeConfigPattern = regexp.MustCompile(`(?i)^\s*client_max_body_size\s+([1-9][0-9]{0,5}(?:[kmg])?)\s*;`)
 var nginxServerBlockPattern = regexp.MustCompile(`(?i)^\s*server\s*\{`)
 
-const DefaultClientMaxBodySize = "5M"
+const DefaultClientMaxBodySize = webpolicy.DefaultClientMaxBodySize
 
 type PhpSettingsData struct {
 	MemoryLimit          string `json:"memory_limit"`
@@ -310,6 +312,7 @@ func (s *WebsiteService) Create(ctx context.Context, in WebsiteInput, actor *uin
 		CustomDirectives:     in.CustomDirectives,
 		ClientMaxBodySize:    DefaultClientMaxBodySize,
 		MaintenanceBypassIPs: in.MaintenanceBypassIPs,
+		MaintenanceMessage:   in.MaintenanceMessage,
 		SiteUserID:           in.SiteUserID,
 		Enabled:              in.Enabled,
 		AccessLogPath:        filepath.Join(platformHome, "logs", "access.log"),
@@ -376,6 +379,7 @@ func (s *WebsiteService) Update(ctx context.Context, id uint, in WebsiteInput, a
 	site.ProxyTarget = in.ProxyTarget
 	site.CustomDirectives = in.CustomDirectives
 	site.MaintenanceBypassIPs = in.MaintenanceBypassIPs
+	site.MaintenanceMessage = in.MaintenanceMessage
 	site.SiteUserID = in.SiteUserID
 	site.Enabled = in.Enabled
 	if err := s.repo.Update(site, in.Domains); err != nil {
@@ -497,7 +501,7 @@ func (s *WebsiteService) ToggleEnabled(ctx context.Context, id uint, enabled boo
 	}
 	site.Enabled = enabled
 	if s.cfg.App.Separated {
-		return s.editManaged(ctx, site, "site-edit", hostops.SiteEdit{MaintenanceIPs: site.MaintenanceBypassIPs, Enabled: enabled, PublicSubpath: site.PublicSubpath}, actor, ip)
+		return s.editManaged(ctx, site, "site-edit", hostops.SiteEdit{MaintenanceIPs: site.MaintenanceBypassIPs, MaintenanceMessage: site.MaintenanceMessage, Enabled: enabled, PublicSubpath: site.PublicSubpath}, actor, ip)
 	}
 	if err := s.repo.Update(site, domainsFromModel(site.Domains)); err != nil {
 		return err
@@ -650,23 +654,24 @@ func ParsePhpSettings(raw string) PhpSettingsData {
 }
 
 func normalizePhpSettings(data PhpSettingsData) (PhpSettingsData, error) {
+	defaults := hostops.DefaultPHPOptions()
 	if data.MemoryLimit == "" {
-		data.MemoryLimit = "256M"
+		data.MemoryLimit = defaults.Memory
 	}
 	if data.MaxExecutionTime == "" {
-		data.MaxExecutionTime = "60"
+		data.MaxExecutionTime = defaults.Execution
 	}
 	if data.MaxInputTime == "" {
-		data.MaxInputTime = "60"
+		data.MaxInputTime = defaults.Input
 	}
 	if data.MaxInputVars == "" {
-		data.MaxInputVars = "1000"
+		data.MaxInputVars = defaults.Variables
 	}
 	if data.PostMaxSize == "" {
-		data.PostMaxSize = "64M"
+		data.PostMaxSize = defaults.Post
 	}
 	if data.UploadMaxFilesize == "" {
-		data.UploadMaxFilesize = "64M"
+		data.UploadMaxFilesize = defaults.Upload
 	}
 	var err error
 	if data.MemoryLimit, err = normalizePHPSizeSetting("memory_limit", data.MemoryLimit); err != nil {
@@ -2069,6 +2074,9 @@ func (s *WebsiteService) deleteLegacyAppDatabases(app *models.GoApp, actor *uint
 }
 
 func (s *WebsiteService) validate(in WebsiteInput) error {
+	if !hostops.ValidMaintenanceMessage(in.MaintenanceMessage) {
+		return fmt.Errorf("use a single line of up to 200 characters for the maintenance message")
+	}
 	if err := validators.Require(in.Name, "name"); err != nil {
 		return err
 	}

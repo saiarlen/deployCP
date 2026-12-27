@@ -133,3 +133,34 @@ func TestV2BackupAuthenticationMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestMaintenanceSchemaUpgrade(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "previous.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Exec("CREATE TABLE deploycp_schema(version INTEGER PRIMARY KEY); INSERT INTO deploycp_schema VALUES (1),(2),(3),(4),(5); CREATE TABLE platforms(id INTEGER PRIMARY KEY, enabled INTEGER, maintenance_bypass_ips TEXT); INSERT INTO platforms VALUES (19,0,'192.0.2.1'); CREATE TABLE platform_deploy_configs(id INTEGER PRIMARY KEY,website_id INTEGER,branch TEXT,restart_after_deploy INTEGER); INSERT INTO platform_deploy_configs VALUES(2,19,'release',0)").Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"", "Opening tomorrow"} {
+		if err := applySchema(db, schemaMigrations); err != nil {
+			t.Fatal(err)
+		}
+		var deploy models.PlatformDeployConfig
+		if err := db.First(&deploy, 2).Error; err != nil || deploy.WebsiteID != 19 || deploy.Branch != "release" || deploy.RestartAfterDeploy || deploy.BuildPreset != "" || deploy.BuildSubdir != "" || !db.Migrator().HasColumn(&deploy, "BuildPreset") || !db.Migrator().HasColumn(&deploy, "BuildSubdir") {
+			t.Fatalf("deployment config changed or missing columns: %v", err)
+		}
+		var site models.Website
+		if err := db.First(&site, 19).Error; err != nil || site.Enabled || site.MaintenanceBypassIPs != "192.0.2.1" || site.MaintenanceMessage != want {
+			t.Fatalf("maintenance settings changed on upgrade: %q %q %t %v", site.MaintenanceMessage, site.MaintenanceBypassIPs, site.Enabled, err)
+		}
+		if err := db.Model(&site).UpdateColumn("maintenance_message", "Opening tomorrow").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}

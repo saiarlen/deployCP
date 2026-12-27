@@ -43,7 +43,7 @@ func (s *WebsiteService) ManagedRule(ctx context.Context, id, ruleID uint, op, v
 	err = s.repo.WebRule(id, ruleID, op, value, auth, cloud, func(v string) error {
 		change.Value = v
 		if _, err := hostops.Call(ctx, hostops.Request{Operation: op, Rule: change}, nil); err != nil {
-			return fmt.Errorf("rule rejected. Check the value, existing rules and managed configuration")
+			return fmt.Errorf("rule rejected. Disable the Varnish policy first if enabled, then check the value and existing rules")
 		}
 		return nil
 	})
@@ -83,4 +83,17 @@ func managedCacheChange(ref hostops.SiteRef, item *models.VarnishConfig) *hostop
 		change.Policy = &hostops.CachePolicy{Seconds: item.CacheLifetime, Tag: item.CacheTagPrefix, Params: utils.SplitLinesComma(item.ExcludedParams), Paths: utils.SplitLinesComma(item.Excludes)}
 	}
 	return change
+}
+
+func (s *WebsiteService) PurgeCache(ctx context.Context, site *models.Website, path string, actor *uint, ip string) error {
+	ref, err := managedRef(site)
+	if err != nil || !s.cfg.App.Separated || path == "" {
+		return fmt.Errorf("select this site or enter a literal path to purge")
+	}
+	change := &hostops.CacheChange{SiteRef: ref, Purge: path}
+	if _, err = hostops.Call(ctx, hostops.Request{Operation: "site-cache-purge", Cache: change}, nil); err != nil {
+		return fmt.Errorf("purge failed. Check that the site policy and Varnish service are active and use a path like /news without a query string")
+	}
+	s.audit.Record(actor, "site-cache-purge", "website", fmt.Sprint(site.ID), ip, path)
+	return nil
 }

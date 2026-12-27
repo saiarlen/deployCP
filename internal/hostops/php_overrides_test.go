@@ -30,3 +30,21 @@ func TestPoolOverrideBoundary(t *testing.T) {
 		t.Fatal("ordinary edit accepted PHP overrides")
 	}
 }
+
+func TestPoolDefaultsPreserveExplicitSettings(t *testing.T) {
+	s := siteRecord{SiteRef: SiteRef{ID: 17, Domain: "studio.test"}, Kind: "php", PHP: "8.5", User: "studio"}
+	legacy, current := s.poolConfig(false), s.poolText()
+	if !strings.HasPrefix(current, legacy) || strings.Contains(legacy, "php_value") || strings.Contains(current, "php_admin_value") {
+		t.Fatal(current)
+	}
+	for _, line := range []string{"memory_limit] = 256M", "max_execution_time] = 60", "max_input_time] = 60", "max_input_vars] = 1000", "post_max_size] = 64M", "upload_max_filesize] = 64M"} {
+		if strings.Count(current, "php_value["+line+"\n") != 1 {
+			t.Errorf("missing %s", line)
+		}
+	}
+	s.Settings = &PHPOptions{"128M", "120", "30", "5000", "32M", "8M"}
+	s.PHPOverrides = PHPOverrides{HideErrors: true}
+	if s.poolText() != s.poolConfig(false) || !strings.Contains(s.poolText(), "php_admin_value[upload_max_filesize] = 8M") || strings.Contains(s.poolText(), "php_value[") {
+		t.Fatal("changed a configured pool")
+	}
+}

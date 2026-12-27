@@ -2,9 +2,11 @@ package hostops
 
 import (
 	"context"
+	"deploycp/internal/webpolicy"
 	"fmt"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strings"
 )
 
@@ -13,14 +15,30 @@ import (
 type FTP struct {
 	SiteRef
 	User, Password string
+	Subdir         string `json:",omitempty"`
 }
+
+func FTPForHome(id uint, username, password, home string) (FTP, error) {
+	domain, _, _ := strings.Cut(strings.TrimPrefix(home, sites), "/")
+	f := FTP{SiteRef: SiteRef{ID: id, Domain: domain}, User: username, Password: password}
+	base := f.Home() + "/htdocs"
+	if home != base {
+		f.Subdir = strings.TrimPrefix(home, base+"/")
+	}
+	if !f.valid() || !webpolicy.ValidPublicSubpath(f.Subdir) || home != f.directory() {
+		return FTP{}, denied
+	}
+	return f, nil
+}
+
+func (f FTP) directory() string { return filepath.Join(f.Home(), "htdocs", f.Subdir) }
 
 const ftpUsers = recordsDir + "/ftp.passwd"
 const ftpConfig = "/etc/proftpd/conf.d/deploycp-virtual.conf"
 const ftpInclude = "AuthUserFile " + ftpUsers + "\n"
 
 func (f FTP) validate(op string) error {
-	if !f.valid() || !siteUserName.MatchString(f.User) || f.User == "root" || strings.HasPrefix(f.User, "deploycp") {
+	if !f.valid() || !webpolicy.ValidPublicSubpath(f.Subdir) || !siteUserName.MatchString(f.User) || f.User == "root" || strings.HasPrefix(f.User, "deploycp") {
 		return denied
 	}
 	if op == "ftp-delete" && f.Password == "" {
@@ -43,6 +61,14 @@ func (f FTP) apply(ctx context.Context, op string) response {
 			return denied
 		}
 		if op != "ftp-delete" {
+			dir := f.directory()
+			real, e := filepath.EvalSymlinks(dir)
+			if e != nil || real != dir {
+				return denied
+			}
+			if st, e := os.Stat(dir); e != nil || !st.IsDir() {
+				return denied
+			}
 			tls, err := os.ReadFile("/etc/proftpd/conf.d/deploycp-tls.conf")
 			if err != nil || !strings.Contains(string(tls), "\nTLSEngine on\nTLSRequired on\n") {
 				return denied
@@ -66,7 +92,7 @@ func (f FTP) apply(ctx context.Context, op string) response {
 		} else if err != nil || !matchesConfig(ftpConfig, ftpInclude, false) {
 			return denied
 		}
-		suffix := fmt.Sprintf(":%d:%d:%s:%s/htdocs:/usr/sbin/nologin", s.UID, s.GID, s.name(), s.Home())
+		suffix := fmt.Sprintf(":%d:%d:%s:%s:/usr/sbin/nologin", s.UID, s.GID, s.name(), f.directory())
 		var updated strings.Builder
 		found := false
 		for _, line := range strings.Split(string(data), "\n") {

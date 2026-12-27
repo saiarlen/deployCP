@@ -6,8 +6,10 @@
         <p class="text-sm opacity-70 mt-1">Manage users, events, runtime catalogs, firewall rules, and panel access controls.</p>
       </div>
       <div class="flex flex-wrap gap-2">
+        {{ if ActiveTab == "services" }}
         <span class="badge badge-neutral">Services: {{ TotalCount }}</span>
         <span class="badge badge-ok">Running: {{ RunningCount }}</span>
+        {{ end }}
         <span class="badge badge-neutral">Users: {{ len(Users) }}</span>
         <span class="badge badge-neutral">Rules: {{ len(FirewallRules) }}</span>
       </div>
@@ -36,10 +38,16 @@
         </div>
         <form action="/settings/general" method="post" class="grid gap-4 lg:grid-cols-3 mt-4">
           <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-          <label class="block text-sm font-medium">DeployCP Custom Domain
+          <label class="block text-sm font-medium {{ if HostManaged }}lg:col-span-2{{ end }}">DeployCP Custom Domain
             <input class="field mt-2" name="panel_custom_domain" value="{{ CustomDomain }}" placeholder="panel.example.com">
             <span class="text-xs text-[var(--text-muted)] mt-1 block">DNS must point to this server and ports 80/443 must be reachable.</span>
           </label>
+          {{ if HostManaged }}
+          <div class="flex justify-end items-center"><button class="btn btn-primary" type="submit">Save panel domain</button></div>
+        </form>
+        <form action="/settings/general" method="post" class="grid gap-4 lg:grid-cols-3 mt-5">
+          <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+          {{ end }}
           <label class="block text-sm font-medium">MasqueradeAddress (proftpd)
             <input class="field mt-2" name="proftpd_masquerade_address" value="{{ ProftpdMasqueradeAddress }}" placeholder="203.0.113.10">
           </label>
@@ -50,8 +58,8 @@
               {{ end }}
             </select>
           </label>
-          <div class="lg:col-span-3 flex justify-end">
-            <button class="btn btn-primary" type="submit">Save and Configure Panel Domain</button>
+          <div class="flex justify-end {{ if HostManaged }}items-end{{ else }}lg:col-span-3{{ end }}">
+            <button class="btn btn-primary" type="submit">{{ if HostManaged }}Save FTP and timezone{{ else }}Save and Configure Panel Domain{{ end }}</button>
           </div>
         </form>
       </section>
@@ -68,25 +76,25 @@
           <div class="rounded-lg border border-[var(--border)] p-4">
             <div class="font-medium text-sm mb-2">Go</div>
             <div class="flex flex-wrap gap-2">
-              {{ range _, v := GoVersions }}<span class="badge badge-neutral">{{ v }}</span>{{ end }}
+              {{ range _, v := GoVersions }}<span class="badge badge-neutral">{{ v }}</span>{{ else }}<span class="text-sm opacity-70">No versions ready</span>{{ end }}
             </div>
           </div>
           <div class="rounded-lg border border-[var(--border)] p-4">
             <div class="font-medium text-sm mb-2">Python</div>
             <div class="flex flex-wrap gap-2">
-              {{ range _, v := PythonVersions }}<span class="badge badge-neutral">{{ v }}</span>{{ end }}
+              {{ range _, v := PythonVersions }}<span class="badge badge-neutral">{{ v }}</span>{{ else }}<span class="text-sm opacity-70">No versions ready</span>{{ end }}
             </div>
           </div>
           <div class="rounded-lg border border-[var(--border)] p-4">
             <div class="font-medium text-sm mb-2">Node.js</div>
             <div class="flex flex-wrap gap-2">
-              {{ range _, v := NodeVersions }}<span class="badge badge-neutral">{{ v }}</span>{{ end }}
+              {{ range _, v := NodeVersions }}<span class="badge badge-neutral">{{ v }}</span>{{ else }}<span class="text-sm opacity-70">No versions ready</span>{{ end }}
             </div>
           </div>
           <div class="rounded-lg border border-[var(--border)] p-4">
-            <div class="font-medium text-sm mb-2">PHP</div>
+            <div class="font-medium text-sm mb-2">PHP-FPM</div>
             <div class="flex flex-wrap gap-2">
-              {{ range _, v := PHPVersions }}<span class="badge badge-neutral">{{ v }}</span>{{ end }}
+              {{ range _, v := PHPVersions }}<span class="badge badge-neutral">{{ v }}</span>{{ else }}<span class="text-sm opacity-70">No versions ready</span>{{ end }}
             </div>
           </div>
         </div>
@@ -154,7 +162,7 @@
             </div>
             <div class="grid gap-4 sm:grid-cols-2 mt-4">
               <label class="block text-sm font-medium">Username
-                <input class="field mt-2" id="panel-basic-auth-username" name="panel_basic_auth_username" value="{{ PanelBasicUser }}" placeholder="admin">
+                <input class="field mt-2" id="panel-basic-auth-username" pattern="[^:]+" title="Use a username without a colon" name="panel_basic_auth_username" value="{{ PanelBasicUser }}" placeholder="admin">
               </label>
               <label class="block text-sm font-medium">Password
                 <div class="flex gap-2 mt-2">
@@ -384,10 +392,10 @@
                 <option value="notactive" {{ if !u.IsActive }}selected{{ end }}>notactive</option>
               </select>
             </label>
-            <label class="block text-sm font-medium lg:col-span-2">Password *
+            <label class="block text-sm font-medium lg:col-span-2">New password (optional)
               <div class="flex gap-2 mt-2">
-                <input class="field flex-1" type="text" name="password" id="user-password-{{ u.ID }}" autocomplete="new-password" required>
-                <button type="button" class="btn" onclick="document.getElementById('user-password-{{ u.ID }}').value=generatePanelPassword()">Generate</button>
+                <input class="field flex-1" type="password" name="password" id="user-password-{{ u.ID }}" autocomplete="new-password" placeholder="Leave blank to keep the current password">
+                <button type="button" class="btn" onclick="this.previousElementSibling.type='text';this.previousElementSibling.value=generatePanelPassword()">Generate</button>
               </div>
             </label>
             <label class="block text-sm font-medium">Role *
@@ -439,7 +447,7 @@
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 class="text-lg font-semibold">Panel Access Logs</h2>
-          <p class="text-sm opacity-70 mt-1">Direct panel requests and panel-domain nginx proxy traffic.</p>
+          <p class="text-sm opacity-70 mt-1">{{ if HostManaged }}Panel requests and errors. Dedicated Nginx logs are unavailable for the managed panel.{{ else }}Direct panel requests and panel-domain Nginx proxy traffic.{{ end }}</p>
         </div>
         <span class="badge badge-neutral">Panel only</span>
       </div>
@@ -562,6 +570,10 @@
           <button class="btn btn-ghost btn-sm" type="submit"><i data-lucide="refresh-cw"></i>Refresh catalogs</button>
         </form>
       </div>
+      <label class="inline-flex items-center gap-2 text-sm mt-4">
+        <input type="checkbox" id="runtime-show-older-toggle" checked>
+        Show older maintained versions
+      </label>
       <div class="grid gap-4 lg:grid-cols-2 mt-4">
         {{ range _, card := RuntimeCards }}
         <div class="runtime-card rounded-lg border border-[var(--border)] p-4" data-runtime-card="{{ card.Kind }}">
@@ -569,12 +581,13 @@
             <h3 class="font-semibold">{{ card.Name }}</h3>
             {{ if card.Catalog.Unavailable }}<span class="badge badge-danger">Catalog unavailable</span>{{ else }}<span class="text-xs opacity-70" {{ if card.Catalog.Updated }}title="Last refreshed {{ card.Catalog.Updated }}"{{ end }}>{{ card.Catalog.Source }}</span>{{ end }}
           </div>
+          <p class="text-xs opacity-80">{{ len(card.Catalog.Entries) }} installed · {{ card.Ready }} ready · {{ len(card.Catalog.Choices) }} available to add</p>
           <div class="runtime-version-list">
             {{ range _, v := card.Catalog.Entries }}
             <div class="runtime-version-chip">
               <span class="badge badge-neutral runtime-version-badge">{{ v.Version }}</span>
               {{ if v.Verified }}<span class="badge badge-ok runtime-version-state">Ready</span>{{ else }}<span class="badge badge-danger runtime-version-state">Needs repair</span>{{ end }}
-              {{ if card.Current == v.Version }}<span class="text-xs">Default</span>{{ else if v.Imported || !v.Manageable }}<span class="text-xs">Host</span>{{ end }}
+              <span class="text-xs">{{ if v.Imported || !v.Manageable }}Host{{ else }}DeployCP{{ end }}{{ if card.Current == v.Version }} · Default{{ end }}</span>
               {{ if card.Current != v.Version && v.Manageable && (!v.Protected || !v.Verified) }}
               <form action="/settings/runtime-versions/{{ card.Kind }}/remove" method="post" class="runtime-version-remove-form runtime-version-action-form" data-confirm-message="Remove {{ card.Name }} {{ v.Version }} from DeployCP? Versions in use cannot be removed." data-runtime-action="remove" data-runtime-kind="{{ card.Kind }}" data-runtime-version="{{ v.Version }}">
                 <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
@@ -587,6 +600,13 @@
             <span class="text-sm opacity-70">No managed versions installed</span>
             {{ end }}
           </div>
+          {{ range _, v := card.Catalog.Entries }}
+          {{ if !v.Manageable || (v.Protected && v.Verified) }}
+          <p class="text-xs opacity-70">{{ v.Version }} belongs to the host and is protected from removal.</p>
+          {{ else if card.Current == v.Version }}
+          <p class="text-xs opacity-70">Switch the default before removing {{ v.Version }}.</p>
+          {{ end }}
+          {{ end }}
           <form action="/settings/runtime-versions/{{ card.Kind }}/add" method="post" class="runtime-controls runtime-version-action-form" data-runtime-action="install" data-runtime-kind="{{ card.Kind }}">
             <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
             <select class="field runtime-version-select" name="version" aria-label="{{ card.Name }} version to install" required {{ if len(card.Catalog.Choices) == 0 }}disabled{{ end }}>
@@ -595,7 +615,7 @@
               {{ else }}
               <option value="" selected disabled>Select {{ card.Name }}{{ if card.Kind == "php" }} CLI + FPM{{ end }} version</option>
               {{ range _, v := card.Catalog.Choices }}
-              <option value="{{ v }}">{{ v }}{{ if card.Kind == "node" && card.Catalog.Source == "Official releases" }} · LTS{{ else if card.Kind == "python" }} for sites{{ if card.Catalog.Portable && card.Catalog.Portable[v] }} · Astral{{ end }}{{ else if card.Kind == "php" }} · CLI + FPM{{ if card.Catalog.Builds && card.Catalog.Builds[v] }} · Build{{ end }}{{ end }}</option>
+              <option value="{{ v }}"{{ if card.Older[v] }} data-older-version="true"{{ end }}>{{ v }}{{ if card.Kind == "node" && card.Catalog.Source == "Official releases" }} · LTS{{ else if card.Kind == "python" }} for sites{{ if card.Catalog.Portable && card.Catalog.Portable[v] }} · Astral{{ end }}{{ else if card.Kind == "php" }} · CLI + FPM{{ if card.Catalog.Builds && card.Catalog.Builds[v] }} · Build{{ end }}{{ end }}</option>
               {{ end }}
               {{ end }}
             </select>
@@ -614,7 +634,7 @@
           {{ end }}
           {{ end }}
           <div class="runtime-default">
-            <p class="text-sm font-medium">{{ if card.Kind == "php" }}PHP CLI{{ else if card.Kind == "python" }}System Python{{ else }}System default{{ end }} · {{ if card.Default.Version }}{{ card.Default.Version }}{{ else }}None detected{{ end }}</p>
+            <p class="text-sm font-medium">{{ if card.Kind == "php" }}PHP CLI{{ else if card.Kind == "python" }}System Python{{ else }}System default{{ end }} · {{ if card.Default.Version }}{{ card.Default.Version }} · {{ if card.Default.Managed }}DeployCP managed{{ else }}Host binary{{ end }}{{ else }}None detected{{ end }}</p>
             {{ if card.Default.Broken }}<p class="text-xs text-[var(--danger)]">The selected command is missing or cannot run. Restore the system default or select another version.</p>{{ end }}
             {{ if card.Default.Binary }}<code class="text-xs opacity-70 break-all">{{ card.Default.Binary }}</code>{{ end }}
             {{ if card.Kind == "python" }}
@@ -640,25 +660,27 @@
       </div>
     </section>
 
-    <section class="surface p-5 sm:p-6 mb-5">
-      <h2 class="text-lg font-semibold">Track Existing Service</h2>
-      <p class="text-sm opacity-70 mt-1">Use this to attach an already existing host service to DeployCP. The service unit must already exist on the server.</p>
+    <details class="surface p-5 sm:p-6 mb-5">
+      <summary class="font-semibold cursor-pointer">Track Existing Service</summary>
+      <p class="text-sm opacity-70 mt-1">Tracking an installed service does not change its startup settings.{{ if HostManaged }} Ask the server administrator to approve custom unit names in <code>/etc/deploycp/services.allow</code>, one name per line without the .service suffix.{{ end }}</p>
       <form action="/services" method="post" class="grid gap-4 md:grid-cols-2 mt-4">
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
         <label class="block text-sm font-medium">Service Identifier *
-          <input class="field mt-2" name="name" required placeholder="nginx or custom.service">
+          <input class="field mt-2" name="name" required placeholder="example-worker.service">
         </label>
         <label class="block text-sm font-medium">Category *
           <select class="field mt-2" name="type" required>
             {{ range _, t := Types }}<option value="{{ t }}">{{ t }}</option>{{ end }}
           </select>
         </label>
+        {{ if !HostManaged }}
         <label class="block text-sm font-medium">Platform
           <input class="field mt-2" name="platform_name" value="{{ PlatformName }}">
         </label>
         <label class="block text-sm font-medium">Unit Path (optional)
           <input class="field mt-2" name="unit_path" placeholder="/etc/systemd/system/custom.service">
         </label>
+        {{ end }}
         <label class="block text-sm font-medium">Tags (optional)
           <input class="field mt-2" name="tags" placeholder="cache,queue,internal">
           <span class="text-xs opacity-70 mt-1 block">Comma-separated. Letters, numbers, dash, underscore.</span>
@@ -666,21 +688,19 @@
         <label class="block text-sm font-medium md:col-span-2">Description (optional)
           <textarea class="field mt-2" name="description" rows="3" maxlength="500" placeholder="Short service purpose or notes"></textarea>
         </label>
-        <label class="inline-flex items-center gap-2 text-sm md:col-span-2">
-          <input type="checkbox" name="enabled" value="on" checked>
-          Track as enabled/autostart
-        </label>
         <div class="md:col-span-2 flex justify-end">
           <button class="btn btn-primary" type="submit">Track Service</button>
         </div>
       </form>
-    </section>
+    </details>
 
     <section class="surface p-5 sm:p-6">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <h2 class="text-lg font-semibold">Managed System Services</h2>
-        <input class="field" id="service-search" placeholder="Search by service name, type, tag" style="max-width:320px">
+        <input class="field" id="service-search" aria-label="Search services" placeholder="Search services, tags or ports" style="max-width:320px">
       </div>
+      {{ if !ServiceActions }}<p class="text-sm mb-4">Service actions are disabled in the host configuration. Logs are still available.</p>{{ end }}
+      <p class="text-sm opacity-70" id="service-no-results" role="status" hidden>No matching services. Try another name, tag or port.</p>
       <div id="service-control-list" class="space-y-3">
         {{ range _, item := SvcItems }}
         <article class="service-item"
@@ -698,18 +718,36 @@
               </div>
             </div>
             <div class="flex flex-wrap gap-2">
-              {{ if !item.Installed }}<span class="badge badge-neutral">not installed</span>{{ else if item.Status.Active }}<span class="badge badge-ok">running</span>{{ else }}<span class="badge badge-danger">stopped</span>{{ end }}
-              {{ if item.Installed }}<span class="badge badge-ok">installed</span>{{ end }}
-              {{ if item.Installed }}{{ if item.Status.Enabled }}<span class="badge badge-ok">autostart enabled</span>{{ else }}<span class="badge badge-neutral">autostart disabled</span>{{ end }}{{ end }}
-              {{ if item.Record.ID == 0 }}<span class="badge badge-neutral">default</span>{{ end }}
-            </div>
+              {{ if item.Problem }}<span class="badge badge-neutral">Unavailable</span>
+            {{ else if !item.Installed }}<span class="badge badge-neutral">Not installed</span>
+            {{ else }}
+            {{ if item.Status.Active }}<span class="badge badge-ok">Running</span>{{ else }}<span class="badge badge-danger">Stopped</span>{{ end }}
+            <span class="badge badge-neutral">{{ if item.Status.Enabled }}Autostart on{{ else if item.CanToggle }}Autostart off{{ else }}System controlled{{ end }}</span>
+            {{ end }}
+            {{ if item.Dedicated }}<span class="badge badge-neutral">Dedicated</span>{{ end }}
           </div>
+          </div>
+          {{ if item.Problem }}<p class="service-item-sub">{{ item.Problem }}</p>
+          {{ else if item.Protected }}<p class="service-item-sub">Stop and disable are locked for {{ item.Protected }}.</p>{{ end }}
           <div class="service-actions-grid">
-            <form action="/services/{{ if item.Record.ID > 0 }}{{ item.Record.ID }}{{ else }}{{ item.Record.Name }}{{ end }}/actions/start" method="post"><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-success" type="submit">Start</button></form>
-            <form action="/services/{{ if item.Record.ID > 0 }}{{ item.Record.ID }}{{ else }}{{ item.Record.Name }}{{ end }}/actions/stop" method="post" data-confirm-message="Stop this service now?"><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-danger" type="submit">Stop</button></form>
-            <form action="/services/{{ if item.Record.ID > 0 }}{{ item.Record.ID }}{{ else }}{{ item.Record.Name }}{{ end }}/actions/restart" method="post"><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn" type="submit">Restart</button></form>
+            {{ if item.Installed && !item.Problem }}
+            <a class="btn btn-sm" href="/services/{{ item.Ref }}/logs"><i data-lucide="scroll-text"></i>Logs</a>
+            {{ if ServiceActions }}
+            {{ if item.Status.Active }}
+            <form action="/services/{{ item.Ref }}/actions/restart" method="post" data-confirm-message="Restart {{ item.Record.Name }}? Requests may be interrupted."><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-sm" type="submit">Restart</button></form>
+            {{ if !item.Protected }}
+            <form action="/services/{{ item.Ref }}/actions/stop" method="post" data-confirm-message="Stop {{ item.Record.Name }} now?"><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-sm btn-danger" type="submit">Stop</button></form>
+            {{ end }}
+            {{ else }}
+            <form action="/services/{{ item.Ref }}/actions/start" method="post"><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-sm" type="submit">Start</button></form>
+            {{ end }}
+            {{ if item.CanToggle && (!item.Status.Enabled || !item.Protected) }}
+            <form action="/services/{{ item.Ref }}/actions/{{ if item.Status.Enabled }}disable{{ else }}enable{{ end }}" method="post" data-confirm-message="{{ if item.Status.Enabled }}Disable{{ else }}Enable{{ end }} autostart for {{ item.Record.Name }}? This changes the next boot only."><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-sm" type="submit">{{ if item.Status.Enabled }}Disable{{ else }}Enable{{ end }} autostart</button></form>
+            {{ end }}
+            {{ end }}
+            {{ end }}
             {{ if item.Record.ID > 0 }}
-            <form action="/services/{{ item.Record.ID }}/delete" method="post" data-confirm-message="Delete tracked service {{ item.Record.Name }}?" data-confirm-input-match="DELETE" data-confirm-input-label="Type DELETE to remove this service record"><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-danger" type="submit">Delete</button></form>
+            <form action="/services/{{ item.Record.ID }}/delete" method="post" data-confirm-message="Stop tracking {{ item.Record.Name }}? The service stays installed."><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-ghost btn-sm" type="submit">Untrack</button></form>
             {{ end }}
           </div>
         </article>
@@ -749,7 +787,7 @@
         <form action="/settings" method="get" class="port-info-check-form">
           <input type="hidden" name="tab" value="ports">
           <label class="port-info-port-field">TCP port
-            <input class="field" type="number" name="port" min="1" max="65535" value="{{ PortInfo.Check.Query }}" placeholder="3000">
+            <input class="field" type="number" name="port" min="1024" max="65535" value="{{ PortInfo.Check.Query }}" placeholder="3000">
           </label>
           <button class="btn btn-primary" type="submit"><i data-lucide="search"></i> Check</button>
         </form>
@@ -763,8 +801,9 @@
         {{ end }}
       </div>
 
-      <div class="port-info-summary-grid">
-        <div class="port-info-summary-card">
+      {{ if !PortInfo.Unavailable }}
+      <div class="port-info-summary-grid grid-cols-2">
+        <div class="port-info-summary-card col-span-2">
           <span>Total</span>
           <strong>{{ len(PortInfo.Rows) }}</strong>
           <small>managed runtime ports</small>
@@ -777,9 +816,20 @@
         <div class="port-info-summary-card">
           <span>Stopped</span>
           <strong>{{ PortInfo.StoppedCount }}</strong>
-          <small>inactive or unknown</small>
+          <small>inactive service units</small>
+        </div>
+        <div class="port-info-summary-card">
+          <span>Failed</span>
+          <strong>{{ PortInfo.FailedCount }}</strong>
+          <small>failed service units</small>
+        </div>
+        <div class="port-info-summary-card">
+          <span>Unknown</span>
+          <strong>{{ PortInfo.UnknownCount }}</strong>
+          <small>state unverified</small>
         </div>
       </div>
+      {{ end }}
     </section>
 
     <section class="surface p-5 sm:p-6 port-info-list-panel">
@@ -794,7 +844,7 @@
         {{ range _, row := PortInfo.Rows }}
         <article class="port-info-row" data-port-info="{{ row.Name }} {{ row.Runtime }} {{ row.ProcessManager }} {{ row.Host }} {{ row.Port }} {{ row.ServiceName }} {{ row.Status }}">
           <div class="port-info-runtime-main">
-            <span class="port-info-status-dot {{ if row.Running }}is-running{{ else }}is-stopped{{ end }}"></span>
+            <span class="port-info-status-dot {{ if row.Running }}is-running{{ else if row.Status != "Unknown" }}is-stopped{{ end }}"></span>
             <div class="port-info-runtime-title">
               <strong>{{ row.Name }}</strong>
               <span>{{ row.Status }}{{ if row.PID }} · pid {{ row.PID }}{{ end }}</span>
@@ -815,7 +865,7 @@
           </div>
         </article>
         {{ else }}
-        <div class="port-info-empty">No managed platform runtimes are configured.</div>
+        <div class="port-info-empty">{{ if PortInfo.Unavailable }}Runtime assignments could not be loaded. Refresh to retry.{{ else }}No managed platform runtimes are configured.{{ end }}</div>
         {{ end }}
         <div id="port-info-empty-filter" class="port-info-empty hidden">No platform runtimes match this search.</div>
       </div>
@@ -847,7 +897,7 @@
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="text-lg font-semibold">Add Firewall Rule</h2>
-          <p class="text-sm opacity-70 mt-1">Manage Linux firewall rules directly from DeployCP.</p>
+          <p class="text-sm opacity-70 mt-1">{{ if HostManaged }}Use one TCP or UDP port from 1024 to 65535 and a specific IPv4 address or network. SSH ports, port 2024 and active TCP listeners are protected.{{ else }}Manage Linux firewall rules directly from DeployCP.{{ end }}</p>
         </div>
         <div class="flex flex-wrap gap-2">
           {{ if FirewallUnavailable }}
@@ -862,6 +912,10 @@
           {{ end }}
         </div>
       </div>
+      {{ if HostManaged && FirewallUnavailable }}
+      <p class="text-sm mt-4" role="alert">DeployCP requires UFW to manage rules. Check that UFW is installed and accessible.</p>
+      {{ else }}
+      {{ if HostManaged && !FirewallHostActive }}<p class="text-sm mt-4">UFW is inactive. Saving a rule does not enable the firewall.</p>{{ end }}
       <form action="/settings/firewall" method="post" class="grid gap-4 md:grid-cols-2 mt-4">
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
         <label class="block text-sm font-medium">Rule Name *
@@ -871,15 +925,17 @@
           <select class="field mt-2" name="protocol" required>
             <option value="tcp">tcp</option>
             <option value="udp">udp</option>
+            {{ if !HostManaged }}
             <option value="icmp">icmp</option>
             <option value="any">any</option>
+            {{ end }}
           </select>
         </label>
         <label class="block text-sm font-medium">Port *
-          <input class="field mt-2" name="port" placeholder="80 or 8000-8100 or any" required>
+          <input class="field mt-2" name="port" {{ if HostManaged }}type="number" min="1024" max="65535" placeholder="8443"{{ else }}placeholder="80 or 8000-8100 or any"{{ end }} required>
         </label>
         <label class="block text-sm font-medium">Source *
-          <input class="field mt-2" name="source" value="0.0.0.0/0" required>
+          <input class="field mt-2" name="source" {{ if HostManaged }}placeholder="192.0.2.10 or 192.0.2.0/24"{{ else }}value="0.0.0.0/0"{{ end }} required>
         </label>
         <label class="block text-sm font-medium">Action *
           <select class="field mt-2" name="action" required>
@@ -889,8 +945,8 @@
         </label>
         <label class="block text-sm font-medium">Status *
           <select class="field mt-2" name="status" required>
-            <option value="active">active</option>
-            <option value="notactive">notactive</option>
+            <option value="active">Enabled</option>
+            <option value="notactive">Disabled</option>
           </select>
         </label>
         <label class="block text-sm font-medium md:col-span-2">Description
@@ -900,10 +956,19 @@
           <button class="btn btn-primary" type="submit">Add Firewall Rule</button>
         </div>
       </form>
+      {{ end }}
     </section>
 
+    {{ if FirewallReport }}
+    <section class="surface p-5 sm:p-6 mb-5">
+      <h2 class="text-lg font-semibold">Host firewall</h2>
+      <p class="text-sm opacity-70 mt-1">Live UFW status. Rules created outside DeployCP are read-only.</p>
+      <pre class="log mt-3 overflow-x-auto">{{ FirewallReport }}</pre>
+    </section>
+    {{ end }}
     <section class="surface p-5 sm:p-6">
       <h2 class="text-lg font-semibold">Manage Firewall Rules</h2>
+      {{ if len(FirewallRules) == 0 }}<p class="text-sm opacity-70 mt-3">No saved rules.</p>{{ end }}
       <div class="space-y-3 mt-4">
         {{ range _, r := FirewallRules }}
         <details class="rounded-lg border border-[var(--border)] p-4">
@@ -912,10 +977,17 @@
             <span class="flex flex-wrap gap-2">
               <span class="badge badge-neutral">{{ r.Protocol }}</span>
               <span class="badge badge-neutral">{{ r.Port }}</span>
-              <span class="badge {{ if r.Enabled }}badge-ok{{ else }}badge-danger{{ end }}">{{ if r.Enabled }}active{{ else }}notactive{{ end }}</span>
+              {{ if LockedRules[r.ID] }}
+              <span class="badge badge-neutral">Unverified · read-only</span>
+              {{ else }}
+              <span class="badge {{ if r.Enabled }}badge-ok{{ else }}badge-neutral{{ end }}">{{ if !r.Enabled }}Disabled{{ else if HostManaged }}Configured{{ else }}Active{{ end }}</span>
+              {{ end }}
               <span class="badge {{ if r.Action == "allow" }}badge-ok{{ else }}badge-danger{{ end }}">{{ r.Action }}</span>
             </span>
           </summary>
+          {{ if LockedRules[r.ID] }}
+          <p class="text-sm mt-3">Source {{ r.Source }}. DeployCP could not confirm this saved rule in UFW. Check the current host rules before making changes.</p>
+          {{ else }}
           <form id="firewall-update-form-{{ r.ID }}" action="/settings/firewall/{{ r.ID }}" method="post" class="grid gap-4 md:grid-cols-2 mt-4">
             <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
             <label class="block text-sm font-medium">Rule Name *
@@ -925,12 +997,14 @@
               <select class="field mt-2" name="protocol" required>
                 <option value="tcp" {{ if r.Protocol == "tcp" }}selected{{ end }}>tcp</option>
                 <option value="udp" {{ if r.Protocol == "udp" }}selected{{ end }}>udp</option>
+                {{ if !HostManaged }}
                 <option value="icmp" {{ if r.Protocol == "icmp" }}selected{{ end }}>icmp</option>
                 <option value="any" {{ if r.Protocol == "any" }}selected{{ end }}>any</option>
+                {{ end }}
               </select>
             </label>
             <label class="block text-sm font-medium">Port *
-              <input class="field mt-2" name="port" value="{{ r.Port }}" required>
+              <input class="field mt-2" name="port" {{ if HostManaged }}type="number" min="1024" max="65535"{{ end }} value="{{ r.Port }}" required>
             </label>
             <label class="block text-sm font-medium">Source *
               <input class="field mt-2" name="source" value="{{ r.Source }}" required>
@@ -943,8 +1017,8 @@
             </label>
             <label class="block text-sm font-medium">Status *
               <select class="field mt-2" name="status" required>
-                <option value="active" {{ if r.Enabled }}selected{{ end }}>active</option>
-                <option value="notactive" {{ if !r.Enabled }}selected{{ end }}>notactive</option>
+                <option value="active" {{ if r.Enabled }}selected{{ end }}>Enabled</option>
+                <option value="notactive" {{ if !r.Enabled }}selected{{ end }}>Disabled</option>
               </select>
             </label>
             <label class="block text-sm font-medium md:col-span-2">Description
@@ -962,6 +1036,7 @@
               <button class="btn btn-primary" type="submit" form="firewall-update-form-{{ r.ID }}">Update Rule</button>
             </div>
           </div>
+          {{ end }}
         </details>
         {{ end }}
       </div>
@@ -1004,15 +1079,20 @@ $(function () {
 
   $('#service-search').on('input', function () {
     var term = ($(this).val() || '').toLowerCase().trim();
-    $('.service-item').each(function () {
+    var matches = 0;
+    $('#service-control-list .service-item').each(function () {
       var $item = $(this);
       var hay = [
         $item.data('serviceName'),
         $item.data('serviceType'),
-        $item.data('serviceTags')
+        $item.data('serviceTags'),
+        $item.find('.service-item-head').text()
       ].join(' ').toLowerCase();
-      $item.toggle(!term || hay.indexOf(term) >= 0);
+      var show = !term || hay.indexOf(term) >= 0;
+      if (show) matches++;
+      $item.toggle(show);
     });
+    document.getElementById('service-no-results').hidden = !term || matches > 0;
   });
 
   var portInfoPage = 1;
@@ -1108,7 +1188,16 @@ $(function () {
       return false;
     }
 
-    if (hasValue && type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(rawVal))) {
+    if ($field.is('#panel-firewall [name=port][type=number]') && hasValue &&
+        (!$field[0].validity.valid || !/^[1-9][0-9]*$/.test(rawVal) || Number(rawVal) === 2024)) {
+      settingsSetError($field, 'Use one port from 1024 to 65535, excluding 2024.');
+      return false;
+    }
+    if ($field.is('#panel-basic-auth-username') && String(rawVal).includes(':')) {
+      settingsSetError($field, 'Use a username without a colon.');
+      return false;
+    }
+    if (hasValue && type === 'email' && $field[0].validity.typeMismatch) {
       settingsSetError($field, 'Enter a valid email address.');
       return false;
     }
@@ -1339,8 +1428,19 @@ $(function () {
     });
   }
   $(document).on('change', '.runtime-controls select, #installation select', syncVersionActions);
-  window.addEventListener('pageshow', syncVersionActions);
-  syncVersionActions();
+  function filterRuntimeChoices() {
+    var toggle = document.getElementById('runtime-show-older-toggle');
+    if (toggle) {
+      document.querySelectorAll('.runtime-version-select option[data-older-version]').forEach(function (option) {
+        option.hidden = option.disabled = !toggle.checked;
+        if (option.hidden && option.selected) option.parentElement.value = '';
+      });
+    }
+    syncVersionActions();
+  }
+  $('#runtime-show-older-toggle').on('change', filterRuntimeChoices);
+  window.addEventListener('pageshow', filterRuntimeChoices);
+  filterRuntimeChoices();
 
   function runtimeSetProgress(text) {
     if (!runtimeTerminalProgressText) return;

@@ -53,6 +53,9 @@ func (s *SSLService) runSiteCertificate(ctx context.Context, site *models.Websit
 	if (op == "tls-delete" || op == "tls-renew") && (id == 0 || id != item.ID) {
 		return fmt.Errorf("certificate does not belong to this platform")
 	}
+	if op == "tls-renew" && (item.Issuer != "Let's Encrypt" || item.Status != "active") {
+		return fmt.Errorf("only active Let's Encrypt certificates can be renewed. Replace this certificate instead")
+	}
 	req := &hostops.Certificate{SiteRef: ref}
 	if op == "tls-import" {
 		req.Key = key

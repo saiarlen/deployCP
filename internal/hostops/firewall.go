@@ -2,6 +2,7 @@ package hostops
 
 import (
 	"context"
+	"encoding/json"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -36,6 +37,40 @@ func (r FirewallRule) validate(op string) error {
 	return denied
 }
 
+// Report is the read-only host listing. Managed includes only exact rules
+// that match both UFW's saved command and the worker's private record.
+type FirewallStatus struct {
+	Report  string
+	Managed []FirewallRule
+}
+
+func (r FirewallRule) record() string {
+	return strings.Join([]string{r.Action, "from", r.Source, "to", "any", "port", r.Port, "proto", r.Protocol}, " ")
+}
+
+func (r FirewallRule) marker() string { return "deploycp-" + r.Protocol + "-" + r.Port }
+func (r FirewallRule) file() string   { return recordsDir + "/ufw-" + r.Protocol + "-" + r.Port }
+
+func (r FirewallRule) savedCommand() string {
+	return "ufw " + r.record() + " comment '" + r.marker() + "'"
+}
+
+func managedFirewallRules(added string, owns func(FirewallRule) bool) []FirewallRule {
+	var rules []FirewallRule
+	for line := range strings.Lines(added) {
+		fields := strings.Fields(line)
+		if len(fields) != 12 || fields[0] != "ufw" || fields[10] != "comment" {
+			continue
+		}
+		r := FirewallRule{Action: fields[1], Source: fields[3], Port: fields[7], Protocol: fields[9]}
+		if r.validate("ufw-add") == nil && strings.TrimSuffix(line, "\n") == r.savedCommand() &&
+			strings.Count(added, "'"+r.marker()+"'") == 1 && owns(r) {
+			rules = append(rules, r)
+		}
+	}
+	return rules
+}
+
 func firewallRun(ctx context.Context, bin string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = "/"
@@ -62,25 +97,36 @@ func (r FirewallRule) apply(ctx context.Context, op string) response {
 	}
 	if op == "ufw-status" {
 		out, err := firewallRun(ctx, ufw, "status")
-		return response{Failed: err != nil, Output: out}
+		if err != nil || len(out) >= maxOutput {
+			return response{Failed: true}
+		}
+		added, err := firewallRun(ctx, ufw, "show", "added")
+		if err != nil || len(added) >= maxOutput {
+			return response{Failed: true}
+		}
+		status := FirewallStatus{Report: out, Managed: managedFirewallRules(added, func(rule FirewallRule) bool {
+			return matchesConfig(rule.file(), rule.record(), false)
+		})}
+		data, err := json.Marshal(status)
+		if err != nil || len(data) >= maxOutput {
+			return response{Failed: true}
+		}
+		return response{Output: string(data)}
 	}
 	err := withRegistry(func() error {
 		added, err := firewallRun(ctx, ufw, "show", "added")
 		if err != nil || len(added) >= maxOutput {
 			return denied
 		}
-		file := recordsDir + "/ufw-" + r.Protocol + "-" + r.Port
-		marker := "deploycp-" + r.Protocol + "-" + r.Port
-		args := []string{r.Action, "from", r.Source, "to", "any", "port", r.Port, "proto", r.Protocol}
-		record := strings.Join(args, " ")
+		file, marker, record := r.file(), r.marker(), r.record()
+		args := strings.Fields(record)
+		matches := strings.Count(added, "'"+marker+"'") == 1 && strings.Contains("\n"+added+"\n", "\n"+r.savedCommand()+"\n")
 		if op == "ufw-repair" {
 			if !matchesConfig(file, record, false) {
 				return denied
 			}
 			if strings.Contains(added, marker) {
-				// UFW reports normalized commands with a quoted comment.
-				expected := "ufw " + record + " comment '" + marker + "'"
-				if strings.Count(added, marker) != 1 || !strings.Contains("\n"+added+"\n", "\n"+expected+"\n") {
+				if !matches {
 					return denied
 				}
 				return nil
@@ -102,9 +148,8 @@ func (r FirewallRule) apply(ctx context.Context, op string) response {
 			_, err := firewallRun(ctx, ufw, append(args, "comment", marker)...)
 			return err
 		}
-		recorded, recordErr := os.ReadFile(file)
 		if op == "ufw-delete" {
-			if recordErr != nil || string(recorded) != record || strings.Count(added, marker) != 1 {
+			if !matches || !matchesConfig(file, record, false) {
 				return denied
 			}
 			if _, err = firewallRun(ctx, ufw, append([]string{"--force", "delete"}, args...)...); err != nil {
@@ -113,6 +158,7 @@ func (r FirewallRule) apply(ctx context.Context, op string) response {
 			return os.Remove(file)
 		}
 		// Refuse to adopt or change an existing rule, including operator rules.
+		_, recordErr := os.Lstat(file)
 		if !os.IsNotExist(recordErr) || strings.Contains(added, r.Port) {
 			return denied
 		}

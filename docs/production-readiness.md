@@ -29,9 +29,9 @@ The local v1.2.4 rehearsal passed all three Linux package self-tests, with ARM64
 
 An offline Ubuntu 26.04 ARM64 VM with systemd 259 completed a Full installation and reboot. The tests verified SSH continuity and Fail2ban on TCP 7722, FTPS with AppArmor enforcing, and authenticator enrollment and recovery codes through a local HTTPS proxy. A separate VM reproduced an AppArmor denial and resumed the installation with the original keys, settings and setup token. See the [Ubuntu VM instructions](../tests/vm/README.md#ubuntu-2604-ssh-protection-ftps-and-interrupted-installation).
 
-### v1.2.7 platform checks
+### v1.2.8 platform checks
 
-The Ubuntu 26.04 and AlmaLinux 9 ARM64 Docker labs use the installed panel to create platforms, check the SSH command on port 7722, test a busy operation lock, verify named runtime dependencies and retire test sites. They use real packages and a simulated service manager.
+The Ubuntu 26.04 and AlmaLinux 9 ARM64 Docker labs use the installed panel to create platforms, check the SSH command on port 7722, test a busy operation lock, verify named runtime dependencies and retire test sites. The labs verify the pending deployment page and save, render and clear a maintenance message on each application platform. They use real packages and a simulated service manager.
 
 On a disposable Docker host that permits nested user namespaces, set `DEPLOYCP_TEST_NAMESPACES=1` for the PHP Docker scripts below. The extended checks open loopback SSH and SFTP sessions for PHP, Go, Node.js and Python accounts and restore modified files through the panel before attaching a service. The SSH tests check command paths, PHP CLI extensions, Go compilation, bundled npm and Python virtual environment creation. They switch Python to 3.13.18 and back, opening a new login after each change. The Go test also checks a second SSH login, refusal of password changes while locked, exclusion of private shell state and shared writes after a restore. Standard Docker runs use the isolated restore worker and skip login tests. The extended checks fail if the container cannot start the sandbox. Do not loosen host security settings on production servers to run these tests.
 
@@ -51,18 +51,18 @@ Adding PHP to a Minimal installation through **Settings → Services** uses the 
 
 On Ubuntu 26.04, verify that `php8.5-fpm` and `mariadb-server` have APT candidates. The PHP packages require the Ubuntu Universe repository. Check a fresh Standard install with `sudo systemctl is-active php8.5-fpm mariadb nginx deploycp deploycp-ingress` and `sudo deploycp verify-host`. In **Create Platform**, confirm PHP 8.5 is selectable. A PHP or WordPress platform still needs its own site content and database setup.
 
-To repeat the Ubuntu Docker check, build a trusted v1.2.7 archive for the Docker host architecture. For ARM64, run the following from the source root.
+To repeat the Ubuntu Docker check, build a trusted v1.2.8 archive for the Docker host architecture. For ARM64, run the following from the source root.
 
 ```bash
-VERSION=v1.2.7 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
-bash tests/ubuntu-php-docker.sh dist/deploycp-v1.2.7-linux-arm64.tar.gz
+VERSION=v1.2.8 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+bash tests/ubuntu-php-docker.sh dist/deploycp-v1.2.8-linux-arm64.tar.gz
 ```
 
 The image preparation downloads Ubuntu packages and WordPress. The fresh container has no network or host mounts and starts without PHP or MariaDB. APT uses the cached Ubuntu indexes and archives, so offline index refresh warnings are expected. Service management, socket activation and firewall commands are simulated. Nginx, PHP-FPM, MariaDB, WordPress and both panel processes run as real processes. This check does not validate boot under systemd or public HTTPS.
 
 The v1.2.4 trial checks PHP dropdown recovery, automatic library installation, background Go installation, managed Python, default switching, active default protection and removal. It also checks damaged archives, missing bundled npm, recovery of a broken default link and preservation of an independent system command with the same version. Ubuntu 26.04 ARM64 exercised PHP 8.5.4, Go 1.26.12 and 1.27.5, Python 3.14.4 and Node.js 22.24.0, 24.24.0 and 26.15.1 with bundled npm.
 
-Run `go mod download` then `bash tests/runtime-rpm-docker.sh` for the AlmaLinux 9 runtime catalog, signed DNF transactions, parallel Python and FPM socket checks. To also run the fresh custom PHP installation and exercise runtime management via the authenticated panel, run `bash tests/alma-php-docker.sh dist/deploycp-v1.2.7-linux-arm64.tar.gz` with the native architecture archive. This lab enables EPEL for Certbot and Fail2ban in its image. It verifies a new PHP site over HTTP through Nginx. The runtime Docker tests download pinned Node.js and Go archives and, for the extended SSH checks, the Python 3.13.18 archive during preparation unless `DEPLOYCP_RUNTIME_ARCHIVES` points to a directory containing the verified files. The simulations use real runtimes and a service manager stub. Verify systemd and enforcement policies separately on target VMs.
+Run `go mod download` then `bash tests/runtime-rpm-docker.sh` for the AlmaLinux 9 runtime catalog, signed DNF transactions, parallel Python and FPM socket checks. To also run the fresh custom PHP installation and exercise runtime management via the authenticated panel, run `bash tests/alma-php-docker.sh dist/deploycp-v1.2.8-linux-arm64.tar.gz` with the native architecture archive. This lab enables EPEL for Certbot and Fail2ban in its image. It verifies a new PHP site over HTTP through Nginx. The runtime Docker tests download pinned Node.js and Go archives and, for the extended SSH checks, the Python 3.13.18 archive during preparation unless `DEPLOYCP_RUNTIME_ARCHIVES` points to a directory containing the verified files. The simulations use real runtimes and a service manager stub. Verify systemd and enforcement policies separately on target VMs.
 
 The v1.2.1 and v1.2.2 ARM64 Docker runs on Ubuntu 26.04 selected PHP 8.5.4 and MariaDB 11.8.6. The panel provisioned a WordPress platform, and the test loaded Ubuntu's WordPress package into its document root. Nginx and the per-site FPM pool handled installation and a second request. Both requests returned the value stored in MariaDB, and a request for `wp-config.php` returned 403. A separate Minimal install added PHP 8.5 through the dashboard.
 

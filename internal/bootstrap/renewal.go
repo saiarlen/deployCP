@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -50,15 +51,16 @@ func (a *Application) renewDue(ctx context.Context, now time.Time) error {
 			return err
 		}
 		var domain models.WebsiteDomain
-		if err := a.DB.Where("domain = ? AND `primary` = ?", item.Domain, true).First(&domain).Error; err != nil {
-			result = errors.Join(result, err)
-			continue
+		e := a.DB.Where("domain = ? AND `primary` = ?", item.Domain, true).First(&domain).Error
+		var site *models.Website
+		if e == nil {
+			site, e = a.Repos.Websites.Find(domain.WebsiteID)
 		}
-		site, e := a.Repos.Websites.Find(domain.WebsiteID)
 		if e == nil {
 			e = a.Certificates.SiteCertificate(ctx, site, "tls-renew", item.ID, item.Domain, "", "", nil, "")
 		}
 		if e != nil {
+			_ = a.DB.Create(&models.AuditLog{Action: "tls.renew.failed", Resource: "ssl_certificate", ResourceID: fmt.Sprint(item.ID)}).Error
 			log.Printf("Could not renew managed certificate %d", item.ID)
 			result = errors.Join(result, e)
 		}

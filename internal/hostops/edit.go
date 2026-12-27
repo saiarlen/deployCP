@@ -31,7 +31,8 @@ func validMaintenanceList(list string) bool {
 }
 
 type SiteEdit struct {
-	MaintenanceIPs string
+	MaintenanceIPs     string
+	MaintenanceMessage string
 	SiteRef
 	PublicSubpath                   string
 	Limit, Version, PHP, Directives string
@@ -43,11 +44,17 @@ type PHPOptions struct {
 	Memory, Execution, Input, Variables, Post, Upload string
 }
 
+// DefaultPHPOptions is shared by the settings form and untouched site pools.
+func DefaultPHPOptions() PHPOptions {
+	return PHPOptions{Memory: "256M", Execution: "60", Input: "60", Variables: "1000", Post: "64M", Upload: "64M"}
+}
+
 // The worker only receives typed options. Never copy submitted INI text into
 // a pool file, where it could also configure the FPM service itself.
 type PHPOverrides struct {
-	HideErrors bool
-	Timezone   string
+	HideErrors                                           bool
+	LogErrors, HideVersion, CookieHTTPOnly, CookieSecure bool
+	Timezone                                             string
 }
 
 var phpZone = regexp.MustCompile(`^(UTC|[A-Za-z_]+(/[A-Za-z0-9_+-]+)+)$`)
@@ -79,10 +86,11 @@ func (e SiteEdit) validate(op string) error {
 		if !webpolicy.ValidPublicSubpath(e.PublicSubpath) {
 			return denied
 		}
-		if !validMaintenanceList(e.MaintenanceIPs) {
+		if !ValidMaintenanceMessage(e.MaintenanceMessage) || !validMaintenanceList(e.MaintenanceIPs) {
 			return denied
 		}
 		base.MaintenanceIPs = e.MaintenanceIPs
+		base.MaintenanceMessage = e.MaintenanceMessage
 		base.PublicSubpath = e.PublicSubpath
 		base.Enabled = e.Enabled
 		base.PHP = e.PHP
@@ -182,13 +190,34 @@ func (s siteRecord) socketName() string {
 	}
 	return s.name()
 }
-func (s siteRecord) poolText() string {
+func (s siteRecord) poolText() string { return s.poolConfig(true) }
+
+// Only update preparation needs the pre-v1.2.8 pool without defaults.
+func (s siteRecord) poolConfig(defaults bool) string {
 	text := fmt.Sprintf("[%s]\nuser = %s\ngroup = %s\nlisten = %s\nlisten.owner = %s\nlisten.mode = 0600\npm = ondemand\npm.max_children = 4\npm.process_idle_timeout = 10s\n", s.name(), s.User, s.User, s.socketPath(), webAccount())
-	if p := s.Settings; p != nil {
-		text += fmt.Sprintf("php_admin_value[memory_limit] = %s\nphp_admin_value[max_execution_time] = %s\nphp_admin_value[max_input_time] = %s\nphp_admin_value[max_input_vars] = %s\nphp_admin_value[post_max_size] = %s\nphp_admin_value[upload_max_filesize] = %s\n", p.Memory, p.Execution, p.Input, p.Variables, p.Post, p.Upload)
+	p, key := s.Settings, "php_admin_value"
+	if p == nil && defaults {
+		// Preserve application overrides until the administrator saves explicit limits.
+		values := DefaultPHPOptions()
+		p, key = &values, "php_value"
+	}
+	if p != nil {
+		text += fmt.Sprintf("%s[memory_limit] = %s\n%s[max_execution_time] = %s\n%s[max_input_time] = %s\n%s[max_input_vars] = %s\n%s[post_max_size] = %s\n%s[upload_max_filesize] = %s\n", key, p.Memory, key, p.Execution, key, p.Input, key, p.Variables, key, p.Post, key, p.Upload)
 	}
 	if s.PHPOverrides.HideErrors {
 		text += "php_admin_flag[display_errors] = off\n"
+	}
+	if s.PHPOverrides.LogErrors {
+		text += "php_admin_flag[log_errors] = on\n"
+	}
+	if s.PHPOverrides.HideVersion {
+		text += "php_admin_flag[expose_php] = off\n"
+	}
+	if s.PHPOverrides.CookieHTTPOnly {
+		text += "php_admin_flag[session.cookie_httponly] = on\n"
+	}
+	if s.PHPOverrides.CookieSecure {
+		text += "php_admin_flag[session.cookie_secure] = on\n"
 	}
 	if s.PHPOverrides.Timezone != "" {
 		text += "php_admin_value[date.timezone] = " + s.PHPOverrides.Timezone + "\n"
@@ -196,11 +225,15 @@ func (s siteRecord) poolText() string {
 	return text
 }
 func (s siteRecord) reloadPool(ctx context.Context) error {
+	if err := s.checkPool(ctx); err != nil {
+		return err
+	}
+	return system(ctx, "reload", s.poolService())
+}
+
+func (s siteRecord) checkPool(ctx context.Context) error {
 	if PrivatePHP(s.PHP) {
-		if command(ctx, phpSlot(s.PHP)+"/bin/php-fpm", "-t", "-y", phpSlot(s.PHP)+"/etc/fpm.conf").Run() != nil {
-			return denied
-		}
-		return system(ctx, "reload", s.poolService())
+		return command(ctx, phpSlot(s.PHP)+"/bin/php-fpm", "-t", "-y", phpSlot(s.PHP)+"/etc/fpm.conf").Run()
 	}
 	bin := "/usr/sbin/php-fpm" + s.PHP
 	if rpmHost() {
@@ -209,11 +242,9 @@ func (s siteRecord) reloadPool(ctx context.Context) error {
 			return denied
 		}
 	}
-	if command(ctx, bin, "-t").Run() != nil {
-		return denied
-	}
-	return system(ctx, "reload", s.poolService())
+	return command(ctx, bin, "-t").Run()
 }
+
 func (s siteRecord) ownsPool() bool {
 	return s.Kind == "php" && phpVersion.MatchString(s.PHP) && trustedParent(s.poolFile()) == nil && matchesConfig(s.poolFile(), s.poolText(), false)
 }
@@ -236,7 +267,11 @@ func (e SiteEdit) apply(ctx context.Context, op string) response {
 			next.PublicSubpath = e.PublicSubpath
 			next.Disabled = !e.Enabled
 			next.MaintenanceIPs = e.MaintenanceIPs
+			next.MaintenanceMessage = e.MaintenanceMessage
 		case "site-vhost":
+			if _, err := webpolicy.Compile(e.Directives, s.Kind); err != nil {
+				return err
+			}
 			next.Directives = e.Directives
 		case "site-limit":
 			next.Limit = e.Limit
@@ -252,7 +287,7 @@ func (e SiteEdit) apply(ctx context.Context, op string) response {
 		if e.PHP != "" {
 			next.PHP = e.PHP
 		}
-		if s.PHP != next.PHP || s.Settings != next.Settings {
+		if s.PHP != next.PHP || s.Settings != next.Settings || s.PHPOverrides != next.PHPOverrides {
 			if !s.ownsPool() {
 				return denied
 			}

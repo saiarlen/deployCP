@@ -20,6 +20,41 @@ check_platform_form() {
   echo 'PASS busy form rejected without side effects and CSRF token accepted on retry'
 }
 
+check_status_page() {
+  local domain=$1 title=$2 status
+  for _ in {1..40}; do
+    # The previous workers can still serve the catch-all during graceful reload.
+    status=$(curl -s --max-time 3 -o /tmp/public-site -D /tmp/public-headers -w '%{http_code}' -H "Host: $domain" http://127.0.0.1/) || status=000
+    if [[ $status == 503 ]] && grep -Fq "<h1>$title</h1>" /tmp/public-site; then
+      grep -iq '^Cache-Control: no-store' /tmp/public-headers
+      return
+    fi
+    sleep .1
+  done
+  echo "$domain expected 503 $title, got $status"
+  return 1
+}
+
+check_maintenance_message() {
+  local id=$1 ref=$2 domain=$3
+  page "$ref"
+  grep -q 'name="maintenance_message"' /tmp/page
+  submit "/websites/$id" "$ref" -d 'enabled=true' --data-urlencode 'maintenance_message=Back at 9 <UTC> & $host'
+  page "$ref"
+  grep -Fq 'Back at 9 &lt;UTC&gt; &amp; $host' /tmp/page
+  submit "/websites/$id/toggle" "$ref" -d enabled=false
+  check_status_page "$domain" 'Scheduled maintenance'
+  grep -Fq 'Back at 9 &lt;UTC&gt; &amp; &#36;host' /tmp/public-site
+  page "$ref"
+  submit "/websites/$id/toggle" "$ref" -d enabled=true
+  check_status_page "$domain" 'Awaiting deployment'
+  page "$ref"
+  submit "/websites/$id" "$ref" -d 'enabled=true&maintenance_message='
+  page "$ref"
+  if grep -Fq 'Back at 9' /tmp/page; then return 1; fi
+  echo "PASS $domain maintenance message save, toggle, escape and reset"
+}
+
 check_platform_runtime() {
   local id=$1 kind=$2 version=$3 user=lab$2 domain=lab$2.test ref site archive backup_id
   ref="/platforms/$(printf 'website:%s' "$id" | base64 | tr -d '=')"
@@ -29,6 +64,8 @@ check_platform_runtime() {
     --data-urlencode "_csrf=$(field _csrf)" -d "create_kind=$kind&runtime_version=$version&application_domain=$domain&site_username=$user&site_password=Lab-Only-Account-126" "$url/platforms"
   grep -Fq "\"redirect\":\"$ref\"" /tmp/created
   [[ $(getent passwd "$user" | cut -d: -f6,7) == "$site:/usr/local/bin/deploycp-rshell" ]]
+  check_status_page "$domain" 'Awaiting deployment'
+  check_maintenance_message "$id" "$ref" "$domain"
   page "$ref"
   grep -Fq "data-copy-value=\"ssh -p 7722 $user@" /tmp/page
   grep -Fq ">ssh -p 7722 $user@" /tmp/page

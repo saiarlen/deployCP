@@ -24,7 +24,18 @@ func TestBypassAndWorkingDirectories(t *testing.T) {
 		s.MaintenanceIPs = "127.0.0.1\n127.0.0.3"
 		s.Rules.IPs = []string{"127.0.0.3"}
 		s.Aliases = []string{"alias.test"}
-		if err := os.WriteFile(filepath.Join(dir, "maintenance.conf"), []byte(s.nginx()), 0600); err != nil {
+		s.MaintenanceMessage = "Back at 9 <am> & $host ' \\"
+		conf := s.nginx()
+		for _, fixture := range []siteRecord{
+			{SiteRef: SiteRef{8, "pending.test"}, Kind: "python"},
+			{SiteRef: SiteRef{9, "gateway.test"}, Kind: "go", Port: 19081, Directives: "proxy_read_timeout 1s;"},
+			{SiteRef: SiteRef{10, "offline.test"}, Kind: "node", Disabled: true},
+			{SiteRef: SiteRef{11, "php.test"}, Kind: "php", PHP: "8.5"},
+			{SiteRef: SiteRef{12, "bypass.test"}, Kind: "node", Disabled: true, MaintenanceIPs: "127.0.0.1", MaintenanceMessage: strings.Repeat("$", 200)},
+		} {
+			conf += fixture.nginx()
+		}
+		if err := os.WriteFile(filepath.Join(dir, "maintenance.conf"), []byte(conf), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

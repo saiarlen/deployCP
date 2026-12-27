@@ -44,7 +44,7 @@ read_env_value() {
 
 # Keep recovery independent of /tmp, the installed scripts and the live .env.
 # Only snapshot files this updater or prepare-update can change. In particular
-# nginx, customer applications, cron, logrotate and fail2ban are out of scope.
+# customer applications, system cron schedules, logrotate and fail2ban are out of scope.
 source "$SCRIPT_DIR/sqlite-snapshot.sh"
 
 record_stage() {
@@ -75,6 +75,42 @@ prepare_update_rollback() {
     "$shell_path" "/usr/local/bin/$BIN_NAME"
     /usr/local/libexec/deploycp-transfer /usr/local/libexec/deploycp-shell.rc
   )
+  # Only managed job wrappers may change during runtime pin migration.
+  for path in /var/lib/deploycp/cron/deploycp-website-*.sh; do
+    if [[ "$path" =~ /deploycp-website-[1-9][0-9]*-[1-9][0-9]*\.sh$ && -f "$path" && ! -L "$path" && -O "$path" ]]; then
+      files+=("$path")
+    fi
+  done
+  # Keep managed vhosts in the same recovery journal as the binary and DB.
+  local record name
+  for record in /var/lib/deploycp/registry/dcp-*.json; do
+    [[ -f "$record" && ! -L "$record" ]] || continue
+    name="$(basename "$record" .json)"
+    [[ "$name" =~ ^dcp-[1-9][0-9]*$ ]] || continue
+    path="/etc/nginx/sites-enabled/$name.conf"
+    if [[ -f "$path" && ! -L "$path" && -O "$path" ]]; then
+      files+=("$path")
+      touch "$ROLLBACK_DIR/nginx"
+    fi
+  done
+  if [[ -f "$ROLLBACK_DIR/nginx" ]]; then nginx -t; fi
+  # Untuned managed FPM pools may receive defaults during prepare-update.
+  local unit
+  for path in /etc/php/*/fpm/pool.d/dcp-*.conf /etc/php-fpm.d/dcp-*.conf /var/lib/deploycp/runtimes/php/*/etc/pool.d/dcp-*.conf; do
+    [[ -f "$path" && ! -L "$path" && -O "$path" && "$path" =~ /dcp-([1-9][0-9]*)\.conf$ ]] || continue
+    [[ -f "/var/lib/deploycp/registry/dcp-${BASH_REMATCH[1]}.json" ]] || continue
+    if [[ "$path" =~ ^/etc/php/([0-9]+\.[0-9]+)/ ]]; then
+      unit="php${BASH_REMATCH[1]}-fpm"
+    elif [[ "$path" =~ ^/var/lib/deploycp/runtimes/php/([0-9]+\.[0-9]+)/ ]]; then
+      unit="deploycp-php${BASH_REMATCH[1]}-fpm"
+    elif [[ "$path" == /etc/php-fpm.d/* ]]; then
+      unit=php-fpm
+    else
+      continue
+    fi
+    files+=("$path")
+    touch "$ROLLBACK_DIR/$unit.service"
+  done
   for path in "${files[@]}"; do
     if [[ -e "$path" || -L "$path" ]]; then
       printf '%s\0' "${path#/}" >> "$ROLLBACK_DIR/present"
@@ -121,6 +157,21 @@ recover_update() {
     systemctl is-active --quiet "$SERVICE_NAME"
     # The ingress starts after the controller. Keep recovery pending until it serves HTTP.
     verify_panel_http
+  fi
+  # Bring the prior controller back even if Nginx is temporarily unavailable.
+  # Keep the journal for --recover-only until the restored vhosts are loaded.
+  if [[ "$stage" != stopping ]]; then
+    local marker unit
+    for marker in "$ROLLBACK_DIR"/php*-fpm.service "$ROLLBACK_DIR"/deploycp-php*-fpm.service; do
+      [[ -f "$marker" ]] || continue
+      unit="${marker##*/}"
+      [[ "$unit" =~ ^(deploycp-)?php([0-9]+\.[0-9]+)?-fpm\.service$ ]] || return 1
+      if systemctl is-active --quiet "$unit"; then systemctl reload "$unit"; fi
+    done
+  fi
+  if [[ "$stage" != stopping && -f "$ROLLBACK_DIR/nginx" ]]; then
+    nginx -t
+    systemctl reload nginx
   fi
   record_stage committed
 }

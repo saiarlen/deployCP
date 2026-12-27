@@ -67,16 +67,17 @@ func (s *ReconcileService) Run(ctx context.Context, actor *uint, ip string) (*Re
 		if err != nil {
 			return result, err
 		}
+		reconciled := 0
 		for i := range rules {
-			if !rules[i].Enabled {
-				_ = s.firewall.DeleteRule(ctx, &rules[i], actor, ip)
+			if !rules[i].Enabled || ImportedFirewallRule(rules[i]) {
 				continue
 			}
 			if err := s.firewall.ReplaceRule(ctx, &rules[i], &rules[i], actor, ip); err != nil {
 				return result, err
 			}
+			reconciled++
 		}
-		add(fmt.Sprintf("reconciled %d firewall rules", len(rules)))
+		add(fmt.Sprintf("reconciled %d firewall rules", reconciled))
 	}
 
 	websites, err := s.repos.Websites.List()

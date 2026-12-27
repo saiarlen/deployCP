@@ -306,3 +306,74 @@ func TestClientMaxBodySizeFromNginxConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedMaintenanceSettings(t *testing.T) {
+	site := &models.Website{Enabled: true}
+	in := WebsiteInput{MaintenanceMessage: "Back soon", MaintenanceBypassIPs: "192.0.2.1/24, 192.0.2.0/24, ::1"}
+	if err := setManagedMaintenance(site, in); err != nil || site.MaintenanceMessage != "Back soon" || site.MaintenanceBypassIPs != "192.0.2.0/24\n::1" {
+		t.Fatalf("settings not preserved: %q / %q, %v", site.MaintenanceMessage, site.MaintenanceBypassIPs, err)
+	}
+	if err := setManagedMaintenance(site, WebsiteInput{}); err != nil || site.MaintenanceMessage != "" || site.MaintenanceBypassIPs != "" || !site.Enabled {
+		t.Fatal("clearing maintenance preferences should leave the live site enabled")
+	}
+}
+
+func TestManagedLaunchPatchAndStatus(t *testing.T) {
+	vars := []models.AppEnvVar{{Key: "HOST", Value: "127.0.0.1"}, {Key: "SECRET", Value: "retained"}, {Key: "OLD", Value: "delete"}}
+	env, err := patchEnvironment(vars, "NEW=a=b\r\n", "OLD")
+	if err != nil || env["HOST"] != "127.0.0.1" || env["NEW"] != "a=b" || env["SECRET"] != "retained" || len(env) != 3 {
+		t.Fatal("failed environment patch")
+	}
+	for _, s := range []string{"X", "A=b\nA=c", "LD_PRELOAD=x", "PATH=x", "HOST=x", "PORT=1", "RUNTIME_VERSION=2", "KEY='"} {
+		if _, e := patchEnvironment(vars, s, ""); e == nil {
+			t.Fatal(s)
+		}
+	}
+	if _, e := patchEnvironment(vars, "NEW=3", "NEW"); e == nil {
+		t.Fatal("ambiguous patch")
+	}
+	if state, auto := appState(platform.ServiceStatus{Active: true}, errors.New("offline")); state != "Unknown" || auto != "Unknown" {
+		t.Fatal(state)
+	}
+	for state, label := range map[string]string{"inactive": "Stopped", "failed": "Failed", "activating": "Starting", "": "Unknown"} {
+		if value, auto := appState(platform.ServiceStatus{ActiveState: state, UnitFileState: "enabled"}, nil); value != label || auto != "Enabled" {
+			t.Fatal(state)
+		}
+	}
+}
+
+func TestExternalRedisNamespaces(t *testing.T) {
+	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "redis.sqlite")), &gorm.Config{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	pool, e := db.DB()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer pool.Close()
+	if e = db.AutoMigrate(&models.RedisConnection{}); e != nil {
+		t.Fatal(e)
+	}
+	svc := DatabaseService{redisRepo: repositories.New(db, "").Redis}
+	if e = svc.redisRepo.Create(&models.RedisConnection{Host: "redis.test", Port: 6380, DB: 3}); e != nil {
+		t.Fatal(e)
+	}
+	for port, want := range map[int]int{6379: 3, 6380: 4} {
+		if got, changed, e := svc.ensureRedisDBUnique("REDIS.TEST", port, 3); e != nil || got != want || changed != (port == 6380) {
+			t.Fatal(port, got, changed, e)
+		}
+	}
+}
+
+func TestManagedPHPControls(t *testing.T) {
+	p, e := managedPHPOverrides("LOG_ERRORS = On\nexpose_php=off\nsession.cookie_httponly=On\nsession.cookie_secure=On")
+	if e != nil || !p.LogErrors || !p.HideVersion || !p.CookieHTTPOnly || !p.CookieSecure {
+		t.Fatal(p, e)
+	}
+	for _, bad := range []string{"expose_php=on", "session.cookie_secure=Off", "log_errors=On\nLOG_ERRORS=On", "auto_prepend_file=abc.php"} {
+		if _, e = managedPHPOverrides(bad); e == nil {
+			t.Fatal(bad)
+		}
+	}
+}

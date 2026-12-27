@@ -47,19 +47,24 @@ func GitWorker(mode string) error {
 	if mode == "site-git-clean" {
 		return os.RemoveAll(stage)
 	}
-	if mode != "site-git" {
+	publishing := mode == "site-git-publish" && g.BuildPreset != ""
+	if mode != "site-git" && !publishing {
 		return denied
 	}
 	st, err := os.Lstat(live)
 	if err != nil || !st.IsDir() {
 		return denied
 	}
-	if err = os.Mkdir(stage, 0755); err != nil {
-		return err
+	if !publishing {
+		if err = os.Mkdir(stage, 0755); err != nil {
+			return err
+		}
+	} else if st, e := os.Lstat(stage); e != nil || !st.IsDir() {
+		return denied
 	}
-	swapped := false
+	keepStage := false
 	defer func() {
-		if !swapped {
+		if !keepStage {
 			_ = os.RemoveAll(stage)
 		}
 	}()
@@ -77,20 +82,31 @@ func GitWorker(mode string) error {
 		err := cmd.Run()
 		return strings.TrimSpace(out.buf.String()), err
 	}
-	// A private key exists only on the sandbox tmpfs during the fetch.
-	if g.Key != "" {
-		if err = os.WriteFile("/tmp/identity", []byte(strings.TrimSpace(g.Key)+"\n"), 0600); err != nil {
-			return err
+	if !publishing {
+		// A private key exists only on the sandbox tmpfs during the fetch.
+		if g.Key != "" {
+			if err = os.WriteFile("/tmp/identity", []byte(strings.TrimSpace(g.Key)+"\n"), 0600); err != nil {
+				return err
+			}
 		}
-	}
-	if _, err = git("/site", "clone", "--no-tags", "--single-branch", "--branch", g.Branch, "--", g.Remote, stage); err != nil {
-		return denied
-	}
-	if g.Key != "" {
-		if err = os.Remove("/tmp/identity"); err != nil {
-			return err
+		if _, err = git("/site", "clone", "--no-tags", "--single-branch", "--branch", g.Branch, "--", g.Remote, stage); err != nil {
+			return denied
 		}
-		g.Key = ""
+		if g.Key != "" {
+			if err = os.Remove("/tmp/identity"); err != nil {
+				return err
+			}
+			g.Key = ""
+		}
+	} else if g.installsModules() {
+		root, e := os.OpenRoot(stage)
+		if e != nil {
+			return e
+		}
+		defer root.Close()
+		if e = root.RemoveAll(filepath.Join(g.BuildSubdir, "node_modules")); e != nil {
+			return e
+		}
 	}
 	if branch, err := git(stage, "symbolic-ref", "HEAD"); err != nil || branch != "refs/heads/"+g.Branch {
 		return denied
@@ -116,7 +132,13 @@ func GitWorker(mode string) error {
 		if marker, e := os.ReadFile(live + "/.git/deploycp-origin"); e != nil || string(marker) != g.Remote {
 			return denied
 		}
-		if status, e := git(live, "status", "--porcelain", "--untracked-files=all", "--ignored"); e != nil || status != "" {
+		if prior, e := os.ReadFile(live + "/.git/deploycp-build"); e == nil {
+			if !cleanBuild(live, string(prior), git) {
+				return denied
+			}
+		} else if !os.IsNotExist(e) {
+			return denied
+		} else if status, e := git(live, "status", "--porcelain", "--untracked-files=all", "--ignored"); e != nil || status != "" {
 			return denied
 		}
 		head, e := git(live, "rev-parse", "--verify", "HEAD")
@@ -126,6 +148,20 @@ func GitWorker(mode string) error {
 		if _, err = git(stage, "merge-base", "--is-ancestor", head, "HEAD"); err != nil {
 			return denied
 		}
+	}
+	if g.BuildPreset != "" && !publishing {
+		dir := filepath.Join(stage, g.BuildSubdir)
+		if st, e := os.Stat(dir); e != nil || !st.IsDir() {
+			return denied
+		}
+		if g.installsModules() {
+			if _, e := os.Lstat(dir + "/node_modules"); !os.IsNotExist(e) {
+				return denied
+			}
+		}
+		// Leave the staged checkout for the separate build namespace.
+		keepStage = true
+		return nil
 	}
 	if err = os.WriteFile(stage+"/.git/deploycp-origin", []byte(g.Remote), 0600); err != nil {
 		return err
@@ -142,9 +178,15 @@ func GitWorker(mode string) error {
 	if err = prepareSharedTree(stage); err != nil {
 		return err
 	}
+	if publishing {
+		digest, e := buildDigest(stage)
+		if e != nil || os.WriteFile(stage+"/.git/deploycp-build", []byte(digest), 0600) != nil {
+			return denied
+		}
+	}
 	if err = unix.Renameat2(unix.AT_FDCWD, live, unix.AT_FDCWD, stage, unix.RENAME_EXCHANGE); err != nil {
 		return err
 	}
-	swapped = true
+	keepStage = true
 	return nil
 }

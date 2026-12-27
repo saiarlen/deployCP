@@ -539,7 +539,7 @@ func (s *RuntimeService) VerifyInstalledVersion(runtime, version string) bool {
 	return runtimeVersionMatches(runtime, version, actual)
 }
 
-func (s *RuntimeService) InspectAppRuntime(app *models.GoApp) RuntimeInspection {
+func (s *RuntimeService) InspectAppRuntime(app *models.GoApp, records ...*hostops.RuntimeInfo) RuntimeInspection {
 	if app == nil {
 		return RuntimeInspection{}
 	}
@@ -567,6 +567,16 @@ func (s *RuntimeService) InspectAppRuntime(app *models.GoApp) RuntimeInspection 
 		inspection.Issues = append(inspection.Issues, fmt.Sprintf("SSH resolves %s instead of %s.", inspection.SSHVersion, selected))
 	}
 
+	if s.cfg.App.Separated {
+		// A process name or entry point can match a different site.
+		if len(records) == 0 || records[0] == nil || !records[0].UnitVerified || records[0].Kind != runtimeName || records[0].Version != selected || records[0].Port != app.Port || records[0].Manager != normalizeProcessManager(app.ProcessManager) {
+			inspection.Issues = append(inspection.Issues, "Could not verify the saved runtime against this site's systemd unit.")
+		} else {
+			inspection.ServiceVersion = records[0].Version
+		}
+		inspection.Healthy = len(inspection.Issues) == 0
+		return inspection
+	}
 	serviceBinary, serviceVersion, serviceIssue := s.inspectAppServiceRuntime(app, selected)
 	inspection.ServiceBinary = serviceBinary
 	inspection.ServiceVersion = serviceVersion
@@ -811,17 +821,8 @@ func (s *RuntimeService) inspectAppServiceRuntime(app *models.GoApp, selected st
 	}
 	runtimeName := strings.ToLower(strings.TrimSpace(app.Runtime))
 	processManager := normalizeProcessManager(app.ProcessManager)
-	if processManager == "pm2" {
-		if binary, version, ok := s.inspectLiveProcessRuntime(app, selected); ok {
-			return binary, version, ""
-		}
-		return "", "", "PM2-managed services could not be live-verified from the current process list."
-	}
-	if processManager == "gunicorn" || processManager == "uwsgi" {
-		if binary, version, ok := s.inspectLiveProcessRuntime(app, selected); ok {
-			return binary, version, ""
-		}
-		return "", "", "Gunicorn/uWSGI services could not be live-verified from the current process list."
+	if processManager == "pm2" || processManager == "gunicorn" || processManager == "uwsgi" {
+		return "", "", "Service verification requires the registered systemd unit for this site."
 	}
 	binary, err := s.ResolveBinary(runtimeName, selected, app.BinaryPath)
 	if err != nil {
@@ -861,63 +862,6 @@ func (s *RuntimeService) isManagedRuntimeBinary(runtime, version, binary string)
 		return false
 	}
 	return binary == managed
-}
-
-func (s *RuntimeService) inspectLiveProcessRuntime(app *models.GoApp, selected string) (string, string, bool) {
-	if app == nil || s.runner == nil {
-		return "", "", false
-	}
-	patterns := []string{
-		strings.TrimSpace(app.EntryPoint),
-		filepath.Base(strings.TrimSpace(app.EntryPoint)),
-		strings.TrimSpace(app.ServiceName),
-	}
-	seen := map[string]struct{}{}
-	for _, pattern := range patterns {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" {
-			continue
-		}
-		if _, ok := seen[pattern]; ok {
-			continue
-		}
-		seen[pattern] = struct{}{}
-		res, err := s.runner.Run(context.Background(), system.CommandRequest{
-			Binary:  "pgrep",
-			Args:    []string{"-af", pattern},
-			Timeout: 5 * time.Second,
-		})
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
-			fields := strings.Fields(strings.TrimSpace(line))
-			if len(fields) < 2 {
-				continue
-			}
-			cmd := fields[1:]
-			for _, candidate := range cmd {
-				candidate = strings.TrimSpace(candidate)
-				if candidate == "" {
-					continue
-				}
-				if candidate == strings.TrimSpace(app.EntryPoint) || filepath.Base(candidate) == filepath.Base(strings.TrimSpace(app.EntryPoint)) {
-					continue
-				}
-				if !s.canInspectRuntimeBinary(app.Runtime, selected, candidate) {
-					continue
-				}
-				version := detectRuntimeVersion(app.Runtime, candidate)
-				if version == "" {
-					continue
-				}
-				if selected == "" || runtimeVersionMatches(app.Runtime, selected, version) {
-					return candidate, version, true
-				}
-			}
-		}
-	}
-	return "", "", false
 }
 
 func (s *RuntimeService) platformShellBinary(rootPath, runtime, version string) string {

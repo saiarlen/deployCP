@@ -138,7 +138,14 @@ func (s *DatabaseService) CreateRedis(in RedisInput, actor *uint, ip string) err
 	if in.Port < 1 || in.Port > 65535 {
 		in.Port = 6379
 	}
-	if nextDB, adjusted, err := s.ensureRedisDBUnique(in.Host, in.DB); err != nil {
+	if s.cfg.App.Separated && isManagedLocalHost(in.Host) {
+		// The generated local unit binds to IPv4 loopback only.
+		in.Host = "127.0.0.1"
+		// Each dedicated instance has its own database namespace.
+		if in.DB > 255 {
+			return fmt.Errorf("local Redis database number must be between 0 and 255")
+		}
+	} else if nextDB, adjusted, err := s.ensureRedisDBUnique(in.Host, in.Port, in.DB); err != nil {
 		return err
 	} else if adjusted {
 		in.DB = nextDB
@@ -147,12 +154,16 @@ func (s *DatabaseService) CreateRedis(in RedisInput, actor *uint, ip string) err
 		if strings.TrimSpace(in.Password) == "" {
 			return fmt.Errorf("local managed redis requires a password")
 		}
-		if in.Port <= 0 || portUnavailable(in.Host, in.Port) {
-			nextPort, err := s.nextAvailableRedisPort(maxInt(in.Port, 6380))
+		// The host worker reserves 6379 for the shared Redis service.
+		if s.cfg.App.Separated || portUnavailable(in.Port) {
+			connections, err := s.redisRepo.List()
 			if err != nil {
 				return err
 			}
-			in.Port = nextPort
+			in.Port, err = availableRedisPort(in.Port, connections, portUnavailable)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	encrypted := ""
@@ -184,19 +195,17 @@ func (s *DatabaseService) CreateRedis(in RedisInput, actor *uint, ip string) err
 	return nil
 }
 
-func (s *DatabaseService) DeleteDatabase(id uint, actor *uint, ip string) error {
+// Panel deletion must confirm the same managed database that will be dropped.
+// Removing an external connection leaves the remote server untouched.
+func (s *DatabaseService) DeleteDatabase(id uint, confirmation string, actor *uint, ip string) error {
 	item, err := s.dbRepo.Find(id)
 	if err != nil {
 		return err
 	}
-	if err := s.dropManagedDatabase(item); err != nil {
-		return err
+	if isManagedLocalHost(item.Host) && (item.Database == "" || confirmation != item.Database) {
+		return fmt.Errorf("database name confirmation required. Type the exact database name")
 	}
-	if err := s.dbRepo.Delete(id); err != nil {
-		return err
-	}
-	s.audit.Record(actor, "database.delete", "database_connection", fmt.Sprintf("%d", id), ip, nil)
-	return nil
+	return s.DeleteDatabaseRecord(item, actor, ip)
 }
 
 func (s *DatabaseService) DeleteDatabaseRecord(item *models.DatabaseConnection, actor *uint, ip string) error {
@@ -279,7 +288,11 @@ func (s *DatabaseService) RedisInfo(id uint) (*RedisDiagnostics, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(s.cfg.Integrations.RedisInfoTimeoutSec)*time.Second)
 	defer cancel()
-	client := redis.NewClient(&redis.Options{Addr: fmt.Sprintf("%s:%d", item.Host, item.Port), Password: password, DB: item.DB})
+	host := item.Host
+	if s.cfg.App.Separated && isManagedLocalHost(host) && item.Port >= 6380 {
+		host = "127.0.0.1"
+	}
+	client := redis.NewClient(&redis.Options{Addr: net.JoinHostPort(host, fmt.Sprint(item.Port)), Password: password, DB: item.DB})
 	defer client.Close()
 	pong, err := client.Ping(ctx).Result()
 	if err != nil {
@@ -978,7 +991,7 @@ func (s *DatabaseService) ensureDatabaseUsernameUnique(in DBConnectionInput) err
 	return nil
 }
 
-func (s *DatabaseService) ensureRedisDBUnique(host string, requested int) (int, bool, error) {
+func (s *DatabaseService) ensureRedisDBUnique(host string, port, requested int) (int, bool, error) {
 	items, err := s.redisRepo.List()
 	if err != nil {
 		return requested, false, err
@@ -986,7 +999,7 @@ func (s *DatabaseService) ensureRedisDBUnique(host string, requested int) (int, 
 	host = normalizeRedisHost(host)
 	used := map[int]struct{}{}
 	for _, item := range items {
-		if normalizeRedisHost(item.Host) != host {
+		if normalizeRedisHost(item.Host) != host || item.Port != port {
 			continue
 		}
 		used[item.DB] = struct{}{}
@@ -994,7 +1007,7 @@ func (s *DatabaseService) ensureRedisDBUnique(host string, requested int) (int, 
 	if _, ok := used[requested]; !ok {
 		return requested, false, nil
 	}
-	for next := 0; next < 4096; next++ {
+	for next := min(requested, 4095) + 1; next < 4096; next++ {
 		if _, ok := used[next]; ok {
 			continue
 		}
@@ -1251,6 +1264,8 @@ func (s *DatabaseService) canDropDatabaseUser(item *models.DatabaseConnection) b
 	return true
 }
 
+func LocalDatabaseHost(host string) bool { return isManagedLocalHost(host) }
+
 func isManagedLocalHost(host string) bool {
 	h := strings.TrimSpace(strings.ToLower(host))
 	return h == "" || h == "127.0.0.1" || h == "localhost" || h == "::1"
@@ -1383,19 +1398,23 @@ func (s *DatabaseService) deprovisionManagedRedis(item *models.RedisConnection, 
 	return nil
 }
 
-func (s *DatabaseService) nextAvailableRedisPort(start int) (int, error) {
-	if start < 1024 {
-		start = 6380
+// A stopped instance still owns its port. Check the registry as well as live listeners.
+func availableRedisPort(start int, connections []models.RedisConnection, occupied func(int) bool) (int, error) {
+	reserved := map[int]bool{}
+	for _, item := range connections {
+		if isManagedLocalHost(item.Host) {
+			reserved[item.Port] = true
+		}
 	}
-	for port := start; port < 65535; port++ {
-		if !portUnavailable("127.0.0.1", port) {
+	for port := max(start, 6380); port <= 65535; port++ {
+		if !reserved[port] && !occupied(port) {
 			return port, nil
 		}
 	}
 	return 0, fmt.Errorf("no available redis port found")
 }
 
-func portUnavailable(host string, port int) bool {
+func portUnavailable(port int) bool {
 	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", port)))
 	if err != nil {
 		return true

@@ -8,6 +8,21 @@ import (
 	"testing"
 )
 
+func TestUFWOwnership(t *testing.T) {
+	rule := FirewallRule{Action: "allow", Protocol: "tcp", Port: "18443", Source: "192.0.2.10"}
+	line := "ufw allow from 192.0.2.10 to any port 18443 proto tcp comment 'deploycp-tcp-18443'"
+	list := strings.Join([]string{"ufw allow 22/tcp", line, strings.Replace(line, "deploycp-tcp", "other", 1)}, "\n")
+	if len(managedFirewallRules(line+"\n"+line, func(FirewallRule) bool { return true })) != 0 {
+		t.Fatal("ambiguous marker")
+	}
+	if found := managedFirewallRules(list, func(r FirewallRule) bool { return r == rule }); len(found) != 1 || found[0] != rule {
+		t.Fatal(found)
+	}
+	if len(managedFirewallRules(line, func(FirewallRule) bool { return false })) != 0 {
+		t.Fatal("matched unowned rule")
+	}
+}
+
 func TestManagementCatalog(t *testing.T) {
 	db := Database{Engine: "mariadb", Name: "sample_db", User: "dbuser", Password: "sample's pass"}
 	fw := FirewallRule{Action: "allow", Port: "12500", Protocol: "tcp", Source: "192.0.2.4"}

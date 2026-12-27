@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/process"
@@ -34,6 +36,9 @@ type PortInfoView struct {
 	Check        PortAvailability
 	RunningCount int
 	StoppedCount int
+	FailedCount  int
+	UnknownCount int
+	Unavailable  bool
 }
 
 type PortInfoRow struct {
@@ -67,7 +72,10 @@ func NewPortInfoService(cfg *config.Config, apps *repositories.GoAppRepository, 
 func (s *PortInfoService) View(ctx context.Context, portQuery string) PortInfoView {
 	apps, err := s.apps.List()
 	if err != nil {
-		return PortInfoView{Check: s.checkPort(ctx, portQuery, nil)}
+		query := strings.TrimSpace(portQuery)
+		return PortInfoView{Unavailable: true, Check: PortAvailability{
+			Checked: query != "", Query: query, Message: "Port availability is unknown. Runtime assignments could not be loaded.",
+		}}
 	}
 	sort.SliceStable(apps, func(i, j int) bool {
 		if apps[i].Port == apps[j].Port {
@@ -75,21 +83,36 @@ func (s *PortInfoService) View(ctx context.Context, portQuery string) PortInfoVi
 		}
 		return apps[i].Port < apps[j].Port
 	})
-	rows := make([]PortInfoRow, 0, len(apps))
-	runningCount := 0
+	view := PortInfoView{Check: s.checkPort(ctx, portQuery, apps)}
 	for _, app := range apps {
 		row := s.row(ctx, app)
-		if row.Running {
-			runningCount++
+		view.Rows = append(view.Rows, row)
+		switch row.Status {
+		case "Running":
+			view.RunningCount++
+		case "Stopped":
+			view.StoppedCount++
+		case "Failed":
+			view.FailedCount++
+		default:
+			view.UnknownCount++
 		}
-		rows = append(rows, row)
 	}
-	return PortInfoView{
-		Rows:         rows,
-		Check:        s.checkPort(ctx, portQuery, apps),
-		RunningCount: runningCount,
-		StoppedCount: len(rows) - runningCount,
+	return view
+}
+
+func runtimePortStatus(status platform.ServiceStatus) string {
+	switch {
+	case status.LoadState == "not-found" || status.SubState == "not-found":
+		return "Unknown"
+	case status.ActiveState == "failed" || strings.TrimSpace(status.RawOutput) == "failed":
+		return "Failed"
+	case status.Active || status.ActiveState == "active":
+		return "Running"
+	case status.ActiveState == "inactive" || status.SubState == "stopped" || strings.TrimSpace(status.RawOutput) == "inactive":
+		return "Stopped"
 	}
+	return "Unknown"
 }
 
 func (s *PortInfoService) row(ctx context.Context, app models.GoApp) PortInfoRow {
@@ -101,7 +124,7 @@ func (s *PortInfoService) row(ctx context.Context, app models.GoApp) PortInfoRow
 		Port:           app.Port,
 		ServiceName:    strings.TrimSpace(app.ServiceName),
 		WorkingDir:     strings.TrimSpace(app.WorkingDirectory),
-		Status:         "unknown",
+		Status:         "Unknown",
 		CPU:            "-",
 		Memory:         "-",
 		Disk:           "-",
@@ -117,14 +140,8 @@ func (s *PortInfoService) row(ctx context.Context, app models.GoApp) PortInfoRow
 	}
 	if s.adapter != nil && row.ServiceName != "" {
 		if status, err := s.adapter.Services().Status(ctx, row.ServiceName); err == nil {
-			row.Running = status.Active
-			if status.Active {
-				row.Status = "running"
-			} else if strings.TrimSpace(status.RawOutput) != "" {
-				row.Status = strings.TrimSpace(status.RawOutput)
-			} else {
-				row.Status = "stopped"
-			}
+			row.Status = runtimePortStatus(status)
+			row.Running = row.Status == "Running"
 		}
 	}
 	if pid := s.serviceMainPID(ctx, row.ServiceName); pid > 0 {
@@ -132,7 +149,7 @@ func (s *PortInfoService) row(ctx context.Context, app models.GoApp) PortInfoRow
 		cpu, rss := processTreeUsage(ctx, pid)
 		row.CPU = fmt.Sprintf("%.1f%%", cpu)
 		row.Memory = humanSize(rss)
-	} else if !row.Running {
+	} else if row.Status == "Stopped" || row.Status == "Failed" {
 		row.CPU = "0.0%"
 		row.Memory = "0 B"
 	}
@@ -155,8 +172,8 @@ func (s *PortInfoService) checkPort(_ context.Context, query string, apps []mode
 	}
 	check := PortAvailability{Checked: true, Query: query}
 	port, err := strconv.Atoi(query)
-	if err != nil || port < 1 || port > 65535 {
-		check.Message = "Enter a valid TCP port between 1 and 65535."
+	if err != nil || !validRuntimePort(port) {
+		check.Message = "Enter a runtime port between 1024 and 65535."
 		return check
 	}
 	check.Port = port
@@ -167,7 +184,10 @@ func (s *PortInfoService) checkPort(_ context.Context, query string, apps []mode
 		}
 	}
 	if err := canBindPort("127.0.0.1", port); err != nil {
-		check.Message = fmt.Sprintf("Port %d is occupied on this server.", port)
+		check.Message = fmt.Sprintf("Port %d availability is unknown. The local bind check failed.", port)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			check.Message = fmt.Sprintf("Port %d is occupied on this server.", port)
+		}
 		return check
 	}
 	check.Available = true

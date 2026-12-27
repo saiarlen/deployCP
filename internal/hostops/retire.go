@@ -141,6 +141,11 @@ func (s siteRecord) retire(ctx context.Context, whole bool) (err error) {
 		}
 	}
 	if !whole {
+		restore, e := s.syncCron(next, false)
+		if e != nil {
+			return e
+		}
+		undo = append(undo, func(context.Context) { restore() })
 		return replaceFile(s.record(), next.encode(), 0600)
 	}
 	if s.Kind == "php" {

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"deploycp/internal/hostops"
 	"fmt"
 	"net"
 	"net/http"
@@ -47,10 +48,11 @@ type AppInput struct {
 }
 
 type AppStatus struct {
-	App         *models.GoApp
-	Service     platform.ServiceStatus
-	HealthOK    bool
-	HealthError string
+	State, Autostart string
+	App              *models.GoApp
+	Service          platform.ServiceStatus
+	HealthOK         bool
+	HealthError      string
 }
 
 type AppService struct {
@@ -79,9 +81,18 @@ func (s *AppService) FindByWebsiteID(websiteID uint) (*models.GoApp, error) {
 	return s.repo.FindByWebsiteID(websiteID)
 }
 
-func (s *AppService) RuntimeInspection(app *models.GoApp) RuntimeInspection {
+func (s *AppService) RuntimeInspection(app *models.GoApp, info ...*hostops.RuntimeInfo) RuntimeInspection {
 	if s.runtime == nil {
 		return RuntimeInspection{}
+	}
+	if len(info) > 0 {
+		return s.runtime.InspectAppRuntime(app, info...)
+	}
+	if s.cfg.App.Separated && app != nil && s.websites != nil {
+		site, err := s.websites.Find(app.ID)
+		if err == nil {
+			return s.runtime.InspectAppRuntime(app, s.websites.ManagedRuntimeInfo(context.Background(), site))
+		}
 	}
 	return s.runtime.InspectAppRuntime(app)
 }
@@ -334,15 +345,49 @@ func (s *AppService) Delete(ctx context.Context, id uint, actor *uint, ip string
 	return nil
 }
 
+func appState(status platform.ServiceStatus, err error) (string, string) {
+	if err != nil {
+		return "Unknown", "Unknown"
+	}
+	boot := "Unknown"
+	switch status.UnitFileState {
+	case "enabled", "enabled-runtime":
+		boot = "Enabled"
+	case "disabled", "masked":
+		boot = "Disabled"
+	}
+	if status.LoadState == "not-found" {
+		return "Missing", boot
+	}
+	switch status.ActiveState {
+	case "failed":
+		return "Failed", boot
+	case "inactive":
+		return "Stopped", boot
+	case "activating", "reloading":
+		return "Starting", boot
+	case "deactivating":
+		return "Stopping", boot
+	}
+	if status.Active {
+		return "Running", boot
+	}
+	return "Unknown", boot
+}
+
 func (s *AppService) Status(ctx context.Context, id uint) (*AppStatus, error) {
 	app, err := s.repo.Find(id)
 	if err != nil {
 		return nil, err
 	}
-	status, _ := s.adapter.Services().Status(ctx, app.ServiceName)
+	status, statusErr := s.adapter.Services().Status(ctx, app.ServiceName)
+	state, boot := appState(status, statusErr)
+	if state != "Running" {
+		status.Active = false
+	}
 	healthOK := status.Active
 	healthErr := ""
-	if strings.TrimSpace(app.HealthPath) != "" {
+	if status.Active && strings.TrimSpace(app.HealthPath) != "" {
 		healthURL := fmt.Sprintf("http://%s:%d%s", app.Host, app.Port, normalizedHealthPath(app.HealthPath))
 		healthOK = false
 		client := &http.Client{Timeout: 2 * time.Second}
@@ -354,7 +399,7 @@ func (s *AppService) Status(ctx context.Context, id uint) (*AppStatus, error) {
 			_ = resp.Body.Close()
 		}
 	}
-	return &AppStatus{App: app, Service: status, HealthOK: healthOK, HealthError: healthErr}, nil
+	return &AppStatus{State: state, Autostart: boot, App: app, Service: status, HealthOK: healthOK, HealthError: healthErr}, nil
 }
 
 func (s *AppService) Action(ctx context.Context, id uint, action string, actor *uint, ip string) error {
@@ -555,7 +600,10 @@ func (s *AppService) UpdateRuntimeSettings(ctx context.Context, id uint, process
 		if runtimeVersion != "" {
 			envMap["RUNTIME_VERSION"] = strings.TrimSpace(runtimeVersion)
 		}
-		return s.saveManaged(ctx, app, envMap, actor, ip)
+		if applyAction != "" && applyAction != "reset" && applyAction != "reconfigure" {
+			return fmt.Errorf("invalid runtime action")
+		}
+		return s.saveManaged(ctx, app, envMap, actor, ip, applyAction == "reset")
 	}
 	if rv := strings.TrimSpace(runtimeVersion); rv != "" {
 		if s.runtime != nil && !s.runtime.VerifyInstalledVersion(app.Runtime, rv) {
@@ -1477,6 +1525,7 @@ func (s *AppService) ensureRuntimeScaffold(app *models.GoApp) error {
 		content = `package main
 
 import (
+ "deploycp/internal/hostops"
 	"fmt"
 	"net/http"
 	"os"

@@ -16,14 +16,6 @@ func platformURLWithTab(kind string, id uint, tab string) string {
 	return utils.PlatformShowURLWithAnchor(kind, id, tab)
 }
 
-func platformKindFromReferer(ref string) string {
-	kind, _, ok := platformRefFromReferer(ref)
-	if !ok {
-		return ""
-	}
-	return kind
-}
-
 func platformRefFromReferer(ref string) (kind string, id uint, ok bool) {
 	if strings.TrimSpace(ref) == "" {
 		return "", 0, false
