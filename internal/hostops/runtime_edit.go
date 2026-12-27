@@ -90,6 +90,9 @@ func (s siteRecord) activateAs(ctx context.Context, a Runtime, action string) er
 // proxy after a listener owned by this site's account has appeared.
 func (a Runtime) replace(ctx context.Context, reset bool) response {
 	err := withRegistry(func() (err error) {
+		if relayReserved(a.Port) {
+			return denied
+		}
 		s, err := a.SiteRef.load()
 		if err != nil || !s.ownsUnit(ctx) || s.Kind != a.Kind {
 			return denied

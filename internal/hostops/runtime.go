@@ -125,6 +125,9 @@ WantedBy=multi-user.target
 
 func (a Runtime) apply(ctx context.Context) response {
 	err := withRegistry(func() error {
+		if relayReserved(a.Port) {
+			return denied
+		}
 		s, err := a.SiteRef.load()
 		if err != nil || !a.validWorkingDirectory() || s.Kind != a.Kind || s.Port != 0 || len(a.Vars) > 0 || a.Kind != "binary" && !installedSelector(a.Kind, a.Version) {
 			return denied

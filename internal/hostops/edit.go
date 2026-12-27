@@ -266,6 +266,11 @@ func (e SiteEdit) apply(ctx context.Context, op string) response {
 			}
 			next.PublicSubpath = e.PublicSubpath
 			next.Disabled = !e.Enabled
+			if s.Kind == "docker" && next.Disabled {
+				if err := changeSiteRelays(ctx, s.SiteRef, false, ""); err != nil {
+					return err
+				}
+			}
 			next.MaintenanceIPs = e.MaintenanceIPs
 			next.MaintenanceMessage = e.MaintenanceMessage
 		case "site-vhost":

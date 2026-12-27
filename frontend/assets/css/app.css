@@ -5818,11 +5818,29 @@ body.light-theme .pw-runtime-head h4 {
 .docker-ui .dc-bar>:first-child:is(h2,h3,strong,span,a){margin-right:auto}
 .docker-ui .dc-bar+.dc-bar,.docker-ui p+.dc-bar,.docker-ui .dc-row{margin-top:.85rem}
 .docker-ui .dc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:.8rem;margin-top:1rem}
+.docker-ui [data-relay-count]{font-weight:400;color:var(--text-sec);margin-left:.4rem}
+.docker-ui .dc-ports{width:100%;margin:.75rem 0;border-collapse:collapse;table-layout:fixed}
+.docker-ui .dc-ports :is(th,td){font-size:.82rem;padding:.65rem .3rem;text-align:left;border-bottom:1px solid var(--border);vertical-align:middle}
+.docker-ui .dc-ports th{font-weight:500;color:var(--text-sec)}
+.docker-ui .dc-ports td:first-child{font-weight:600}
+.docker-ui .dc-ports :is(td,th):last-child{text-align:right}
+.docker-ui [data-relays] .btn{min-height:32px;padding:.35rem .7rem;font-size:.8rem}
+.docker-ui [data-relay-form]{border:1px solid var(--border);padding:1rem;border-radius:var(--radius);background:var(--bg-subtle);margin-top:1rem}
+.docker-ui [data-relay-form] input[readonly]{opacity:.7}
+.docker-ui [data-relay-list] small{font-size:.8rem;display:block;margin:.35rem 0;line-height:1.6}
+.docker-ui [data-relay-list] .dc-bar{gap:.4rem}
+.docker-ui [data-relay-list] .dc-bar strong{font-family:var(--mono);font-size:.85rem}
+@media(max-width:520px){
+  .docker-ui .dc-ports :is(th,td){padding:.5rem .1rem}
+  .docker-ui .dc-ports :is(th,td):last-child{width:5.5rem}
+  .docker-ui [data-relays] .btn{padding:.35rem .5rem}
+}
+.docker-ui [data-discovery]{margin-top:.55rem}
 .docker-ui .dc-row,.docker-ui section details{padding-top:.9rem;border-top:1px solid var(--border);margin-top:.9rem}
 .docker-ui summary{cursor:pointer;font-weight:600}
 .docker-ui details[open]>summary{margin-bottom:.85rem}
 .docker-ui .dc-row small{display:block;opacity:.76;line-height:1.65;font-size:.8rem}
-.docker-ui .dc-row .btn{min-height:32px;padding:.35rem .7rem;font-size:.8rem}
+.docker-ui .dc-row .btn,.docker-ui [data-rescan]{min-height:32px;padding:.35rem .7rem;font-size:.8rem}
 .docker-ui output:not(:empty){display:block;margin:.65rem 0;white-space:pre-line}
 .docker-ui output[data-error]{color:var(--danger,#ef6767)}
 .docker-ui input:not([type=checkbox]),.docker-ui select,.docker-ui textarea{color:inherit;border:1px solid var(--border-strong);background:transparent;padding:.55rem .65rem;border-radius:.5rem;max-width:100%;min-width:0}

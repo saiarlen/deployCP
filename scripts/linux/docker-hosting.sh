@@ -206,6 +206,11 @@ client=("${asuser[@]}" /usr/bin/docker --host "unix://$XDG_RUNTIME_DIR/docker.so
 "${client[@]}" compose version --short >/dev/null
 "${client[@]}" buildx version >/dev/null
 if ! "${asuser[@]}" systemctl --user is-active --quiet docker; then
+  # On a fresh system the rootless setup tool cannot load the host
+  # netfilter module. Keep its own iptables checks enabled.
+  if iptables --version 2>/dev/null | grep -q nf_tables && [[ ! -d /sys/module/nf_tables ]]; then
+    modprobe nf_tables
+  fi
   "${asuser[@]}" /usr/bin/dockerd-rootless-setuptool.sh install --force
 fi
 "${asuser[@]}" systemctl --user enable --now docker

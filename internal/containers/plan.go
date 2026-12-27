@@ -44,6 +44,8 @@ type Request struct {
 	Confirm                   bool
 }
 type Options struct {
+	// Relative to htdocs. The source archive is already rooted here.
+	Directory                                                               string `json:",omitempty"`
 	File, Image, Primary, Env, Vars, Path, Restart, Optional, Jobs, Storage string
 	Port, Memory, Pids, Interval, Timeout, Failures, Successes, Grace       int
 	CPU                                                                     float64
@@ -62,7 +64,7 @@ func (r Request) Check() error {
 	}
 	expected := Request{ID: r.ID, Action: r.Action}
 	switch r.Action {
-	case "status", "sample", "storage", "check", "backup", "pull", "rebuild", "redeploy", "remove", "purge", "recover", "resume", "export":
+	case "sources", "status", "sample", "storage", "check", "backup", "pull", "rebuild", "redeploy", "remove", "purge", "recover", "resume", "export":
 	case "logs":
 		if r.Lines != 100 && r.Lines != 500 && r.Lines != 1000 {
 			return invalid
@@ -97,7 +99,29 @@ func (r Request) Check() error {
 	}
 	return nil
 }
+
+// Directory choices come from site-owned filenames, including on manual entry.
+var projectPart = regexp.MustCompile(`^[\pL\pN_-][\pL\pN._ -]*$`)
+
+func ValidDirectory(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	if len(dir) > 255 {
+		return false
+	}
+	for part := range strings.SplitSeq(dir, "/") {
+		if !projectPart.MatchString(part) || strings.HasSuffix(part, " ") || strings.HasSuffix(part, ".pem") || strings.HasSuffix(part, ".key") {
+			return false
+		}
+	}
+	return true
+}
+
 func (o Options) check() error {
+	if !ValidDirectory(o.Directory) || o.File == "image" && o.Directory != "" {
+		return errors.New("choose a project directory relative to htdocs, such as apps/shop")
+	}
 	if !utf8.ValidString(o.Env) || !utf8.ValidString(o.Vars) || len(o.Env)+len(o.Vars) > 16384 {
 		return errors.New("use valid UTF-8 and at most 16 KiB across both variable fields")
 	}
@@ -173,6 +197,14 @@ func decodePlan(data []byte, p *Plan) error {
 	var tree yaml.Node
 	if yaml.Unmarshal(data, &tree) != nil {
 		return errors.New("invalid Compose YAML")
+	}
+	if len(tree.Content) > 0 && tree.Content[0].Kind == yaml.MappingNode {
+		fields := tree.Content[0].Content
+		for i := 0; i < len(fields); i += 2 {
+			if fields[i].Value == "name" {
+				return errors.New("Remove the top-level name: field from the Compose file and validate again. DeployCP assigns the project name.")
+			}
+		}
 	}
 	var check func(*yaml.Node, int, bool) bool
 	check = func(n *yaml.Node, depth int, env bool) bool {
@@ -400,8 +432,15 @@ func compile(dir, project, id string, o Options) (Release, error) {
 				matches = append(matches, n)
 			}
 		}
-		if len(matches) != 1 {
-			return r, errors.New("choose a configuration file explicitly when multiple or no files are detected")
+		if len(matches) == 0 {
+			return r, errors.New("no Compose file or Dockerfile found in the selected project directory")
+		}
+		// A Dockerfile often supplies the build for the Compose project.
+		if len(matches) > 1 {
+			matches = slices.DeleteFunc(matches, func(n string) bool { return n == "Dockerfile" })
+		}
+		if len(matches) > 1 {
+			return r, errors.New("multiple Compose files found. Choose a file under Source")
 		}
 		o.File = matches[0]
 	}
@@ -478,15 +517,11 @@ func compile(dir, project, id string, o Options) (Release, error) {
 
 		if s.Build != nil {
 			ctx, ok := s.Build.(string)
-			if opts, yes := s.Build.(map[string]any); yes && len(opts) == 1 {
+			if opts, yes := s.Build.(map[string]any); yes && (len(opts) == 1 || len(opts) == 2 && opts["dockerfile"] == "Dockerfile") {
 				ctx, ok = opts["context"].(string)
 			}
-			if ok && ctx != "" {
-				ctx = strings.TrimPrefix(ctx, "./")
-				if ctx == "" {
-					ctx = "."
-				}
-			}
+			// Accept the common ./api/ spelling without cleaning away traversal.
+			ctx = strings.TrimPrefix(strings.TrimSuffix(ctx, "/"), "./")
 			if !ok || ctx != "." && (!filepath.IsLocal(ctx) || filepath.Clean(ctx) != ctx || strings.ContainsAny(ctx, "$:\\~")) {
 				return r, errors.New("build must use a local project directory")
 			}

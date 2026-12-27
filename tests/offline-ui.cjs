@@ -47,6 +47,9 @@ async function check(browser, width) {
   const failures = [];
   page.on("pageerror", error => failures.push(error.message));
   let fileRequests = [], certificatePosts = 0;
+  let relays=[], relayRevision=0, checkingPort=false;
+  let freshProject=false, sources=['apps/shop/compose.yaml','apps/shop/Dockerfile','tools/Dockerfile'];
+  let rejectComposeName=true;
   const backupPosts = [], sqlPosts = [], edits = [];
   const quoted = 'draft "A" <b>v1.txt';
   let testFolders = false, slowFolder;
@@ -74,16 +77,61 @@ async function check(browser, width) {
       if(req.method()==='POST'){
         const form=new URLSearchParams(req.postData());
         assert(form.get('_csrf'));
+        if(form.get('action').startsWith('relay-')){
+          const port=Number(form.get('port'));
+          if(port===32100)return route.fulfill({status:422,json:{error:'Port 32100 belongs to studio.test.'}});
+          assert.equal(port,13306);
+          assert(!checkingPort,'Overlapping port check and relay action');
+          if(['relay-add','relay-enable','relay-edit'].includes(form.get('action')))assert.equal(form.get('active'),'1827791095001');
+          else assert(!form.has('active'));
+          if(relays.length)assert.equal(form.get('revision'),relays[0].Revision);
+          switch(form.get('action')){
+            case 'relay-check':
+              checkingPort=true;
+              await new Promise(resolve=>setTimeout(resolve,350));
+              checkingPort=false;
+              break;
+            case 'relay-add':
+              assert.equal(form.get('target'),'5432');
+              assert.equal(form.get('service'),'worker');
+              assert.equal(form.get('sources'),'203.0.113.10, 192.168.1.0/24');
+              relays=[{Port:port,Service:'worker',Target:5432,Enabled:true,Status:'Active',Sources:['203.0.113.10','192.168.1.0/24']}];
+              break;
+            case 'relay-edit':relays[0].Sources=[form.get('sources')];break;
+            case 'relay-disable':Object.assign(relays[0],{Enabled:false,Status:'Disabled'});break;
+            case 'relay-enable':Object.assign(relays[0],{Enabled:true,Status:'Active'});break;
+            case 'relay-remove':relays=[];break;
+            default:assert.fail('unexpected relay operation');
+          }
+          if(relays.length)relays[0].Revision=String(++relayRevision);
+          return route.fulfill({json:{ok:true}});
+        }
         assert.equal(form.get('action'),'validate');
+        if(freshProject){
+          assert.deepEqual(form.getAll('Directory'),['deep/project']);
+          assert.equal(form.get('File'),'Dockerfile');
+          return route.fulfill({json:{ok:true}});
+        }
         assert.equal(form.get('Vars'),'DB_PASSWORD=ui-test');
         assert.equal(form.get('Env'),'worker.LOG=warn');
-        assert.equal(form.get('Port'),'8080');validated=true;
+        assert.equal(form.get('Directory'),'apps/shop');
+        assert.equal(form.get('File'),'');
+        assert.equal(form.get('Port'),'0');
+        assert.equal(form.get('Primary'),'');
+        if(rejectComposeName){
+          rejectComposeName=false;
+          return route.fulfill({status:422,json:{error:'Remove the top-level name: field from the Compose file and validate again. DeployCP assigns the project name.'}});
+        }
+        validated=true;
         return route.fulfill({json:{ok:true}});
       }
+      if(url.searchParams.get('view')==='relays')return route.fulfill({json:relays});
+      if(url.searchParams.get('view')==='sources')return route.fulfill({json:{Sources:sources}});
+      if(freshProject)return route.fulfill({json:{Status:'Awaiting deployment'}});
       if(url.searchParams.get('view')==='history')return route.fulfill({json:[{At:new Date(),CPU:4,Memory:120,Available:true}]});
       if(url.searchParams.get('view')==='logs')return route.fulfill({json:{Logs:'<em>literal</em>'}});
       if(interrupted)return route.fulfill({json:{Status:'Interrupted',Restoring:'1827791095100',RestoreSafety:'1827791095200',Backups:['1827791095200','1827791095100','1827791094900'],History:['1827791095001']}});
-      return route.fulfill({json:{Pending:validated?'1827791095100':'',PendingKeys:['worker.LOG','DB_PASSWORD'],Services:['web','worker'],Source:'compose.yaml · web',Active:'1827791095001',Status:'Healthy',Primary:'web',Port:32100,Target:8080,Options:{Port:8080,File:'compose.yaml',Primary:'web'},History:['1827791095001','1827791094001'],Rows:['web','worker'].map(Name=>({Name,Engine:Name==='worker'?'postgres':'',State:'running',Health:'healthy',Restarts:0,Required:true,Image:'studio:stable',CPU:'4%',Memory:'120 MiB / 512 MiB',Network:'1 MB / 2 MB',IO:'8 MB / 4 MB',Pids:8}))}});
+      return route.fulfill({json:{Pending:validated?'1827791095100':'',PendingKeys:['worker.LOG','DB_PASSWORD'],Services:['web','worker'],Source:'apps/shop/compose.yaml · web',Active:'1827791095001',Status:'Healthy',Primary:'web',Port:32100,Target:8080,Options:{Port:8080,File:'compose.yaml',Primary:'web'},History:['1827791095001','1827791094001'],Rows:['web','worker'].map(Name=>({Name,TCPPorts:Name==='worker'?[5432]:[8080],Engine:Name==='worker'?'postgres':'',State:'running',Health:'healthy',Restarts:0,Required:true,Image:'studio:stable',CPU:'4%',Memory:'120 MiB / 512 MiB',Network:'1 MB / 2 MB',IO:'8 MB / 4 MB',Pids:8}))}});
     }
     if (url.pathname==='/settings/jobs' && current==='services' && installs===3) {
       settingsReady=true;
@@ -281,26 +329,97 @@ async function check(browser, width) {
     }
     if(view==='docker'){
       await page.locator('[data-rows] strong').first().waitFor({timeout:4000});
+      const box=page.locator('[data-relays]');
+      await box.locator('summary').click({timeout:4000});
+      await box.locator('tr').filter({hasText:'worker'}).getByText('Add relay').click();
+      assert.equal(await box.getByLabel('Container port').inputValue(),'5432');
+      const external=box.getByLabel('External port');
+      await external.fill('32100');
+      await box.getByText(/Port 32100 belongs/).waitFor({timeout:4000});
+      await external.fill('13306');
+      await box.getByText(/Port 13306 is available/).waitFor({timeout:4000});
+      await box.locator('textarea').fill('203.0.113.10, 192.168.1.0/24');
+      await box.screenshot({path:path.join(fixtures,'relay-form'+width+'.png'),animations:'disabled'});
+      await external.fill('13306');
+      await box.getByText('Checking port…').waitFor({timeout:4000});
+      await box.getByText('Enable relay',{exact:true}).click();
+      await box.getByText(/13306 → worker:5432/).waitFor({timeout:4000});
+      await box.screenshot({path:path.join(fixtures,'relay'+width+'.png'),animations:'disabled'});
+      await box.getByText('Edit',{exact:true}).click();
+      assert(await external.evaluate(x=>x.readOnly));
+      await box.locator('textarea').fill('203.0.113.22');
+      page.once('dialog',d=>d.accept());
+      await box.getByText('Save changes',{exact:true}).click();
+      await box.getByText('Allowed from 203.0.113.22').waitFor({timeout:4000});
+      for(const action of ['Disable','Enable','Remove']){
+        if(action!=='Enable')page.once('dialog',d=>d.accept());
+        await box.getByRole('button',{name:action,exact:true}).click({timeout:4000});
+        await box.getByText(action==='Disable'?'Disabled':action==='Enable'?'Active':'Port 13306 · Relay removed',{exact:true}).waitFor({timeout:4000});
+      }
+      await box.locator('summary').click();
       await page.locator('[data-logbox] summary').click();
       await page.locator('[data-output]').getByText('<em>literal</em>').waitFor({timeout:4000});
       assert.equal(await page.locator('[data-output] em').count(),0);
       await page.locator('[data-logbox] summary').click();
       await page.locator('[data-config] > summary').click();
+      const folder=page.locator('[data-plan] select[name=Directory]');
+      const source=page.locator('[data-plan] select[name=File]');
+      const port=page.locator('[data-plan] [name=Port]');
+      const primary=page.locator('[data-plan] [name=Primary]');
+      const composeHelp=page.locator('[data-compose-help]');
+      assert.match(await composeHelp.innerText(),/top-level name:/);
+      await folder.locator('option[value="apps/shop"]').waitFor({state:'attached',timeout:4000});
+      assert.equal(await folder.inputValue(),'');
+      assert.equal(await port.inputValue(),'8080');
+      await folder.selectOption('apps/shop');
+      assert.equal(await port.inputValue(),'0');
+      assert.equal(await primary.inputValue(),'');
+      await folder.selectOption('');
+      assert.equal(await port.inputValue(),'8080');
+      assert.equal(await primary.inputValue(),'web');
+      await folder.selectOption('apps/shop');
+      assert.equal(await source.inputValue(),'compose.yaml');
+      await folder.selectOption('tools');
+      assert.equal(await source.inputValue(),'');
+      assert.match(await page.locator('#dc-detected').innerText(),/Found Dockerfile/);
+      await source.selectOption('image');
+      assert(await folder.isHidden());
+      assert(await composeHelp.isHidden());
+      assert(await page.getByLabel('Public image').isVisible());
+      await source.selectOption('');
+      await folder.selectOption('*');
+      const manual=page.getByLabel('Path inside htdocs');
+      await manual.fill('deep/project');
+      await folder.selectOption('apps/shop');
+      assert(await manual.isDisabled());
+      await page.locator('#dc-detected').getByText(/Using compose.yaml/).waitFor({timeout:4000});
+      await page.locator('[data-config]').screenshot({path:path.join(fixtures,'folders'+width+'.png'),animations:'disabled'});
       assert.match(await page.getByText('Manage database').getAttribute('href'),/\/docker\/postgres\/worker\/1827791095001$/);
       await page.locator('[data-plan] summary').first().click();
       await page.locator('[data-plan] [name=Vars]').fill('DB_PASSWORD=ui-test');
       await page.locator('[data-plan] [name=Env]').fill('worker.LOG=warn');
       await page.getByText('Validate snapshot',{exact:true}).click();
+      const validation=page.locator('[data-validation][data-error]');
+      await validation.getByText(/Remove the top-level name:/).waitFor({timeout:4000});
+      assert.equal(await page.locator('[data-plan] [name=Vars]').inputValue(),'DB_PASSWORD=ui-test');
+      await page.locator('[data-config]').screenshot({path:path.join(fixtures,'validation'+width+'.png'),animations:'disabled'});
+      await page.getByText('Validate snapshot',{exact:true}).click();
       await page.getByText('Completed · validate',{exact:true}).waitFor({timeout:4000});
+      assert.equal(await page.locator('[data-validation]').textContent(),'');
       assert.equal(await page.locator('[data-plan] [name=Vars]').inputValue(),'');
       assert.equal(await page.locator('[data-plan] [name=Env]').inputValue(),'');
       const deploy=page.locator('[data-action=deploy]');
       await deploy.waitFor({state:'visible',timeout:4000});
       assert.match(await page.locator('[data-review]').innerText(),/worker.LOG, DB_PASSWORD/);
+      assert((await page.locator('[data-review]').innerText()).includes('apps/shop/compose.yaml'));
       assert(!((await page.locator('[data-review]').innerText()).includes('ui-test')));
       assert.equal(await deploy.getAttribute('data-revision'),'1827791095100');
       await page.locator('[data-config] > summary').click();
-      await page.locator('[data-plan] [name=Port]').fill('8081');
+      await folder.selectOption('tools');
+      assert(await deploy.isHidden());
+      await port.fill('8081');
+      await folder.selectOption('');
+      assert.equal(await port.inputValue(),'8081');
       assert(await deploy.isHidden());
       await page.locator('[data-config] > summary').click();
       interrupted=true;
@@ -316,6 +435,42 @@ async function check(browser, width) {
       interrupted=false;
       await page.locator('[data-refresh]').click();
       await page.locator('[data-rows] strong').first().waitFor({timeout:4000});
+      freshProject=true;
+      sources=['project/inner/Dockerfile'];
+      await page.reload();
+      await page.locator('#dc-detected').getByText('Found Dockerfile.',{exact:true}).waitFor({timeout:4000});
+      assert.equal(await folder.inputValue(),'project/inner');
+      await port.fill('9090');
+      sources.push('other/compose.yaml');
+      await page.getByText('Rescan folders',{exact:true}).click();
+      await folder.locator('option[value="other"]').waitFor({state:'attached',timeout:4000});
+      assert.equal(await folder.inputValue(),'project/inner');
+      assert.equal(await port.inputValue(),'9090');
+      await page.reload();
+      await folder.locator('option[value="other"]').waitFor({state:'attached',timeout:4000});
+      assert.equal(await folder.inputValue(),'?');
+      assert.equal(await folder.evaluate(el=>el.checkValidity()),false);
+      sources.push('Dockerfile');
+      await page.getByText('Rescan folders',{exact:true}).click();
+      await page.locator('#dc-detected').getByText(/Choose a folder/).waitFor({timeout:4000});
+      assert.equal(await folder.evaluate(el=>el.checkValidity()),false);
+      await folder.selectOption('');
+      assert.equal(await folder.evaluate(el=>el.checkValidity()),true);
+      assert.match(await page.locator('#dc-detected').innerText(),/Found Dockerfile/);
+      await folder.selectOption('other');
+      assert.equal(await folder.evaluate(el=>el.checkValidity()),true);
+      sources.push('new/Dockerfile','other/docker-compose.yml');
+      await page.getByText('Rescan folders',{exact:true}).click();
+      await folder.locator('option[value="new"]').waitFor({state:'attached',timeout:4000});
+      assert.equal(await folder.inputValue(),'other');
+      assert.match(await page.locator('#dc-detected').innerText(),/Choose a file under Source/);
+      await folder.selectOption('*');
+      await manual.fill('deep/project');
+      await source.selectOption('Dockerfile');
+      assert(await composeHelp.isHidden());
+      await page.getByText('Validate snapshot',{exact:true}).click();
+      await page.getByText('Completed · validate',{exact:true}).waitFor({timeout:4000});
+      freshProject=false;
       await heading.evaluate(el => el.scrollIntoView({block:'start'}));
     }
     if (view === "site" && tab !== "file-manager") assert.deepEqual(fileRequests,[]);
@@ -809,6 +964,7 @@ async function check(browser, width) {
       assert(await disks.evaluateAll(items => items.every(el => el.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)))));
     }
     if (view === "firewall") {
+      assert.equal(await page.locator('#panel-firewall').getByText(/Docker TCP relay reservations could not be loaded/).count(),1);
       const draft = page.locator('form[id^="firewall-update-form"]');
       assert.equal(await draft.count(),1);
       assert.deepEqual(await draft.locator('[name=protocol] option').evaluateAll(opts=>opts.map(o=>o.value)),['tcp','udp']);

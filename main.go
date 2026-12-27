@@ -30,6 +30,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "docker-relay-verify" {
+		if err := hostops.VerifyRelay(os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "docker-route" {
 		if e := containers.Gateway(os.Args[2]); e != nil {
 			log.Fatal(e)
@@ -89,6 +95,16 @@ func main() {
 			return
 		case panelcli.ExportWorker:
 			if err := panelcli.ReceiveExport(bootstrap.DumpSnapshot); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "docker-relay":
+			if err := containers.StartRelay(); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "docker-relay-connect":
+			if err := containers.RelayConnector(); err != nil {
 				log.Fatal(err)
 			}
 			return

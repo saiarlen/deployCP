@@ -63,13 +63,13 @@ func (s siteRecord) runtimeSize(ctx context.Context) response {
 	return response{Output: string(data)}
 }
 
-// Open each component relative to its parent. A site can rename files or
-// replace them with symlinks while the privileged worker is counting.
-func measureDirectory(ctx context.Context, base, subdir string, limit int) (RuntimeSize, error) {
-	const flags = unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_RDONLY | unix.O_CLOEXEC
-	fd, err := unix.Open(base, flags, 0)
+const dirFlags = unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_RDONLY | unix.O_CLOEXEC
+
+// Pin each directory without following links, even during concurrent renames.
+func openSiteDir(base, subdir string) (int, error) {
+	fd, err := unix.Open(base, dirFlags, 0)
 	if err != nil {
-		return RuntimeSize{}, err
+		return -1, err
 	}
 	for part := range strings.SplitSeq(subdir, "/") {
 		if part == "" {
@@ -77,14 +77,22 @@ func measureDirectory(ctx context.Context, base, subdir string, limit int) (Runt
 		}
 		if part == ".." {
 			unix.Close(fd)
-			return RuntimeSize{}, denied
+			return -1, denied
 		}
-		next, err := unix.Openat(fd, part, flags, 0)
+		next, err := unix.Openat(fd, part, dirFlags, 0)
 		unix.Close(fd)
 		if err != nil {
-			return RuntimeSize{}, err
+			return -1, err
 		}
 		fd = next
+	}
+	return fd, nil
+}
+
+func measureDirectory(ctx context.Context, base, subdir string, limit int) (RuntimeSize, error) {
+	fd, err := openSiteDir(base, subdir)
+	if err != nil {
+		return RuntimeSize{}, err
 	}
 	size := RuntimeSize{Directory: filepath.Join(base, subdir)}
 	var walk func(int, int) error
@@ -123,7 +131,7 @@ func measureDirectory(ctx context.Context, base, subdir string, limit int) (Runt
 					}
 					size.Bytes += uint64(st.Size)
 				case unix.S_IFDIR:
-					child, err := unix.Openat(fd, name, flags, 0)
+					child, err := unix.Openat(fd, name, dirFlags, 0)
 					if err != nil {
 						return err
 					}

@@ -22,7 +22,7 @@ New installations require a fresh Linux server with systemd. Managed v1.2 instal
 2. Replace the example tag below with the intended release. Omit `--profile minimal` for Standard, which adds PHP and MariaDB. [Full and Custom](docs/production-readiness.md#installation-profiles) are also available.
 
    ```bash
-   tag=v1.3.0
+   tag=v1.3.1
    curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/saiarlen/deployCP/releases/download/$tag/deploycp-install.sh" -o deploycp-install.sh &&
    sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal
    sudo deploycp verify-host
@@ -64,9 +64,9 @@ The [Debian 12 ARM64 lab report](docs/v1.2-systemd-readiness.md) covers fresh in
 | **Port Info** | Admin-only managed runtime port availability plus per-service CPU, RAM, and disk visibility |
 | **Host Hardening** | Automatic firewall bootstrap, fail2ban, logrotate, backup cron, SSH-safe install flow |
 
-### Docker hosting in v1.3.0
+### Docker hosting in v1.3.1
 
-Fresh Full installations set up rootless Docker automatically. Select `docker` in Custom or use **Install Docker** in Settings → Services or the Docker creation form. Minimal, Standard and panel upgrades leave Docker unchanged. Create a Docker platform, upload a Compose project or Dockerfile, or select a public image. Review the validated snapshot before deployment. Configure per-service overrides and shared Compose variables under **Environment and storage**. The **Containers** list provides private PostgreSQL, MySQL and MariaDB tools and Redis diagnostics for supported images. The [Docker hosting guide](docs/docker-hosting.md) covers limits, health, project actions, backups and disaster recovery. Run trusted applications only.
+Fresh Full installations set up rootless Docker automatically. Select `docker` in Custom or use **Install Docker** in Settings → Services or the Docker creation form. Minimal, Standard and panel upgrades leave Docker unchanged. Create a Docker platform, upload a Compose project or Dockerfile, or select a public image. Under **Docker → Source and configuration**, select the project directory inside `htdocs`. DeployCP detects Compose files and Dockerfiles in subfolders. Review the validated snapshot before deployment. Configure per-service overrides and shared Compose variables under **Environment and storage**. The **Containers** list provides private PostgreSQL, MySQL and MariaDB tools and Redis diagnostics for supported images. The [Docker hosting guide](docs/docker-hosting.md) covers limits, health, project actions, backups and disaster recovery. Run trusted applications only.
 
 ### Managing services
 
@@ -458,7 +458,7 @@ Local builds require Go, Node.js with npm, Python 3 and the target C compiler. U
 
 ```bash
 # Build only Linux ARM64
-VERSION=v1.3.0 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+VERSION=v1.3.1 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
 
 # Build all three targets
 bash scripts/linux/build-release.sh

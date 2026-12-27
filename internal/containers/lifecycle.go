@@ -527,7 +527,7 @@ func (p *project) status(r Release, stats, size bool) (Summary, error) {
 	down, degraded, unverified, starting := false, false, false, false
 	for _, k := range r.Order {
 		c := objs[k]
-		row := Row{Name: k, Engine: r.Databases[k], Image: r.Plan.Services[k].Image, State: "missing", Health: "not configured", Desired: !slices.Contains(p.state.Stopped, k), Required: r.required(k), Job: r.job(k)}
+		row := Row{TCPPorts: tcpPorts(r, k, c), Name: k, Engine: r.Databases[k], Image: r.Plan.Services[k].Image, State: "missing", Health: "not configured", Desired: !slices.Contains(p.state.Stopped, k), Required: r.required(k), Job: r.job(k)}
 		if c.ID != "" {
 			if e = p.verify(r, k, c); e != nil {
 				return Summary{}, e
@@ -671,7 +671,7 @@ func (p *project) view(req Request) (Summary, error) {
 		} else {
 			s.Services = r.Order
 			s.PendingKeys = append(variableNames(r.Options.Env), variableNames(r.Options.Vars)...)
-			s.Source = r.Options.File + " · " + r.Options.Primary + ":" + strconv.Itoa(r.Options.Port)
+			s.Source = filepath.Join(r.Options.Directory, r.Options.File) + " · " + r.Options.Primary + ":" + strconv.Itoa(r.Options.Port)
 			if r.Options.File == "image" {
 				s.Source = r.Options.Image + " · " + r.Options.Primary + ":" + strconv.Itoa(r.Options.Port)
 			}

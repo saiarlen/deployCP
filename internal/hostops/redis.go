@@ -64,6 +64,9 @@ func (r Redis) apply(ctx context.Context, op string) error {
 		return denied
 	}
 	return withRegistry(func() error {
+		if op != "redis-delete" && relayReserved(r.Port) {
+			return denied
+		}
 		name := fmt.Sprintf("deploycp-redis-%d", r.ID)
 		file := recordsDir + "/" + name + ".conf"
 		unit := name + ".service"

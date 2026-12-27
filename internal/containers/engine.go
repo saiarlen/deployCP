@@ -39,6 +39,7 @@ type state struct {
 	History, Backups, Volumes, Stopped, Events []string
 }
 type Summary struct {
+	Sources                                                                                                []string `json:",omitempty"`
 	PendingKeys                                                                                            []string `json:",omitempty"`
 	Result                                                                                                 string   `json:",omitempty"`
 	Truncated                                                                                              bool     `json:",omitempty"`
@@ -50,6 +51,7 @@ type Summary struct {
 	Rows                                                                                                   []Row
 }
 type Row struct {
+	TCPPorts                                                                                                []int `json:",omitempty"`
 	Name, Image, Engine, ID, State, Health, Started, Exit, CPU, Memory, MemPercent, Network, IO, Pids, Size string
 	Restarts                                                                                                int
 	OOM, Desired, Required, Job                                                                             bool
@@ -302,6 +304,9 @@ func (p *project) stage(o Options, src io.Reader) error {
 		if e != nil {
 			return e
 		}
+		if old.Options.Directory != o.Directory && (old.Options.Env != "" || old.Options.Vars != "") {
+			return errors.New("the project directory changed. Replace or explicitly clear saved variables before validating")
+		}
 		o.Env, o.Vars = old.Options.Env, old.Options.Vars
 	}
 	r, e := compile(dir, p.name, id, o)
@@ -356,8 +361,9 @@ var containerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 type inspected struct {
 	ID, Image string
 	Config    struct {
-		Image  string
-		Labels map[string]string
+		Image        string
+		Labels       map[string]string
+		ExposedPorts map[string]struct{}
 	}
 	State struct {
 		Status, StartedAt string
@@ -371,7 +377,8 @@ type inspected struct {
 	}
 	RestartCount    int
 	NetworkSettings struct {
-		Ports map[string][]struct{ HostIP, HostPort string }
+		Ports    map[string][]struct{ HostIP, HostPort string }
+		Networks map[string]struct{ NetworkID, IPAddress string }
 	}
 	SizeRw int64
 	Mounts []struct{ Type, Name, Destination string }

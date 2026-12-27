@@ -80,6 +80,12 @@ func TestComposePolicy(t *testing.T) {
 		}
 		return compile(dir, "dcp-2", newID(), o)
 	}
+	if _, err := parse("name: ${PROJECT}\nservices: {web: {image: nginx}}"); err == nil || !strings.Contains(err.Error(), "Remove the top-level name:") {
+		t.Fatalf("expected project name guidance, got %v", err)
+	}
+	if _, err := parse("services: {web: {image: nginx, name: custom}}"); err == nil || err.Error() != "unsupported Compose field name" {
+		t.Fatalf("expected a service field error, got %v", err)
+	}
 	for _, field := range []string{"cpus: .nan", "environment: [TOKEN=${SECRET}]", "network_mode: host", "privileged: true", "volumes: [/etc:/data]", "volumes: [/var/run/docker.sock:/var/run/docker.sock]", "ports: [80,81]", "env_file: .env", "devices: [/dev/sda]", "cap_add: [ALL]", "pid: host", "extends: service", "build: ../other", "build: https://example.test", "depends_on: [web]", "image: second", "mem_limit: 4g", "cpus: 5", "logging: {driver: syslog}", "labels: {foo: x}", "command: &cmd hello", "environment: [SECRET]", "develop: {}", "post_start: []"} {
 		if _, e := parse("services:\n  web:\n    image: nginx\n    " + field + "\n"); e == nil {
 			t.Errorf("accepted %q", field)
@@ -94,8 +100,15 @@ func TestComposePolicy(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(dir, "api", "Dockerfile"), []byte("FROM scratch"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if r, e := parse("services: {web: {build: ./api}}"); e != nil || r.Plan.Services["web"].Build != "api" {
-		t.Fatal("project-relative build rejected", e)
+	for _, build := range []string{"./api", "./api/", "{context: ./api/, dockerfile: Dockerfile}"} {
+		if r, e := parse("services: {web: {build: " + build + "}}"); e != nil || r.Plan.Services["web"].Build != "api" {
+			t.Errorf("project-relative build %s rejected: %v", build, e)
+		}
+	}
+	for _, build := range []string{"/", "../api/", "./api/../api/", "{context: api, dockerfile: ../Dockerfile}", "{context: api, args: {X: Y}}"} {
+		if _, e := parse("services: {web: {build: " + build + "}}"); e == nil {
+			t.Errorf("accepted unsupported build %s", build)
+		}
 	}
 	o.Env = "API_TOKEN=abc$123"
 	r, e := parse(`services:
@@ -460,6 +473,29 @@ func TestSimulatedProject(t *testing.T) {
 	if restored := do(Request{Action: "restore", Revision: frozen.Backups[0]}); restored.Status != "Stopped" || restored.Port != 0 {
 		t.Fatal("restore undid intentional stop")
 	}
+	// Switch from the registry release to a nested Compose project and prove
+	// that recovery and rebuild use its frozen context, even after local edits.
+	nested := defaults()
+	nested.Directory, nested.ClearEnv = "apps/shop", true
+	files := map[string]string{
+		"compose.yaml":   "services: {web: {build: ./api/, expose: ['80'], volumes: ['data:/data']}}\nvolumes: {data: {}}",
+		"api/Dockerfile": "FROM scratch",
+	}
+	review, e := p.execute(Request{ID: 1, Action: "validate", Options: nested}, source(t, files))
+	if e != nil || review.Source != "apps/shop/compose.yaml · web:80" {
+		t.Fatal("nested project validation", e)
+	}
+	do(Request{Action: "deploy", Revision: review.Pending})
+	snapshot := do(Request{Action: "backup"}).Backups[0]
+	if e := os.Remove(p.root + "/" + review.Pending + "/api/Dockerfile"); e != nil {
+		t.Fatal(e)
+	}
+	if got := do(Request{Action: "restore", Revision: snapshot}); got.Options.Directory != nested.Directory || len(got.EnvKeys) != 0 {
+		t.Fatal("restore lost the directory or inherited the old project's variables")
+	}
+	if got := do(Request{Action: "rebuild"}); got.Options.Directory != nested.Directory || got.Active == review.Pending || got.Status != "Healthy" {
+		t.Fatal("nested project rebuild failed")
+	}
 	if _, e = p.execute(Request{ID: 1, Action: "purge"}, nil); e == nil {
 		t.Fatal("allowed active purge")
 	}
@@ -568,5 +604,76 @@ func TestProjectIdentityAndLimits(t *testing.T) {
 	c.Image = "changed"
 	if p.verify(r, "db", c) == nil {
 		t.Fatal("changed image")
+	}
+}
+
+func TestProjectDirectoryBoundary(t *testing.T) {
+	o := defaults()
+	for _, path := range []string{"", "myapp", "apps/shop-api", "web v2.1/服务"} {
+		o.Directory = path
+		if err := (Request{ID: 1, Action: "validate", Options: o}).Check(); err != nil {
+			t.Errorf("%q: %v", path, err)
+		}
+	}
+	for _, path := range []string{"/etc", ".", "..", "../sibling", "a/../b", "a//b", "a/", "a/.ssh", ".git/source", "keys.pem/app", "x\\y", "bad\nfolder", "a\x00b", strings.Repeat("a", 256)} {
+		o.Directory = path
+		if o.check() == nil {
+			t.Errorf("accepted %q", path)
+		}
+	}
+	o.Directory = "app"
+	o.File = "image"
+	o.Image = "nginx:alpine"
+	if o.check() == nil {
+		t.Fatal("registry image accepted a directory")
+	}
+	if (Request{ID: 1, Action: "sources", Options: Options{Directory: "app"}}).Check() == nil {
+		t.Fatal("scan accepted a path")
+	}
+}
+
+func TestSelectedProjectSnapshot(t *testing.T) {
+	p := project{ctx: t.Context(), name: "dcp-3", root: t.TempDir(), run: func(io.Reader, io.Writer, ...string) error { return nil }}
+	if err := p.open(); err != nil {
+		t.Fatal(err)
+	}
+	o := defaults()
+	o.Directory = "apps/shop"
+	o.Env = "TOKEN=test-only"
+	// The archive is rooted at the selected directory, even on rebuild.
+	files := map[string]string{"compose.yml": "services: {web: {build: ./api, expose: ['8080']}}", "api/Dockerfile": "FROM scratch", "Dockerfile": "FROM scratch\nEXPOSE 9000"}
+	if err := p.stage(o, source(t, files)); err != nil {
+		t.Fatal(err)
+	}
+	s, err := p.view(Request{Action: "status"})
+	if err != nil || s.Source != "apps/shop/compose.yml · web:8080" || s.Options.Directory != o.Directory || s.Options.Env != "" {
+		t.Fatalf("wrong review %q: %v", s.Source, err)
+	}
+	r, err := p.load(s.Pending)
+	if err != nil || r.Options.File != "compose.yml" || r.Plan.Services["web"].Build != "api" {
+		t.Fatal("wrong context", err)
+	}
+	clone, err := compile(filepath.Join(p.root, r.ID), p.name, newID(), r.Options)
+	if err != nil || clone.Options.Directory != o.Directory || clone.Options.Port != 8080 {
+		t.Fatal("frozen rebuild", err)
+	}
+	files["docker-compose.yaml"] = files["compose.yml"]
+	if p.stage(o, source(t, files)) == nil || p.state.Pending != r.ID {
+		t.Fatal("ambiguous validation replaced pending release")
+	}
+	p.state.Active, p.state.Pending = r.ID, ""
+	o.Env = ""
+	o.File = "Dockerfile"
+	o.Directory = "apps/another"
+	if err := p.stage(o, source(t, files)); err == nil || !strings.Contains(err.Error(), "saved variables") {
+		t.Fatal("inherited variables across directories", err)
+	}
+	o.ClearEnv = true
+	if err := p.stage(o, source(t, files)); err != nil {
+		t.Fatal(err)
+	}
+	r, err = p.load(p.state.Pending)
+	if err != nil || r.Options.Port != 9000 || r.Options.Env != "" || r.Options.Directory != o.Directory {
+		t.Fatal("explicit Dockerfile selection", err)
 	}
 }

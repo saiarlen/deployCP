@@ -29,13 +29,14 @@ type PortInfoService struct {
 }
 
 type PortInfoView struct {
-	Rows         []PortInfoRow
-	Check        PortAvailability
-	RunningCount int
-	StoppedCount int
-	FailedCount  int
-	UnknownCount int
-	Unavailable  bool
+	RelaysUnavailable bool
+	Rows              []PortInfoRow
+	Check             PortAvailability
+	RunningCount      int
+	StoppedCount      int
+	FailedCount       int
+	UnknownCount      int
+	Unavailable       bool
 }
 
 type PortInfoRow struct {
@@ -81,6 +82,33 @@ func (s *PortInfoService) View(ctx context.Context, portQuery string) PortInfoVi
 		return apps[i].Port < apps[j].Port
 	})
 	view := PortInfoView{Check: s.checkPort(ctx, portQuery, apps)}
+	if s.cfg != nil && s.cfg.App.Separated {
+		rows, e := DockerRelays(ctx, nil)
+		if e != nil {
+			view.RelaysUnavailable = true
+			if view.Check.Available {
+				view.Check.Available = false
+				view.Check.Message = "Port availability is unknown. TCP relay reservations could not be loaded."
+			}
+		} else {
+			if err := relayConflict(rows, view.Check.Port); err != nil {
+				view.Check.Available = false
+				view.Check.Message = err.Error()
+			}
+			for _, r := range rows {
+				row := PortInfoRow{Name: r.Domain, Runtime: "Docker", ProcessManager: "TCP relay", Host: "0.0.0.0", Port: r.Port, ServiceName: fmt.Sprintf("%s:%d", r.Service, r.Target), Status: r.Status, Running: r.Status == "Active", CPU: "—", Memory: "—", Disk: "—"}
+				switch r.Status {
+				case "Active":
+					view.RunningCount++
+				case "Disabled":
+					view.StoppedCount++
+				default:
+					view.FailedCount++
+				}
+				view.Rows = append(view.Rows, row)
+			}
+		}
+	}
 	// Share a deadline across all host probes. Keep the assignments visible
 	// even when a slow helper prevents some measurements.
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -99,6 +127,7 @@ func (s *PortInfoService) View(ctx context.Context, portQuery string) PortInfoVi
 			view.UnknownCount++
 		}
 	}
+	sort.SliceStable(view.Rows, func(i, j int) bool { return view.Rows[i].Port < view.Rows[j].Port })
 	return view
 }
 

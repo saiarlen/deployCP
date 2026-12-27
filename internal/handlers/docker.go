@@ -12,6 +12,7 @@ import (
 	"deploycp/internal/jobs"
 	"deploycp/internal/models"
 	"deploycp/internal/repositories"
+	"deploycp/internal/services"
 	"deploycp/internal/utils"
 	"github.com/gofiber/fiber/v2"
 )
@@ -78,6 +79,19 @@ func (h *WebsiteHandler) DockerView(c *fiber.Ctx) error {
 	}
 	req := containers.Request{Action: c.Query("view", "status"), ID: site.ID}
 	switch req.Action {
+	case "relays":
+		if role != "admin" {
+			return fiber.ErrForbidden
+		}
+		rows, e := services.DockerRelays(ctx, site)
+		if e != nil {
+			return dockerFailure(c, e)
+		}
+		return c.JSON(rows)
+	case "sources":
+		if role != "admin" {
+			return fiber.ErrForbidden
+		}
 	case "status", "check", "storage":
 	case "history":
 		data, e := h.ops.DockerHistory(site.ID)
@@ -109,6 +123,9 @@ func (h *WebsiteHandler) DockerView(c *fiber.Ctx) error {
 		out.Pending = ""
 		out.Source = ""
 		out.Events = nil
+		for i := range out.Rows {
+			out.Rows[i].TCPPorts = nil
+		}
 	}
 	return c.JSON(out)
 }
@@ -123,7 +140,7 @@ func dockerOptions(c *fiber.Ctx) containers.Options {
 		return n
 	}
 	cpu, _ := strconv.ParseFloat(field("CPU"), 64)
-	return containers.Options{File: field("File"), Image: field("Image"), Primary: field("Primary"), Port: number("Port"), Env: field("Env"), Vars: field("Vars"), ClearEnv: field("ClearEnv") == "on", Path: field("Path"), Restart: field("Restart"), Optional: field("Optional"), Jobs: field("Jobs"), Storage: field("Storage"), Memory: number("Memory"), CPU: cpu, Pids: number("Pids"), Interval: number("Interval"), Timeout: number("Timeout"), Grace: number("Grace"), Failures: number("Failures"), Successes: number("Successes"), Recover: field("Recover") == "on"}
+	return containers.Options{Directory: field("Directory"), File: field("File"), Image: field("Image"), Primary: field("Primary"), Port: number("Port"), Env: field("Env"), Vars: field("Vars"), ClearEnv: field("ClearEnv") == "on", Path: field("Path"), Restart: field("Restart"), Optional: field("Optional"), Jobs: field("Jobs"), Storage: field("Storage"), Memory: number("Memory"), CPU: cpu, Pids: number("Pids"), Interval: number("Interval"), Timeout: number("Timeout"), Grace: number("Grace"), Failures: number("Failures"), Successes: number("Successes"), Recover: field("Recover") == "on"}
 }
 func (h *WebsiteHandler) DockerAction(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
@@ -178,6 +195,9 @@ func (h *WebsiteHandler) DockerAction(c *fiber.Ctx) error {
 		if e != nil {
 			return e
 		}
+		if admin && strings.HasPrefix(action, "relay-") {
+			return h.relayAction(c, site, action)
+		}
 		sites = append(sites, site)
 		switch action {
 		case "validate":
@@ -220,7 +240,7 @@ func (h *WebsiteHandler) DockerAction(c *fiber.Ctx) error {
 				jobs.Stage(ctx, fmt.Sprintf("%s %d", action, job.ID))
 			}
 			if _, e := h.service.Docker(ctx, site, job, t.actor, t.ip); e != nil {
-				if action == "install" {
+				if action == "install" || action == "validate" {
 					return e
 				}
 				failures = append(failures, fmt.Sprintf("#%d %s", job.ID, e))

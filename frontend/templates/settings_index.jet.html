@@ -790,7 +790,7 @@
           <div>
             <p class="port-info-kicker">Runtime port check</p>
             <h2>Port Info</h2>
-            <p>Check a new platform port against managed runtime assignments and live loopback availability.</p>
+            <p>Check runtime assignments, TCP relay reservations and live loopback availability.</p>
           </div>
           <span class="badge badge-neutral">Admin only</span>
         </div>
@@ -816,7 +816,7 @@
         <div class="port-info-summary-card col-span-2">
           <span>Total</span>
           <strong>{{ len(PortInfo.Rows) }}</strong>
-          <small>managed runtime ports</small>
+          <small>managed TCP ports</small>
         </div>
         <div class="port-info-summary-card">
           <span>Running</span>
@@ -852,6 +852,7 @@
         </div>
         <input class="field port-info-search" id="port-info-search" placeholder="Search platform, runtime, port">
       </div>
+      {{ if PortInfo.RelaysUnavailable }}<p role="alert">TCP relay reservations are unavailable. Refresh to retry.</p>{{ end }}
       <div class="port-info-list" id="port-info-list">
         {{ range _, row := PortInfo.Rows }}
         <article class="port-info-row" data-port-info="{{ row.Name }} {{ row.Runtime }} {{ row.ProcessManager }} {{ row.Host }} {{ row.Port }} {{ row.ServiceName }} {{ row.Status }}">
@@ -971,6 +972,21 @@
       {{ end }}
     </section>
 
+    {{ if RelayRulesUnavailable }}
+    <p class="text-sm mb-5" role="alert">Docker TCP relay reservations could not be loaded. Refresh before changing port rules.</p>
+    {{ end }}
+    {{ if RelayRules }}
+    <section class="surface p-5 sm:p-6 mb-5 docker-ui">
+      <h2 class="text-lg font-semibold">Docker TCP relays</h2>
+      <p class="settings-section-copy">Select the application to manage access. Disabled relays keep their ports reserved.</p>
+      {{ range _, relay := RelayRules }}
+      <div class="dc-row">
+        <div class="dc-bar"><a class="font-semibold" href="{{ relay.URL }}">{{ relay.Name }}</a><strong>{{ relay.Target }}</strong><span class="badge badge-neutral">{{ relay.Status }}</span></div>
+        <small>Configured sources · {{ relay.Sources }}</small>
+      </div>
+      {{ end }}
+    </section>
+    {{ end }}
     {{ if FirewallReport }}
     <section class="surface p-5 sm:p-6 mb-5">
       <h2 class="text-lg font-semibold">Host firewall</h2>

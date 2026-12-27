@@ -1,4 +1,4 @@
-# Docker hosting in DeployCP v1.3.0
+# Docker hosting in DeployCP v1.3.1
 
 Docker is optional on new and upgraded managed Linux installations. It is intended for a single server running applications you trust. All managed projects share one rootless Docker engine and its build cache. Use separate hosts for mutually untrusted workloads. Treat a Dockerfile, Compose commands, base images and build dependencies as code.
 
@@ -27,12 +27,20 @@ If the panel installer itself was interrupted, use its normal `--resume` procedu
 
 Choose **Platforms → Deploy New Platform → Docker**. Create a domain and site account. Upload source to `htdocs` through File Manager or Git, or use a public image. Source uploads do not activate a release. Configure DNS and certificates using the existing domain and SSL controls.
 
-Open **Docker → Source and configuration**. Choose one input.
+Open **Docker → Source and configuration**. Use **Project directory** to choose the folder containing the configuration file. Existing deployments keep their saved directory. Projects from earlier versions use `htdocs/`. A new site selects a single detected folder automatically. When several folders match, choose one explicitly, even if one is `htdocs/`. Use **Rescan folders** after uploading files.
+
+For example, if you uploaded `htdocs/apps/shop/compose.yaml`, select **htdocs/apps/shop** and leave **Source** on **Auto-detect**. A build path of `./api` then uses `htdocs/apps/shop/api/Dockerfile`. Only the selected folder is included in the Docker snapshot. Keep build contexts inside it. Rebuild and recovery use the saved snapshot.
+
+* Auto-detect prefers one Compose file over a Dockerfile in the same directory. If multiple Compose files exist, select one explicitly. Review the resolved file and HTTP target before deploying.
+* The scan looks up to 12 folders deep and skips hidden directories, `node_modules` and `vendor`. If needed, choose **Enter a path…** and enter a relative folder such as `apps/shop`. Use non-hidden names with letters, numbers, spaces, dots, underscores or hyphens. Paths are limited to 255 bytes. Symbolic links are rejected.
+* Switching folders keeps the same Docker project and named volumes. The form resets inherited service, port, health path, job, optional service, storage path and automatic recovery settings. Values you edited stay in the form. Review them and replace or clear saved panel variables. Create a separate site for an independent application.
+
+Choose one input.
 
 | Source | What to specify |
 | --- | --- |
-| Dockerfile | A root-level Dockerfile and one HTTP port. A single literal EXPOSE can supply the port. |
-| Compose | `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml`. Choose the file explicitly if more than one input exists. Name the HTTP service for a multi-service project. |
+| Dockerfile | A Dockerfile in the selected directory and one HTTP port. A single literal EXPOSE can supply the port. |
+| Compose | `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml`. Choose the file explicitly if multiple Compose files exist. Name the HTTP service for a multi-service project. |
 | Registry image | A public image reference and its HTTP port. Prefer an immutable digest. |
 
 The app must listen on its container network interface. For a single image or Dockerfile, use the persistent directory field to attach one named volume. For Compose, declare every persistent path, including image-defined volumes. For example, set the HTTP service to `web`, the container port to `80` and the health path to `/` for this example.
@@ -50,6 +58,8 @@ volumes:
 ```
 
 Compose support is intentionally restricted. Use local build directories containing a Dockerfile, literal values, simple commands, health checks, dependency conditions and short named-volume syntax. Host binds, privileged options, devices, extra published services, external volumes, custom networks, includes, aliases, substitutions outside service environment values and arbitrary host options are rejected. Use internal service names between containers. DeployCP assigns the public-facing service a loopback port and routes Nginx through a per-project systemd socket. It does not open a firewall port for the application. For WebSockets, save `websocket on;` in the site's Vhost directives and test an upgrade through Nginx.
+
+Remove a top-level `name:` field from your Compose file before validating. DeployCP assigns the Compose project name.
 
 Use up to 24 services and 32 volumes. Source snapshots support up to 1 GiB and fewer than 50,000 entries. Remove symlinks, hard links and special files. The snapshot excludes Git metadata, .env files, .ssh directories and common private key files. Check the source yourself for credentials in other files. Do not put secrets in build arguments, command strings or application logs.
 
@@ -84,7 +94,7 @@ Before validation, open **Source and configuration → Environment and storage**
 
 * Enter `DB_PASSWORD=` followed by a unique generated password in **Shared Compose variables**. DeployCP replaces `${NAME}` only in Compose environment values. A service receives only values it references. Names are case sensitive. Defaults, nested expressions and reading the host environment are unsupported.
 * In **Service overrides**, enter one literal value per line. For example, `web.LOG_LEVEL=info` affects only the web service. A bare `LOG_LEVEL=info` applies to the primary HTTP service. Overrides take precedence after substitution. Both fields together allow 16 KiB.
-* Empty fields reuse both active lists. Supplying either one replaces both lists. **Clear all saved panel variables** removes them from the next snapshot. Remove any required references first. The release stores values encrypted. The panel displays saved names only. The snapshot review lists the proposed names separately from the active configuration. Review all services and references before deploying a new snapshot with saved secrets.
+* Empty fields reuse both active lists only within the same project directory. Supplying either one replaces both lists. **Clear all saved panel variables** removes them from the next snapshot. Remove any required references first. The release stores values encrypted. The panel displays saved names only. The snapshot review lists the proposed names separately from the active configuration. Review all services and references before deploying a new snapshot with saved secrets.
 * The database image initializes a new volume on first start. Updating panel variables alone does not rotate a password on an existing volume. Coordinate credential changes in the database and application. For production, provision a separate least-privilege application login instead of sharing the initialization account used in this example.
 
 ## Manage a container database
@@ -97,6 +107,26 @@ Access requires website permission and the corresponding database tool policy in
 * Export SQL up to 256 MiB. Import trusted plain SQL files up to 3 MiB. Larger exports require a separate restore procedure. Back up first. Imports and queries can change data, and failure or timeout may leave partial changes. Verify the database before retrying.
 * Each operation checks the active release and runs the image's own client inside the verified service on its default loopback port. Use maintained images with a shell, the standard service account, and matching client and dump tools. PostgreSQL needs `psql` with `\restrict` support. Operations have a 90-second worker timeout. Reopen the tool after changing deployments.
 * Keep deployment backups in addition to logical exports. Protect downloaded SQL as sensitive data. Panel audit events record the operation, target and outcome. Database servers can have their own statement logs.
+
+## Allow specific clients through a TCP relay
+
+An administrator can open **Docker → Containers → TCP relays** on a managed Linux host. The service table lists TCP ports from the active Compose release and the container image. Services stay private until an administrator enables a relay. Keep secondary host port mappings out of Compose.
+
+1. Choose **Add relay** on a running service. For MySQL, select `db` and enter container port `3306`. An undeclared port must also accept a live connection from the container network.
+2. Choose a free external port such as `13306`. The dashboard checks runtime assignments, existing reservations, SSH, UFW and a host IPv4 bind. Use a port from 1024 through 65535 excluding the panel ports.
+3. Enter one to sixteen IPv4 addresses or networks as seen by the server. Separate them with commas or new lines. For example, `192.168.1.1/24` covers the whole `192.168.1.0/24` network. Private addresses require a routed private connection. The relay rejects an empty list and `/0`.
+4. Select **Enable relay**. Check **Settings → Port Info** and **Settings → Firewall**. If the server has a provider firewall, allow only the same sources there on TCP `13306`. Leave host port `3306` closed.
+5. Connect to the server's direct IP or DNS name on port `13306`. Use a dedicated database account and configure verified TLS on the database and client. The relay forwards TCP bytes and supplies no authentication or encryption. The service sees the relay as its peer.
+
+The host needs active UFW with a default incoming policy of deny or reject, systemd credentials, util-linux `nsenter` and the managed rootless engine. DeployCP refuses conflicting port rules. It writes one marked UFW rule per source and verifies the group before starting the listener. The listener independently filters original client IPs. A connector in the rootless engine network namespace verifies the active project and running container before sending data. Docker's normal HTTP gateway remains separate.
+
+Relays follow service restarts and redeployments within the same project directory. Switching to another folder or between a folder and a registry image disables the previous relays and removes their managed rules. The external ports stay reserved. Check the new service, target port and allowed clients before enabling a relay again. Validation checks TCP connectivity only. Use a database client to verify authentication and TLS.
+
+**Edit** changes the target port or source list and interrupts existing connections. If another administrator changes the relay, refresh and review the latest settings. If an active edit fails during setup, check its status and sources before enabling it again. To change the external port or service, create a new relay and remove the old one. **Disable** closes connections, withdraws managed rules and keeps the port reserved. **Remove** releases it. Disabling the platform disables its relays. Removing the deployment or purging the project removes them. Relay settings belong to the host and do not travel in project snapshots. Review them separately after a server restore.
+
+A suspended relay retries after a service restart or recreation. During automatic restarts, systemd retains the listening socket. A TCP handshake alone does not confirm that the database is ready. Test with a database client from an allowed address. Check the service, its TCP listener and the journal for `deploycp-relay-13306.service` if it stays suspended. If the dashboard reports a firewall mismatch or pending cleanup, review UFW first. DeployCP refuses to remove a changed or ambiguous marked rule. Retry removal from the owning application after resolving the conflict.
+
+Before production rollout, test an allowed client with a real query such as `SELECT 1` and check that an unlisted client cannot connect. Repeat after recreating the service and after a host reboot. Confirm that disabling closes a live session, that a stopped runtime still blocks its assigned port, and that unrelated firewall rules remain unchanged.
 
 ## Operate and monitor
 

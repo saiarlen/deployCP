@@ -28,6 +28,7 @@ const (
 )
 
 type Request struct {
+	Relay      *RelayRequest  `json:",omitempty"`
 	Docker     *DockerRequest `json:",omitempty"`
 	Data       *DataTarget    `json:",omitempty"`
 	LogName    string         `json:",omitempty"`
@@ -102,6 +103,12 @@ func singleComponent(target string) bool {
 	return false
 }
 func (r Request) validate() error {
+	if r.Relay != nil {
+		if r != (Request{Operation: r.Operation, Relay: r.Relay}) {
+			return denied
+		}
+		return r.Relay.validate(r.Operation)
+	}
 	if r.Docker != nil {
 		if r != (Request{Operation: "docker", Docker: r.Docker}) {
 			return denied
@@ -379,6 +386,9 @@ func execute(r Request, lock *os.File) response {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	if r.Relay != nil {
+		return r.Relay.apply(ctx, r.Operation)
+	}
 	if r.Docker != nil {
 		return r.Docker.apply(ctx, lock)
 	}

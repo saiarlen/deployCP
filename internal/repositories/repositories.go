@@ -478,6 +478,13 @@ type GoAppRepository struct {
 	secret string
 }
 
+// Port checks only need binding metadata, including stopped runtimes.
+func (r *GoAppRepository) PortAssignments(port int) ([]models.GoApp, error) {
+	var rows []models.GoApp
+	err := r.db.Select("id", "name", "host", "port").Where("app_runtime <> '' AND port = ?", port).Find(&rows).Error
+	return rows, err
+}
+
 func (r *GoAppRepository) List() ([]models.GoApp, error) {
 	var items []models.GoApp
 	err := r.db.Preload("EnvVars").Where("app_runtime <> ''").Order("id desc").Find(&items).Error

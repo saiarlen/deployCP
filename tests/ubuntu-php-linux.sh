@@ -5,10 +5,10 @@ set -euo pipefail
 grep -qx 'VERSION_ID="26.04"' /etc/os-release
 [[ ! -d /etc/php && ! -d /var/lib/mysql && -s /tmp/wordpress.deb ]]
 if command -v php; then exit 1; fi
-export DEPLOYCP_REAL_APT=1 DEPLOYCP_VERSION=v1.3.0
+export DEPLOYCP_REAL_APT=1 DEPLOYCP_VERSION=v1.3.1
 source tests/install-linux.sh standard
-[[ $(deploycp --version) == v1.3.0 ]]
-grep -qx APP_VERSION=v1.3.0 "$ENV_FILE"
+[[ $(deploycp --version) == v1.3.1 ]]
+grep -qx APP_VERSION=v1.3.1 "$ENV_FILE"
 php -r 'echo "PHP ",PHP_VERSION,PHP_EOL; exit(PHP_MAJOR_VERSION == 8 && PHP_MINOR_VERSION == 5 ? 0 : 1);'
 php-fpm8.5 -t
 grep -Fxq 'deploycp-managed-debian-v1 php 8.5' "$DATA_DIR/runtimes/php/8.5/.deploycp-origin"

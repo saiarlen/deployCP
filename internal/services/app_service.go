@@ -1593,7 +1593,7 @@ func (s *AppService) ensurePortAvailable(host string, port int, excludeID uint, 
 	if port < 1 || port > 65535 {
 		return fmt.Errorf("invalid port")
 	}
-	items, err := s.repo.List()
+	items, err := s.repo.PortAssignments(port)
 	if err != nil {
 		return err
 	}
@@ -1606,6 +1606,17 @@ func (s *AppService) ensurePortAvailable(host string, port int, excludeID uint, 
 		}
 		if appBindingsConflict(item.Host, item.Port, host, port) {
 			return fmt.Errorf("port %d is already used by platform %s", port, strings.TrimSpace(item.Name))
+		}
+	}
+	if s.cfg.App.Separated && !allowCurrentBinding {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		relays, err := readRelays(ctx, "relay-reservation", hostops.RelayRequest{Port: port})
+		if err != nil {
+			return err
+		}
+		if err = relayConflict(relays, port); err != nil {
+			return err
 		}
 	}
 	if allowCurrentBinding || s.cfg.Features.PlatformMode == "dryrun" {

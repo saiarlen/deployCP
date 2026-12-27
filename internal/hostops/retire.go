@@ -50,6 +50,11 @@ func (r Retire) apply(ctx context.Context, op string) response {
 		if op == "runtime-detach" && s.Runtime == nil {
 			return denied
 		}
+		if s.Kind == "docker" && op == "site-delete" {
+			if err := changeSiteRelays(ctx, s.SiteRef, true, ""); err != nil {
+				return err
+			}
+		}
 		return s.retire(ctx, op == "site-delete")
 	})
 	return response{Failed: err != nil}

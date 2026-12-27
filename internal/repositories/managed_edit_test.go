@@ -33,6 +33,13 @@ func TestManagedEditTransactions(t *testing.T) {
 	if err = apps.replaceEnvironment(db, site.ID, map[string]string{"PRESERVE": "yes"}); err != nil {
 		t.Fatal(err)
 	}
+	bindings, e := apps.PortAssignments(18080)
+	if e != nil || len(bindings) != 1 || bindings[0].ID != site.ID || bindings[0].Name != "original" || len(bindings[0].EnvVars) != 0 {
+		t.Fatal("runtime port assignment", e)
+	}
+	if other, e := apps.PortAssignments(18081); e != nil || len(other) != 0 {
+		t.Fatal("unrelated port assignment", e)
+	}
 	site.SiteUser = &models.SiteUser{ID: owner}
 	sites := &WebsiteRepository{db: db}
 	denied := errors.New("host rejected change")

@@ -9,8 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
+	"time"
 
 	"deploycp/internal/containers"
 	linuxscripts "deploycp/scripts/linux"
@@ -53,6 +57,9 @@ func (d DockerRequest) apply(ctx context.Context, stream *os.File) response {
 			return fail
 		}
 	}
+	if d.Job.Action == "sources" {
+		return dockerSources(ctx, site.Home(), siteCredentials(site))
+	}
 	u, e := user.Lookup(containers.Account)
 	if e != nil || u.HomeDir != containers.Home || u.Username != containers.Account {
 		return response{Failed: true, Output: "Enable rootless Docker hosting in Settings → Services first."}
@@ -94,8 +101,13 @@ func (d DockerRequest) apply(ctx context.Context, stream *os.File) response {
 			return fail
 		}
 		defer src.Close()
-		tar := command(ctx, "/usr/bin/tar", "--format=posix", "--exclude=.git", "--exclude=.env*", "--exclude=.ssh", "--exclude=*.pem", "--exclude=*.key", "-cf", "-", "-C", site.Home(), "htdocs")
-		tar.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(site.UID), Gid: uint32(site.GID), Groups: []uint32{}}}
+		fd, err := openSiteDir(site.Home(), filepath.Join("htdocs", d.Job.Options.Directory))
+		if err != nil {
+			return response{Failed: true, Output: "Project directory not found. Choose a folder inside htdocs without symbolic links."}
+		}
+		project := os.NewFile(uintptr(fd), "project")
+		defer project.Close()
+		tar := dockerArchive(ctx, project, siteCredentials(site))
 		stdout, e := tar.StdoutPipe()
 		if e != nil || tar.Start() != nil {
 			return fail
@@ -103,7 +115,7 @@ func (d DockerRequest) apply(ctx context.Context, stream *os.File) response {
 		n, copyErr := io.Copy(file, io.LimitReader(stdout, 1100<<20))
 		stdout.Close()
 		if tar.Wait() != nil || copyErr != nil || n >= 1100<<20 {
-			return response{Failed: true, Output: "Cannot safely snapshot htdocs. Check permissions, size and concurrent changes."}
+			return response{Failed: true, Output: "Cannot safely snapshot the project directory. Check permissions, size and concurrent changes."}
 		}
 		cmd.ExtraFiles = []*os.File{src}
 	}
@@ -128,6 +140,17 @@ func (d DockerRequest) apply(ctx context.Context, stream *os.File) response {
 			if e != nil || current.Kind != "docker" {
 				return denied
 			}
+			switch d.Job.Action {
+			case "deploy", "rollback", "restore", "resume", "remove", "purge":
+				keep := ""
+				if enabled {
+					keep = s.Options.RelayProject()
+				}
+				if err := changeSiteRelays(ctx, d.SiteRef, !enabled, keep); err != nil {
+					fail.Output = "Container action completed. Check TCP relay cleanup and UFW, then run Resume."
+					return err
+				}
+			}
 			if enabled && system(ctx, "enable", "--now", unit+".socket") != nil {
 				return denied
 			}
@@ -147,8 +170,59 @@ func (d DockerRequest) apply(ctx context.Context, stream *os.File) response {
 			return nil
 		})
 		if e != nil {
+			if fail.Output != "" {
+				return fail
+			}
 			return response{Failed: true, Output: "Container action completed. Verify the proxy socket and Nginx, then run Resume."}
 		}
 	}
 	return response{Output: output.buf.String()}
+}
+
+func siteCredentials(s siteRecord) *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(s.UID), Gid: uint32(s.GID), Groups: []uint32{}}}
+}
+
+// Discovery is advisory. Read names only, as the site user. Never pass a
+// partial result to the panel as if it were the only project on the site.
+func dockerSources(ctx context.Context, home string, cred *syscall.SysProcAttr) response {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	args := []string{"-P", "htdocs", "-maxdepth", "13", "-type", "d", "(", "-name", ".*", "-o", "-name", "node_modules", "-o", "-name", "vendor", ")", "-prune", "-o", "-type", "f", "("}
+	for i, name := range containers.Names {
+		if i != 0 {
+			args = append(args, "-o")
+		}
+		args = append(args, "-name", name)
+	}
+	find := command(ctx, "/usr/bin/find", append(args, ")", "-printf", "%P\\0")...)
+	find.Dir, find.SysProcAttr = home, cred
+	var output limited
+	find.Stdout = &output
+	if find.Run() != nil || output.buf.Len() >= maxOutput {
+		return response{Failed: true, Output: "Could not scan htdocs. Enter the project directory manually."}
+	}
+	var result containers.Summary
+	for name := range strings.SplitSeq(output.buf.String(), "\x00") {
+		dir, file := filepath.Split(name)
+		if !slices.Contains(containers.Names, file) || !containers.ValidDirectory(strings.TrimSuffix(dir, "/")) {
+			continue
+		}
+		if len(result.Sources) >= 128 {
+			return response{Failed: true, Output: "Too many Docker files. Enter the project directory manually."}
+		}
+		result.Sources = append(result.Sources, name)
+	}
+	slices.Sort(result.Sources)
+	b, _ := json.Marshal(result)
+	return response{Output: string(b)}
+}
+
+// GNU tar reads from the pinned directory as the site account. Keep the
+// existing htdocs/ archive contract so rebuilds use the frozen project root.
+func dockerArchive(ctx context.Context, dir *os.File, cred *syscall.SysProcAttr) *exec.Cmd {
+	tar := command(ctx, "/usr/bin/tar", "--format=posix", "--exclude=.git", "--exclude=.env*", "--exclude=.ssh", "--exclude=*.pem", "--exclude=*.key", "--transform=s,^\\.,htdocs,", "-cf", "-", "-C", "/proc/self/fd/3", ".")
+	tar.ExtraFiles = []*os.File{dir}
+	tar.SysProcAttr = cred
+	return tar
 }

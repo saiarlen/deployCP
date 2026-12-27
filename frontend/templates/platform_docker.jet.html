@@ -11,6 +11,29 @@
     </div>
     {{ end }}
     <div data-rows></div>
+    {{ if DockerRole == "admin" }}
+    <details data-relays hidden>
+      <summary>TCP relays <span data-relay-count></span></summary>
+      <p class="settings-section-copy">Allow specific clients to reach a container through a separate server port. Only the external port needs a firewall rule.</p>
+      <div data-relay-list></div>
+      <form data-relay-form hidden method="post" autocomplete="off">
+        <strong data-relay-title></strong>
+        <div class="dc-grid">
+          <label>Container port<input name="target" type="number" min="1" max="65535" list="relay-ports" required></label>
+          <datalist id="relay-ports"></datalist>
+          <label>External port<input name="port" type="number" min="1024" max="65535" required placeholder="13306"></label>
+        </div>
+        <output aria-live="polite" data-port-check></output>
+        <label class="mt-3">Allowed IPv4 addresses or CIDRs<textarea name="sources" required rows="2" maxlength="1024" spellcheck="false" placeholder="203.0.113.10, 192.168.1.0/24"></textarea></label>
+        <p class="settings-section-copy mt-2">Separate up to 16 sources with commas or new lines. A CIDR allows the entire network. DeployCP manages UFW for this relay. Configure authentication and TLS on the service.</p>
+        <div class="dc-bar">
+          <button class="btn btn-primary" type="submit">Enable relay</button>
+          <button class="btn btn-ghost" type="button" data-relay-cancel>Cancel</button>
+        </div>
+      </form>
+      <output data-relay-message aria-live="polite"></output>
+    </details>
+    {{ end }}
     <details><summary>Resource history · 24 hours</summary><div data-history></div></details>
   </section>
   {{ if DockerRole == "admin" }}
@@ -22,19 +45,28 @@
         <button class="btn btn-ghost" data-action="redeploy">Redeploy</button>
       </div>
     </div>
-    <details data-config><summary>Source and configuration</summary>
-      <p class="settings-section-copy">Upload trusted code to htdocs or use Git. Validation freezes the source. Changes to files after validation require a new snapshot. Remove credentials before uploading. The snapshot excludes .env files, .pem and .key files, .ssh and Git metadata.</p>
+    <details data-config hidden><summary>Source and configuration</summary>
+      <p class="settings-section-copy">Upload trusted code to htdocs or use Git. Validation freezes the selected folder. Revalidate after editing files. Remove secrets before uploading. The snapshot excludes .env files, .pem and .key files, .ssh and Git metadata.</p>
       <form data-plan method="post" autocomplete="off">
         <div class="dc-grid">
           <label>Source<select name="File"><option value="">Auto-detect</option><option>compose.yaml</option><option>compose.yml</option><option>docker-compose.yaml</option><option>docker-compose.yml</option><option>Dockerfile</option><option value="image">Registry image</option></select></label>
+          <label>Project directory<select name="Directory" aria-describedby="dc-detected"><option value="">htdocs/</option><option value="*">Enter a path…</option></select></label>
+          <label hidden>Path inside htdocs<input data-directory maxlength="255" placeholder="apps/shop" spellcheck="false" disabled></label>
           <label hidden>Public image<input name="Image" placeholder="nginx:alpine"></label>
+        </div>
+        <div class="dc-bar" data-discovery>
+          <span id="dc-detected" class="settings-section-copy" aria-live="polite"></span>
+          <button type="button" class="btn btn-ghost" data-rescan>Rescan folders</button>
+        </div>
+        <p class="settings-section-copy mt-3" data-compose-help>DeployCP assigns the Compose project name. Remove any top-level <code>name:</code> field before validating.</p>
+        <div class="dc-grid">
           <label>HTTP service<input name="Primary" placeholder="web for a single image"></label>
           <label>Container port · 0 for auto<input type="number" name="Port" value="0" min="0" max="65535" required></label>
           <label>Health path<input name="Path" placeholder="Default checks HTTP on /"></label>
         </div>
         <details><summary>Environment and storage</summary>
           <p class="settings-section-copy" data-env></p>
-          <p class="settings-section-copy">Leave both fields empty to keep the active values. Editing either replaces both lists. The combined limit is 16 KiB. Values are encrypted with the release and never shown here again.</p>
+          <p class="settings-section-copy">Leave both fields empty to keep active values in the same project directory. When switching directories, replace or clear saved values. Editing either replaces both lists. The combined limit is 16 KiB. Values are encrypted with the release and never shown here again.</p>
           <div class="dc-grid">
             <label>Service overrides<textarea name="Env" maxlength="16384" rows="4" autocomplete="off" spellcheck="false" placeholder="web.LOG_LEVEL=info&#10;worker.THREADS=4"></textarea>
               <small>Use service.KEY=value. A plain KEY applies to the HTTP service.</small></label>
@@ -63,6 +95,7 @@
         </details>
         <button type="submit" class="btn btn-primary mt-4">Validate snapshot</button>
       </form>
+      <output data-validation aria-live="polite"></output>
     </details>
     <div data-review hidden class="dc-bar"><span></span><button class="btn btn-primary" data-action="deploy">Deploy snapshot</button></div>
     <div data-revisions></div>

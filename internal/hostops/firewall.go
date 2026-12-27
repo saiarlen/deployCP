@@ -81,6 +81,22 @@ func firewallRun(ctx context.Context, bin string, args ...string) (string, error
 	return out.buf.String(), err
 }
 
+// Preserve the conservative legacy rule check, but a relay marker or a
+// longer relay port (e.g. 13306) must not claim an unrelated port (3306).
+func firewallPortMentioned(added, port string) bool {
+	n, _ := strconv.Atoi(port)
+	for line := range strings.Lines(added) {
+		if strings.Contains(line, " comment 'deploycp-relay-") {
+			if mentionsTCPPort(line, n) {
+				return true
+			}
+		} else if strings.Contains(line, port) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r FirewallRule) apply(ctx context.Context, op string) response {
 	const ufw = "/usr/sbin/ufw"
 	if r.validate(op) != nil {
@@ -114,6 +130,10 @@ func (r FirewallRule) apply(ctx context.Context, op string) response {
 		return response{Output: string(data)}
 	}
 	err := withRegistry(func() error {
+		port, _ := strconv.Atoi(r.Port)
+		if r.Protocol == "tcp" && relayReserved(port) {
+			return denied
+		}
 		added, err := firewallRun(ctx, ufw, "show", "added")
 		if err != nil || len(added) >= maxOutput {
 			return denied
@@ -131,13 +151,12 @@ func (r FirewallRule) apply(ctx context.Context, op string) response {
 				}
 				return nil
 			}
-			if strings.Contains(added, r.Port) {
+			if firewallPortMentioned(added, r.Port) {
 				return denied
 			}
 		}
 		// Never change a configured SSH port or any active TCP listener.
-		ssh, err := firewallRun(ctx, "/usr/sbin/sshd", "-T")
-		if err != nil || !strings.Contains(ssh, "port ") || strings.Contains("\n"+ssh, "\nport "+r.Port+"\n") {
+		if !safeSSHPort(ctx, r.Port) {
 			return denied
 		}
 		active, err := firewallRun(ctx, "/usr/bin/ss", "-H", "-lnt", "sport = :"+r.Port)
@@ -159,7 +178,7 @@ func (r FirewallRule) apply(ctx context.Context, op string) response {
 		}
 		// Refuse to adopt or change an existing rule, including operator rules.
 		_, recordErr := os.Lstat(file)
-		if !os.IsNotExist(recordErr) || strings.Contains(added, r.Port) {
+		if !os.IsNotExist(recordErr) || firewallPortMentioned(added, r.Port) {
 			return denied
 		}
 		if err = publish(file, record, 0600, 0); err != nil {

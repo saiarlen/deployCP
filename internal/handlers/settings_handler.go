@@ -252,6 +252,17 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	}
 
 	var firewallReport string
+	var relayRules []fiber.Map
+	var relayRulesUnavailable bool
+	if activeTab == "firewall" && h.base.Config.App.Separated {
+		rows, err := services.DockerRelays(c.Context(), nil)
+		relayRulesUnavailable = err != nil
+		if err == nil {
+			for _, r := range rows {
+				relayRules = append(relayRules, fiber.Map{"URL": utils.PlatformShowURLWithAnchor("website", r.ID, "docker"), "Name": r.Domain, "Target": fmt.Sprintf("%d → %s:%d", r.Port, r.Service, r.Target), "Status": r.Status, "Sources": strings.Join(r.Sources, ", ")})
+			}
+		}
+	}
 	lockedRules := map[uint]bool{}
 	if h.base.Config.App.Separated {
 		firewallRules = slices.DeleteFunc(firewallRules, services.ImportedFirewallRule)
@@ -337,6 +348,8 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		"SSHProtectionAvailable":   h.base.Config.App.Separated,
 		"FirewallRules":            firewallRules,
 		"FirewallReport":           firewallReport,
+		"RelayRules":               relayRules,
+		"RelayRulesUnavailable":    relayRulesUnavailable,
 		"LockedRules":              lockedRules,
 		"FirewallBackend":          firewallBackend,
 		"FirewallHostActive":       firewallHostActive,

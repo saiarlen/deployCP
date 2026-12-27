@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -96,6 +97,15 @@ func TestDockerAccessAndHistory(t *testing.T) {
 	request(admin, "GET", path, "", 403)
 	policy = services.InitialDatabaseAccess()
 	save()
+	for _, role := range []*http.Cookie{manager, viewer} {
+		request(role, "GET", "/websites/1/docker?view=relays", "", 403)
+		for _, action := range []string{"check", "add", "enable", "edit", "disable", "remove"} {
+			request(role, "POST", "/websites/1/docker", "action=relay-"+action+"&port=13306", 403)
+		}
+	}
+	request(admin, "GET", "/websites/3/docker?view=relays", "", 404)
+	request(admin, "POST", "/websites/1/docker", "action=relay-add&port=13306&target=3306&service=db&sources=0.0.0.0%2F0", 422)
+	request(admin, "POST", "/websites/1/docker", "action=relay-invalid&port=13306", 400)
 	request(manager, "GET", "/settings/docker", "", 403)
 	request(manager, "POST", "/settings/docker", "action=install&confirm=INSTALL", 403)
 	request(admin, "POST", "/settings/docker", "action=install", 400)
@@ -104,6 +114,12 @@ func TestDockerAccessAndHistory(t *testing.T) {
 	request(manager, "POST", "/platforms", "create_kind=docker", 403)
 	request(viewer, "GET", "/websites/2/docker?view=history", "", 403)
 	request(viewer, "GET", "/websites/1/docker?view=logs", "", 403)
+	request(viewer, "GET", "/websites/1/docker?view=sources", "", 403)
+	request(manager, "GET", "/websites/1/docker?view=sources", "", 403)
+	request(admin, "GET", "/websites/3/docker?view=sources", "", 404)
+	if data := request(admin, "POST", "/websites/1/docker", "action=validate&Directory=..%2Foutside", 422); !strings.Contains(data, "relative to htdocs") {
+		t.Fatal(data)
+	}
 	request(viewer, "POST", "/websites/1/docker", "action=start", 403)
 	request(manager, "POST", "/websites/1/docker", "action=stop&override=yes&service=db", 403)
 	request(manager, "POST", "/websites/1/docker", "action=deploy", 403)

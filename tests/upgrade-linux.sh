@@ -21,7 +21,7 @@ if [[ -x "$release/candidate" ]]; then
   mv "$release/candidate" "$release/deploycp"
   echo "Testing upgrade between different controller builds"
 fi
-export DEPLOYCP_VERSION=v1.3.0
+export DEPLOYCP_VERSION=v1.3.1
 sqlite3() { command sqlite3 -cmd '.timeout 10000' "$@"; }
 scratch=$(mktemp -d)
 old_tree=$(stat -c '%d:%i' "$CORE_DIR")
@@ -170,7 +170,7 @@ else
   page /profile
 fi
 cmp "$CORE_DIR/bin/deploycp" /usr/local/libexec/deploycp-transfer
-grep -qx APP_VERSION=v1.3.0 "$ENV_FILE"
+grep -qx APP_VERSION=v1.3.1 "$ENV_FILE"
 for action in prepare-update bootstrap-host verify-host; do
   if "$release/deploycp" "$action" >/tmp/unpacked-maintenance 2>&1; then exit 1; fi
   grep -Fq 'use the installed /opt/deploycp/bin/deploycp' /tmp/unpacked-maintenance
