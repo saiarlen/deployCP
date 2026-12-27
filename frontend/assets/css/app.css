@@ -313,6 +313,15 @@ body.light-theme .nav-icon-btn-active {
   justify-content: center;
 }
 .nav-user-avatar [data-lucide] { width: 0.875rem; height: 0.875rem; stroke-width: 2; }
+@media (max-width: 374px) {
+  .nav-user-btn:has(svg) { padding: 4px; }
+  .nav-user-btn:has(svg) > span:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
 
 .nav-dropdown {
   position: absolute;
@@ -875,6 +884,7 @@ body.light-theme .settings-tab-active { color: var(--primary-dark); }
 .settings-user-summary::-webkit-details-marker { display: none; }
 .settings-user-meta {
   min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -913,7 +923,7 @@ body.light-theme .settings-tab-active { color: var(--primary-dark); }
   justify-content: space-between;
 }
 .settings-user-platforms-wrap {
-  position: relative;
+  min-width: 0;
 }
 .settings-msd-toggle::after {
   content: "▾";
@@ -922,9 +932,6 @@ body.light-theme .settings-tab-active { color: var(--primary-dark); }
 }
 .settings-msd-menu {
   margin-top: var(--space-2);
-  position: absolute;
-  inset-inline: 0;
-  z-index: 30;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-card);
@@ -935,7 +942,7 @@ body.light-theme .settings-tab-active { color: var(--primary-dark); }
   margin-bottom: var(--space-2);
 }
 .settings-msd-options {
-  max-height: 14rem;
+  max-height: 15rem;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -943,6 +950,7 @@ body.light-theme .settings-tab-active { color: var(--primary-dark); }
 }
 .settings-msd-option {
   display: flex;
+  overflow-wrap: anywhere;
   align-items: flex-start;
   gap: var(--space-2);
   padding: 6px 8px;
@@ -954,6 +962,7 @@ body.light-theme .settings-tab-active { color: var(--primary-dark); }
   background: var(--bg-hover);
 }
 .settings-msd-option input {
+  flex-shrink: 0;
   margin-top: 2px;
 }
 .settings-split-actions {
@@ -4296,7 +4305,7 @@ body.light-theme .sa-card-action:hover .sa-card-action-icon {
 }
 .port-info-runtime-metrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(6.25rem, 1fr);
   gap: var(--space-2);
 }
 .port-info-runtime-metrics div {
@@ -4359,7 +4368,6 @@ body.light-theme .sa-card-action:hover .sa-card-action-icon {
     align-items: start;
   }
   .port-info-runtime-metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
     width: 100%;
   }
   .port-info-pagination > div {

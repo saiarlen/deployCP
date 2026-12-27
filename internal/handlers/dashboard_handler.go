@@ -21,7 +21,7 @@ func NewDashboardHandler(cfg *config.Config, sessions *middleware.SessionManager
 }
 
 func (h *DashboardHandler) Index(c *fiber.Ctx) error {
-	metrics, err := h.dashboard.Build()
+	metrics, err := h.dashboard.Build(c.Context())
 	if err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	}

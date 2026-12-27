@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"deploycp/internal/config"
 	"deploycp/internal/models"
+	"deploycp/internal/platform"
 	"deploycp/internal/platform/dryrun"
 	"deploycp/internal/repositories"
 	"gorm.io/driver/sqlite"
@@ -128,5 +130,82 @@ func TestSharedServiceDependencies(t *testing.T) {
 	state, _ := adapter.Services().Status(ctx, "mariadb")
 	if !state.Active {
 		t.Fatal("service stopped after failed lookup")
+	}
+}
+
+type inventoryAdapter struct {
+	platform.Adapter
+	platform.ServiceManager
+	probes []string
+}
+
+func (a *inventoryAdapter) Services() platform.ServiceManager { return a }
+
+func (a *inventoryAdapter) Status(ctx context.Context, name string) (platform.ServiceStatus, error) {
+	a.probes = append(a.probes, name)
+	if name == "proftpd" {
+		return platform.ServiceStatus{LoadState: "not-found"}, nil
+	}
+	return a.ServiceManager.Status(ctx, name)
+}
+
+func TestDashboardServiceInventory(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AutoMigrate(&models.ManagedService{}, &models.Setting{}, &models.Website{}, &models.SiteUser{},
+		&models.DatabaseConnection{}, &models.RedisConnection{}, &models.FTPUser{}, &models.CronJob{}, &models.VarnishConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	cfg.App.Separated = true
+	cfg.Features.PlatformMode = "dryrun"
+	repos := repositories.New(db, "test-secret")
+	base := dryrun.New(cfg)
+	adapter := &inventoryAdapter{Adapter: base, ServiceManager: base.Services()}
+	svc := NewServiceService(cfg, repos.Services, repos.Settings, adapter, nil, nil)
+	dashboard := NewDashboardService(repos, svc)
+	dashboard.rememberPublicIP("192.0.2.1")
+	check := func() int {
+		t.Helper()
+		items, err := svc.ListSystem(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			if item.Record.Name == "proftpd" {
+				t.Fatal("missing optional unit counted")
+			}
+		}
+		adapter.probes = nil
+		m, err := dashboard.Build(t.Context())
+		if len(adapter.probes) != 3 {
+			t.Fatalf("unexpected dashboard status probes: %v", adapter.probes)
+		}
+		if err != nil || m.ServicesUnavailable || m.ServicesCount != len(items) || len(items) < 5 {
+			t.Fatalf("dashboard %d vs settings %d: %v", m.ServicesCount, len(items), err)
+		}
+		return len(items)
+	}
+	n := check()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if m, _ := dashboard.Build(ctx); !m.ServicesUnavailable {
+		t.Fatal("canceled inventory presented as a count")
+	}
+	for _, row := range []any{&models.ManagedService{Name: "nginx.service", Type: "web"}, &models.ManagedService{Name: "deploycp-app-example", Type: "app"}, &models.RedisConnection{Host: "localhost", Port: 6381}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := check(); got != n+1 {
+		t.Fatalf("only dedicated Redis should increase inventory: %d to %d", n, got)
+	}
+	if err := db.Migrator().DropTable(&models.ManagedService{}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := dashboard.Build(t.Context()); !m.ServicesUnavailable {
+		t.Fatal("inventory error presented as zero services")
 	}
 }

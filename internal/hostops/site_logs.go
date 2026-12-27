@@ -68,6 +68,9 @@ func (r Request) siteLog(ctx context.Context) response {
 	if r.Operation == "site-custom-log" || r.Operation == "site-custom-logs" {
 		return customLogs(s.Home()+"/logs", s.UID, r.LogName, r.Lines)
 	}
+	if r.Operation == "site-runtime-size" {
+		return s.runtimeSize(ctx)
+	}
 	if r.Operation == "site-runtime-info" {
 		info, e := s.runtimeInfo()
 		if e != nil {

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"math"
@@ -23,26 +24,27 @@ import (
 )
 
 type DashboardMetrics struct {
-	WebsitesCount   int64
-	AppsCount       int64
-	ServicesCount   int64
-	DatabasesCount  int64
-	RedisCount      int64
-	SiteUsersCount  int64
-	OperatingSystem string
-	Hostname        string
-	PublicIPv4      string
-	Size            string
-	SizeCPU         string
-	SizeRAM         string
-	SizeDisk        string
-	DiskTotal       string
-	DiskAvailable   string
-	CPUUsage        float64
-	MemoryUsedPct   float64
-	DiskUsedPct     float64
-	Load1           float64
-	Uptime          string
+	WebsitesCount       int64
+	AppsCount           int64
+	ServicesCount       int
+	ServicesUnavailable bool
+	DatabasesCount      int64
+	RedisCount          int64
+	SiteUsersCount      int64
+	OperatingSystem     string
+	Hostname            string
+	PublicIPv4          string
+	Size                string
+	SizeCPU             string
+	SizeRAM             string
+	SizeDisk            string
+	DiskTotal           string
+	DiskAvailable       string
+	CPUUsage            float64
+	MemoryUsedPct       float64
+	DiskUsedPct         float64
+	Load1               float64
+	Uptime              string
 }
 
 type DashboardLiveMetrics struct {
@@ -71,11 +73,12 @@ type DashboardHistoryPoint struct {
 }
 
 type DashboardService struct {
-	repos *repositories.Repositories
-	once  sync.Once
-	stop  chan struct{}
-	done  chan struct{}
-	mu    sync.Mutex
+	services *ServiceService
+	repos    *repositories.Repositories
+	once     sync.Once
+	stop     chan struct{}
+	done     chan struct{}
+	mu       sync.Mutex
 
 	sampleMu  sync.Mutex
 	sampledAt time.Time
@@ -91,8 +94,8 @@ type DashboardService struct {
 	lastPublicIPCheckAt time.Time
 }
 
-func NewDashboardService(repos *repositories.Repositories) *DashboardService {
-	return &DashboardService{repos: repos, stop: make(chan struct{}), done: make(chan struct{})}
+func NewDashboardService(repos *repositories.Repositories, services *ServiceService) *DashboardService {
+	return &DashboardService{repos: repos, services: services, stop: make(chan struct{}), done: make(chan struct{})}
 }
 
 func (s *DashboardService) StartCollector() {
@@ -101,10 +104,14 @@ func (s *DashboardService) StartCollector() {
 	})
 }
 
-func (s *DashboardService) Build() (DashboardMetrics, error) {
+func (s *DashboardService) Build(ctx context.Context) (DashboardMetrics, error) {
 	websites, _ := s.repos.Websites.Count()
 	apps, _ := s.repos.GoApps.Count()
-	svc, _ := s.repos.Services.Count()
+	// A slow host helper must not hold the dashboard open for a full
+	// socket timeout per optional unit.
+	inventoryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	inventory, inventoryErr := s.services.systemInventory(inventoryCtx, false)
+	cancel()
 	db, _ := s.repos.Databases.Count()
 	redis, _ := s.repos.Redis.Count()
 	siteUsers, _ := s.repos.SiteUsers.Count()
@@ -153,26 +160,27 @@ func (s *DashboardService) Build() (DashboardMetrics, error) {
 	}
 
 	return DashboardMetrics{
-		WebsitesCount:   websites,
-		AppsCount:       apps,
-		ServicesCount:   svc,
-		DatabasesCount:  db,
-		RedisCount:      redis,
-		SiteUsersCount:  siteUsers,
-		OperatingSystem: osName,
-		Hostname:        hostname,
-		PublicIPv4:      s.resolvePublicIPv4(),
-		Size:            size,
-		SizeCPU:         sizeCPU,
-		SizeRAM:         sizeRAM,
-		SizeDisk:        sizeDisk,
-		DiskTotal:       humanBytes(diskTotal),
-		DiskAvailable:   humanBytes(diskFree),
-		CPUUsage:        cpuUsage,
-		MemoryUsedPct:   memoryPct,
-		DiskUsedPct:     diskPct,
-		Load1:           load1,
-		Uptime:          uptime,
+		WebsitesCount:       websites,
+		AppsCount:           apps,
+		ServicesCount:       len(inventory),
+		ServicesUnavailable: inventoryErr != nil,
+		DatabasesCount:      db,
+		RedisCount:          redis,
+		SiteUsersCount:      siteUsers,
+		OperatingSystem:     osName,
+		Hostname:            hostname,
+		PublicIPv4:          s.resolvePublicIPv4(),
+		Size:                size,
+		SizeCPU:             sizeCPU,
+		SizeRAM:             sizeRAM,
+		SizeDisk:            sizeDisk,
+		DiskTotal:           humanBytes(diskTotal),
+		DiskAvailable:       humanBytes(diskFree),
+		CPUUsage:            cpuUsage,
+		MemoryUsedPct:       memoryPct,
+		DiskUsedPct:         diskPct,
+		Load1:               load1,
+		Uptime:              uptime,
 	}, nil
 }
 

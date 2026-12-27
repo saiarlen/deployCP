@@ -602,6 +602,43 @@ async function check(browser, width) {
       }
       await edit.locator('..').locator('button').evaluate(el=>el.click());
       assert.equal((await edit.inputValue()).length,24);
+      for (const form of [page.locator('[data-user-form]').first(), page.locator('form[id^="user-update"]').first()]) {
+        if (!await form.isVisible()) await page.locator('.settings-user-card summary').first().click();
+        await form.evaluate(el => el.addEventListener('submit', event => {
+          event.preventDefault();
+          el.dataset.submitted = 'yes';
+        }));
+        await form.locator('[data-role-select]').selectOption('user');
+        const toggle = form.locator('[data-msd-toggle]');
+        await toggle.click();
+        assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+        const options = form.locator('[data-msd-label]:visible');
+        const count = await options.count();
+        assert(count >= 4);
+        const last = form.locator('[data-msd-check]').last();
+        await last.check({timeout:3000});
+        const search = form.locator('[data-msd-search]');
+        await search.fill(' PHP.TEST ');
+        await search.press('Enter');
+        assert.equal(await form.getAttribute('data-submitted'),null);
+        assert.equal(await options.count(),1);
+        assert.match(await options.innerText(),/php\.test/);
+        await search.fill('no-matching-platform');
+        assert.equal(await options.count(),0);
+        await search.press('Escape');
+        assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+        assert(await toggle.evaluate(el => el === document.activeElement));
+        await toggle.click();
+        assert.equal(await search.inputValue(),'');
+        assert.equal(await options.count(),count);
+        assert(await last.isChecked());
+        await toggle.scrollIntoViewIfNeeded();
+        await page.screenshot({path:path.join(fixtures,'picker-'+(await form.getAttribute('id') || 'create')+'-'+width+'.png'),animations:'disabled'});
+        await toggle.click();
+        assert.deepEqual(await form.evaluate(el => new FormData(el).getAll('platform_ids')), [await last.inputValue()]);
+        await form.locator('[data-role-select]').selectOption('site_manager');
+        assert.deepEqual(await form.evaluate(el => new FormData(el).getAll('platform_ids')), []);
+      }
     }
     if (view === "events") {
       assert.equal(await page.locator('a[href^="/settings/panel-logs/"]').count(),2);
@@ -610,6 +647,9 @@ async function check(browser, width) {
     if (view === "ports") {
       assert.equal(await page.locator('.port-info-check input[name=port]').getAttribute('min'),'1024');
       assert.equal(await page.locator('.port-info-summary-card').count(),5);
+      const disks = page.locator('.port-info-runtime-metrics div:last-child strong');
+      assert.deepEqual(await disks.allTextContents(),Array(3).fill('Unavailable'));
+      assert(await disks.evaluateAll(items => items.every(el => el.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)))));
     }
     if (view === "firewall") {
       const draft = page.locator('form[id^="firewall-update-form"]');

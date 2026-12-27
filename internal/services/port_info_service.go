@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -18,12 +16,11 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 
 	"deploycp/internal/config"
+	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
 	"deploycp/internal/repositories"
 )
-
-const portInfoMaxWalkEntries = 50000
 
 type PortInfoService struct {
 	cfg     *config.Config
@@ -84,6 +81,10 @@ func (s *PortInfoService) View(ctx context.Context, portQuery string) PortInfoVi
 		return apps[i].Port < apps[j].Port
 	})
 	view := PortInfoView{Check: s.checkPort(ctx, portQuery, apps)}
+	// Share a deadline across all host probes. Keep the assignments visible
+	// even when a slow helper prevents some measurements.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	for _, app := range apps {
 		row := s.row(ctx, app)
 		view.Rows = append(view.Rows, row)
@@ -127,7 +128,7 @@ func (s *PortInfoService) row(ctx context.Context, app models.GoApp) PortInfoRow
 		Status:         "Unknown",
 		CPU:            "-",
 		Memory:         "-",
-		Disk:           "-",
+		Disk:           "Unavailable",
 	}
 	if row.ProcessManager == "" {
 		row.ProcessManager = "systemd"
@@ -137,6 +138,9 @@ func (s *PortInfoService) row(ctx context.Context, app models.GoApp) PortInfoRow
 	}
 	if row.Name == "" {
 		row.Name = row.ServiceName
+	}
+	if ctx.Err() != nil {
+		return row
 	}
 	if s.adapter != nil && row.ServiceName != "" {
 		if status, err := s.adapter.Services().Status(ctx, row.ServiceName); err == nil {
@@ -153,12 +157,12 @@ func (s *PortInfoService) row(ctx context.Context, app models.GoApp) PortInfoRow
 		row.CPU = "0.0%"
 		row.Memory = "0 B"
 	}
-	if row.WorkingDir != "" {
-		size, capped, err := dirSize(row.WorkingDir, portInfoMaxWalkEntries)
+	if row.WorkingDir != "" && ctx.Err() == nil {
+		size, err := hostops.RuntimeDiskUsage(ctx, app.ID, row.WorkingDir, s.cfg != nil && s.cfg.App.Separated)
 		if err == nil {
-			row.Disk = humanSize(size)
-			if capped {
-				row.Disk = ">" + row.Disk
+			row.Disk = humanSize(size.Bytes)
+			if size.Capped {
+				row.Disk = "≥" + row.Disk
 			}
 		}
 	}
@@ -214,7 +218,7 @@ func (s *PortInfoService) serviceMainPID(ctx context.Context, serviceName string
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(cmdCtx, binary, "show", serviceName, "--property=MainPID").CombinedOutput()
+	out, err := exec.CommandContext(cmdCtx, binary, "show", "--property=MainPID", "--", serviceName).CombinedOutput()
 	if err != nil {
 		return 0
 	}
@@ -282,38 +286,6 @@ func processAverageCPU(ctx context.Context, proc *process.Process) float64 {
 		numCPU = 1
 	}
 	return ((times.User + times.System) / elapsed) / float64(numCPU) * 100
-}
-
-func dirSize(root string, maxEntries int) (uint64, bool, error) {
-	root = strings.TrimSpace(root)
-	if root == "" {
-		return 0, false, fmt.Errorf("empty path")
-	}
-	entries := 0
-	total := uint64(0)
-	capped := false
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		entries++
-		if maxEntries > 0 && entries > maxEntries {
-			capped = true
-			return filepath.SkipAll
-		}
-		if d.IsDir() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		if info.Mode().IsRegular() && info.Size() > 0 {
-			total += uint64(info.Size())
-		}
-		return nil
-	})
-	return total, capped, err
 }
 
 func humanSize(v uint64) string {

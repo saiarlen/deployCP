@@ -100,6 +100,11 @@ func (r Request) validate() error {
 			return denied
 		}
 		switch r.Operation {
+		case "site-runtime-size":
+			if r.Lines != 1 {
+				return denied
+			}
+			return nil
 		case "site-custom-log":
 			if customLogName.MatchString(r.LogName) {
 				return nil

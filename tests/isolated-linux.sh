@@ -66,7 +66,7 @@ docker exec -w /lab "$trial" bash -ec '
   go build -o /tmp/channel ./cmd/release-channel
   go build -ldflags="-s -w" -o /tmp/deploycp .
   CGO_ENABLED=0 go build -ldflags="-s -w" -o /tmp/deploycp-ingress ./cmd/ingress
-  [[ $(/tmp/deploycp --version) == "v1.2.8" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
+  [[ $(/tmp/deploycp --version) == "v1.2.9" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
   /tmp/deploycp --self-test
   /tmp/deploycp-ingress --self-test
 '

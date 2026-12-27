@@ -19,7 +19,7 @@
       <div class="dashboard-stats-seg">
         <span class="dashboard-stats-icon" aria-hidden="true"><i data-lucide="server"></i></span>
         <div class="dashboard-stats-seg-body">
-          <strong class="dashboard-stats-seg-value">{{ Metrics.ServicesCount }}</strong>
+          <strong class="dashboard-stats-seg-value">{{ if Metrics.ServicesUnavailable }}—{{ else }}{{ Metrics.ServicesCount }}{{ end }}</strong>
           <span class="dashboard-stats-seg-label">Services</span>
         </div>
       </div>

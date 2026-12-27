@@ -7,7 +7,7 @@ import (
 )
 
 func TestConcurrentDashboardSampling(t *testing.T) {
-	s := NewDashboardService(nil)
+	s := NewDashboardService(nil, nil)
 	var wg sync.WaitGroup
 	points := make([]DashboardLiveMetrics, 12)
 	for i := range points {
@@ -42,7 +42,7 @@ func TestConcurrentDashboardSampling(t *testing.T) {
 }
 
 func BenchmarkDashboardCachedLive(b *testing.B) {
-	s := NewDashboardService(nil)
+	s := NewDashboardService(nil, nil)
 	if _, err := s.Live(); err != nil {
 		b.Fatal(err)
 	}

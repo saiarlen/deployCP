@@ -107,6 +107,19 @@ func cacheService(cache models.RedisConnection) models.ManagedService {
 }
 
 func (s *ServiceService) ListSystem(ctx context.Context) ([]ServiceEntry, error) {
+	out, err := s.systemInventory(ctx, true)
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i].Record.Name) < strings.ToLower(out[j].Record.Name)
+	})
+	return out, err
+}
+
+// The dashboard only needs membership. Only untracked optional units need
+// a status lookup to decide whether they belong in the inventory.
+func (s *ServiceService) systemInventory(ctx context.Context, details bool) ([]ServiceEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	tracked, err := s.repo.List()
 	if err != nil {
 		return nil, err
@@ -139,6 +152,11 @@ func (s *ServiceService) ListSystem(ctx context.Context) ([]ServiceEntry, error)
 	}
 	out := make([]ServiceEntry, 0, len(byName))
 	for name, record := range byName {
+		optional := record.ID == 0 && (name == "proftpd" || name == "fail2ban" || name == "cron" || name == "crond")
+		if !details && !optional {
+			out = append(out, ServiceEntry{Record: record})
+			continue
+		}
 		entry := ServiceEntry{Record: record, Ref: name, CategoryLabel: s.categoryTitle(record.Type), Dedicated: hostops.RedisUnitID(name) != 0}
 		if record.ID > 0 {
 			entry.Ref = strconv.FormatUint(uint64(record.ID), 10)
@@ -150,6 +168,9 @@ func (s *ServiceService) ListSystem(ctx context.Context) ([]ServiceEntry, error)
 		}
 		target := s.resolvedServiceName(ctx, name)
 		status, err := s.adapter.Services().Status(ctx, target)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		entry.Status = status
 		if s.cfg.App.Separated && err != nil {
 			entry.Problem = "Status unavailable. Check the unit and host approval."
@@ -161,7 +182,7 @@ func (s *ServiceService) ListSystem(ctx context.Context) ([]ServiceEntry, error)
 		} else {
 			entry.Installed = s.installedState(ctx, name)
 		}
-		if record.ID == 0 && entry.Problem == "" && !entry.Installed && (name == "proftpd" || name == "fail2ban" || name == "cron" || name == "crond") {
+		if optional && entry.Problem == "" && !entry.Installed {
 			continue
 		}
 		if entry.Dedicated && !entry.Installed {
@@ -169,7 +190,7 @@ func (s *ServiceService) ListSystem(ctx context.Context) ([]ServiceEntry, error)
 		}
 		entry.State = serviceEntryState(status, entry.Installed)
 		entry.CanToggle = !s.cfg.App.Separated || s.cfg.Features.PlatformMode == "dryrun" || status.UnitFileState == "enabled" || status.UnitFileState == "disabled"
-		if s.cfg.App.Separated && entry.Installed && entry.Problem == "" {
+		if details && s.cfg.App.Separated && entry.Installed && entry.Problem == "" {
 			entry.Protected, err = s.serviceDependency(strings.TrimSuffix(target, ".service"))
 			if err != nil {
 				entry.Protected = "dependencies could not be checked"
@@ -177,9 +198,6 @@ func (s *ServiceService) ListSystem(ctx context.Context) ([]ServiceEntry, error)
 		}
 		out = append(out, entry)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return strings.ToLower(out[i].Record.Name) < strings.ToLower(out[j].Record.Name)
-	})
 	return out, nil
 }
 

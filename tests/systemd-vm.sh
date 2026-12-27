@@ -1610,6 +1610,11 @@ h.HTTPServer(("127.0.0.1",int(os.environ["PORT"])),h.SimpleHTTPRequestHandler).s
     [[ $(curl -fsS -H "Host: $kind.test" http://127.0.0.1/) == "$kind" ]]
     echo "PASS $kind runtime with managed interpreter and site UID"
   done
+  page '/settings?tab=ports'
+  for port in 19003 19005 19006; do
+    sed -n "/127\.0\.0\.1:$port</,/<\\/article>/p" /tmp/page | grep -E '<span>Disk</span><strong>[1-9]' >/dev/null
+  done
+  echo 'PASS nonzero binary, Node and Python working directory sizes through the panel'
   check_virtual_ftp
 }
 

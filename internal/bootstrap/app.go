@@ -160,10 +160,6 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 		return nil, err
 	}
 
-	dashboardService := services.NewDashboardService(repos)
-	if serve {
-		dashboardService.StartCollector()
-	}
 	runtimeService := services.NewRuntimeService(cfg, runner, auditService)
 	firewallService := services.NewFirewallService(cfg, runner, auditService)
 	cronService := services.NewCronService(cfg, runner, auditService)
@@ -201,6 +197,10 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 	appService := services.NewAppService(cfg, repos.GoApps, repos.Services, websiteService, platformAdapter, auditService, runtimeService)
 	siteUserService := services.NewSiteUserService(cfg, repos.SiteUsers, platformAdapter, auditService)
 	serviceService := services.NewServiceService(cfg, repos.Services, repos.Settings, platformAdapter, auditService, packageService)
+	dashboardService := services.NewDashboardService(repos, serviceService)
+	if serve {
+		dashboardService.StartCollector()
+	}
 	settingsService := services.NewSettingsService(cfg, repos.Settings, repos.UserPrefs, auditService)
 	if cfg.App.Separated {
 		name, _ := settingsService.Get("panel_custom_domain")

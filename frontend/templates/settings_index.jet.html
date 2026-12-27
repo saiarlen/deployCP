@@ -331,9 +331,9 @@
         </label>
         <div class="block text-sm font-medium settings-user-platforms-wrap hidden" data-msd data-selected="">
           <span>Allowed Platforms *</span>
-          <button type="button" class="field mt-2 settings-msd-toggle" data-msd-toggle>Choose Platforms</button>
+          <button type="button" class="field mt-2 settings-msd-toggle" data-msd-toggle aria-expanded="false">Choose Platforms</button>
           <div class="settings-msd-menu hidden" data-msd-menu>
-            <input class="field settings-msd-search" type="text" placeholder="Search platforms..." data-msd-search>
+            <input class="field settings-msd-search" type="text" placeholder="Search platforms..." aria-label="Search platforms" data-msd-search>
             <div class="settings-msd-options">
               {{ range _, p := PlatformOptions }}
               <label class="settings-msd-option" data-msd-label="{{ p.Label }}">
@@ -407,9 +407,9 @@
             </label>
             <div class="block text-sm font-medium settings-user-platforms-wrap {{ if u.Role != "user" }}hidden{{ end }}" data-msd data-selected="{{ u.PlatformCSV }}">
               <span>Allowed Platforms *</span>
-              <button type="button" class="field mt-2 settings-msd-toggle" data-msd-toggle>Choose Platforms</button>
+              <button type="button" class="field mt-2 settings-msd-toggle" data-msd-toggle aria-expanded="false">Choose Platforms</button>
               <div class="settings-msd-menu hidden" data-msd-menu>
-                <input class="field settings-msd-search" type="text" placeholder="Search platforms..." data-msd-search>
+                <input class="field settings-msd-search" type="text" placeholder="Search platforms..." aria-label="Search platforms" data-msd-search>
                 <div class="settings-msd-options">
                   {{ range _, p := PlatformOptions }}
                   <label class="settings-msd-option" data-msd-label="{{ p.Label }}">
@@ -1217,7 +1217,8 @@ $(function () {
     var count = $checks.filter(':checked').length;
     var $toggle = $wrap.find('[data-msd-toggle]');
     if ($toggle.length) {
-      $toggle.text(count > 0 ? (count + ' platform' + (count > 1 ? 's selected' : ' selected')) : 'Choose Platforms');
+      $toggle.text(count > 0 ? count + (count > 1 ? ' platforms selected' : ' platform selected') : 'Choose Platforms');
+      $toggle.attr('aria-label', 'Allowed Platforms, ' + $toggle.text());
     }
   }
 
@@ -1259,6 +1260,11 @@ $(function () {
     updatePlatformPickerSummary($wrap);
   }
 
+  function closePlatformPicker() {
+    $('[data-msd-toggle][aria-expanded="true"]').attr('aria-expanded', 'false')
+      .closest('[data-msd]').find('[data-msd-menu]').addClass('hidden');
+  }
+
   function syncUserRolePlatforms($scope) {
     var $role = $scope.find('[data-role-select]').first();
     if (!$role.length) return;
@@ -1284,23 +1290,34 @@ $(function () {
 
   $(document).on('change', 'input[name="panel_basic_auth_enabled"]', syncSecurityConditionalRules);
   $(document).on('change', '[data-role-select]', function () {
+    closePlatformPicker();
     syncUserRolePlatforms($(this).closest('form'));
   });
   $(document).on('click', '[data-msd-toggle]', function (e) {
     e.preventDefault();
     var $wrap = $(this).closest('[data-msd]');
     if ($wrap.hasClass('hidden')) return;
-    var $menu = $wrap.find('[data-msd-menu]').first();
-    $('[data-msd-menu]').not($menu).addClass('hidden');
-    $menu.toggleClass('hidden');
-    if (!$menu.hasClass('hidden')) {
-      $wrap.find('[data-msd-search]').first().trigger('focus');
+    var wasOpen = $(this).attr('aria-expanded') === 'true';
+    closePlatformPicker();
+    if (wasOpen) return;
+    $(this).attr('aria-expanded', 'true');
+    $wrap.find('[data-msd-menu]').removeClass('hidden');
+    $wrap.find('[data-msd-search]').val('').trigger('input').trigger('focus');
+  });
+  $(document).on('keydown', '[data-msd-menu]', function (e) {
+    if (e.originalEvent && e.originalEvent.isComposing) return;
+    // Enter in the filter must never submit the account form.
+    if (e.key === 'Enter') e.preventDefault();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closePlatformPicker();
+      $(this).closest('[data-msd]').find('[data-msd-toggle]').trigger('focus');
     }
   });
   $(document).on('input', '[data-msd-search]', function () {
     var term = String($(this).val() || '').toLowerCase().trim();
-    $(this).closest('[data-msd-menu]').find('[data-msd-option]').each(function () {
-      var label = String($(this).data('msdLabel') || '').toLowerCase();
+    $(this).closest('[data-msd-menu]').find('[data-msd-label]').each(function () {
+      var label = String($(this).attr('data-msd-label') || '').toLowerCase();
       $(this).toggle(!term || label.indexOf(term) >= 0);
     });
   });
@@ -1311,7 +1328,7 @@ $(function () {
   });
   $(document).on('click', function (e) {
     if (!$(e.target).closest('[data-msd]').length) {
-      $('[data-msd-menu]').addClass('hidden');
+      closePlatformPicker();
     }
   });
 

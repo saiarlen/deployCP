@@ -2,6 +2,12 @@
 
 DeployCP v1.2 uses a new installation and schema. Only update a v1.2 installation with the v1.2 updater. Keep an independent backup and test recovery before updates.
 
+## Verify v1.2.9
+
+The dashboard Services total should match **Settings → Services**, including stopped services. In **Settings → Users**, search for a platform and check that clearing the search keeps the selection.
+
+**Settings → Port Info** measures regular files in the registered runtime working directory. A leading ≥ marks a partial scan. “Unavailable” means the directory could not be verified or measured. Check the site registration and host helper before retrying. Leave site permissions unchanged.
+
 ## Review panel accounts when upgrading to v1.2.8
 
 Review **Settings → Users** for accounts created on earlier versions. An account intended to start inactive could have been saved as active. An internal administrator flag could also have been set on a user or site manager, although the panel uses the explicit role for access checks. The upgrade preserves existing accounts because it cannot infer the intended status.
