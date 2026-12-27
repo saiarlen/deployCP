@@ -40,7 +40,7 @@ resume_checkpoint() {
   [[ ${DEPLOYCP_VERSION:-$version} == "$version" && ${DEPLOYCP_PROFILE:-$profile} == "$profile" ]] ||
     install_error "Resume requires the original version and profile."
   [[ $profile != custom || ${DEPLOYCP_COMPONENTS:-$selection} == "$selection" ]] || install_error "Custom components changed."
-  profile_select "$profile" "$selection"
+  profile_select "$profile" "$selection" fresh
   [[ $selection == "$(selected_components)" ]] || install_error "Component list changed."
   for dir in "$CORE_DIR" "$DATA_DIR" "$DATA_DIR/db" "$LOG_DIR" "$SITES_DIR"; do
     [[ ! -L $dir ]] || install_error "Unexpected link: $dir"

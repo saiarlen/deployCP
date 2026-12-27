@@ -28,6 +28,7 @@
         <button type="button" class="sa-chip sa-chip-muted" data-filter="python">Python</button>
         <button type="button" class="sa-chip sa-chip-muted" data-filter="node">Node</button>
         <button type="button" class="sa-chip sa-chip-muted" data-filter="binary">Binary</button>
+        <button type="button" class="sa-chip sa-chip-muted" data-filter="docker">Docker</button>
       </div>
     </div>
 
@@ -47,7 +48,7 @@
           <div class="sa-card-meta">
             <span class="sa-meta-pill sa-meta-pill--proxy">
               <i data-lucide="route"></i>
-              <span>{{ if w.Type == "proxy" }}Proxy{{ else }}Web{{ end }}</span>
+              <span>{{ if w.Type == "docker" }}Docker{{ else if w.Type == "proxy" }}Proxy{{ else }}Web{{ end }}</span>
             </span>
             {{ if w.Enabled }}
             <span class="sa-meta-pill sa-meta-pill--on">

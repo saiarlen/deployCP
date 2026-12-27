@@ -854,10 +854,13 @@ func TestOfflineHostingViews(t *testing.T) {
 	if err := app.Platform.Services().Start(t.Context(), "varnish"); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"node", "go", "python", "php", "phpcustom", "pending"} {
+	for _, kind := range []string{"node", "go", "python", "php", "phpcustom", "pending", "docker"} {
 		name := kind + ".test"
 		linked := models.Website{Name: name, RootPath: "/home/deploycp-sites/" + name + "/htdocs", Domains: []models.WebsiteDomain{{Domain: name, Primary: true}}, Enabled: true, Type: "proxy", ShellRuntime: kind, ShellRuntimeVersion: map[string]string{"node": "node24.1.2", "python": "python3.14", "go": "go1.26.1"}[kind]}
 		switch kind {
+		case "docker":
+			linked.Type = "docker"
+			linked.ShellRuntime = ""
 		case "php", "phpcustom":
 			linked.Type = "php"
 			linked.ShellRuntime = ""
@@ -899,6 +902,15 @@ func TestOfflineHostingViews(t *testing.T) {
 			t.Fatalf("wrong build controls for %s", kind)
 		}
 		if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
+			if kind == "docker" {
+				for _, engine := range []string{"postgres", "redis"} {
+					path := fmt.Sprintf("/websites/%d/docker/%s/db/1827791095001", linked.ID, engine)
+					tool := request(cookie, "GET", path, "", 200)
+					if e := os.WriteFile(filepath.Join(dir, engine+"db.html"), []byte(tool), 0600); e != nil {
+						t.Fatal(e)
+					}
+				}
+			}
 			if err := os.WriteFile(filepath.Join(dir, kind+".html"), []byte(page), 0600); err != nil {
 				t.Fatal(err)
 			}

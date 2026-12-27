@@ -169,3 +169,18 @@ func TestRejectUnrecordedWork(t *testing.T) {
 		t.Fatal(id, err, finished)
 	}
 }
+
+func TestDockerSetupFailureDetails(t *testing.T) {
+	s, ctx := lab(t)
+	for stage := 41; stage <= 49; stage++ {
+		failure := DockerSetupFailure(stage)
+		err := Run(ctx, "docker.install", func(context.Context) error {
+			return fmt.Errorf("private package output: %w", failure)
+		})
+		var row Record
+		if err == nil || s.DB.Last(&row).Error != nil || row.State != "failed" ||
+			row.Detail != failure.Error() || row.Detail == DockerSetupFailure(0).Error() {
+			t.Fatalf("setup stage %d returned %q", stage, row.Detail)
+		}
+	}
+}

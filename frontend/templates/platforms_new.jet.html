@@ -75,6 +75,12 @@
           <span class="pw-stack-kind">Platform</span>
         </div>
       </button>
+      {{ if isset(DockerAvailable) && DockerAvailable }}
+      <button class="pw-stack-card sa-tile" data-kind="docker" type="button">
+        <div class="pw-stack-icon"><i data-lucide="container" aria-hidden="true"></i></div>
+        <div class="pw-stack-info"><span class="pw-stack-title">Docker</span><span class="pw-stack-kind">Compose or image</span></div>
+      </button>
+      {{ end }}
     </div>
     <p id="sa-tiles-error" class="pw-error pw-error-block" aria-live="polite"></p>
   </div>
@@ -198,7 +204,17 @@
 	            </label>
 	          </div>
 
-	          <div id="sa-binary" class="wizard-stage pw-runtime-note">
+          {{ if isset(DockerAvailable) && DockerAvailable }}
+          <div id="sa-docker" class="wizard-stage pw-runtime-note docker-ui" data-docker="setup" data-token="{{ CSRFToken }}">
+            <p>After creation, upload trusted code or choose an image in the Docker tab.</p>
+            <div class="dc-bar">
+              <output aria-live="polite"></output>
+              <button class="btn btn-primary" type="button" data-action="install" hidden>Install Docker</button>
+              <button class="btn btn-ghost" type="button" data-engine>Check again</button>
+            </div>
+          </div>
+          {{ end }}
+          <div id="sa-binary" class="wizard-stage pw-runtime-note">
 	            Binary platforms do not require runtime settings during creation. Upload your compiled app, then attach it from Runtime Setup.
 	          </div>
         </div>
@@ -222,11 +238,14 @@
     </div>
   </div>
 </form>
+{{ if isset(DockerAvailable) && DockerAvailable }}
+<script defer src="/assets/docker.js?v={{ AssetVersion }}"></script>
+{{ end }}
 
 <script>
 var saAllowRelativeRootPath = {{ if IsDryRun }}true{{ else }}false{{ end }};
 function saCategoryByKind(kind){
-  if(kind==='static' || kind==='php' || kind==='go' || kind==='python' || kind==='node' || kind==='binary') return 'site';
+  if(kind==='static' || kind==='php' || kind==='go' || kind==='python' || kind==='node' || kind==='binary' || kind==='docker') return 'site';
   return '';
 }
 function saSetFieldError(id,msg){
@@ -353,7 +372,7 @@ function saReset(){
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function hideAllPanels(){
-  $.each(['sa-static','sa-php','sa-go','sa-python','sa-node','sa-binary'],function(_,id){
+  $.each(['sa-static','sa-php','sa-go','sa-python','sa-node','sa-binary','sa-docker'],function(_,id){
     $('#'+id).removeClass('is-visible');
   });
 }
@@ -386,7 +405,7 @@ function saSetSubmitting(submitting){
   $(function(){
   if (typeof lucide !== 'undefined') lucide.createIcons();
   var siteRoot = '{{ DefaultSiteRoot }}';
-  var panels=['sa-static','sa-php','sa-go','sa-python','sa-node','sa-binary'];
+  var panels=['sa-static','sa-php','sa-go','sa-python','sa-node','sa-binary','sa-docker'];
   $.each(panels,function(_,id){
     $('#'+id).find('input,select').each(function(){ $(this).data('field-name',$(this).attr('name')); });
   });
@@ -415,7 +434,7 @@ function saSetSubmitting(submitting){
   });
   $('#sa-form').on('submit', async function(e){
     e.preventDefault();
-    if(this.classList.contains('is-submitting'))return;
+    if(this.classList.contains('is-submitting') || this.querySelector('[data-docker][aria-busy=true]'))return;
     if(!saValidateForm()){
       saSetSubmitting(false);
       return;
@@ -462,7 +481,7 @@ function saSetSubmitting(submitting){
     $.each(panels,function(_,id){
       $('#'+id).find('input,select').prop('disabled',true).removeAttr('name');
     });
-    var map={static:'sa-static',php:'sa-php',go:'sa-go',python:'sa-python',node:'sa-node',binary:'sa-binary'};
+    var map={static:'sa-static',php:'sa-php',go:'sa-go',python:'sa-python',node:'sa-node',binary:'sa-binary',docker:'sa-docker'};
     var target=map[kind];
     if(target){
       var $el=$('#'+target);

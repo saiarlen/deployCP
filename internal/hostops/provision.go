@@ -33,6 +33,7 @@ type Provision struct {
 	Kind, PHP, User, Password, Version string
 }
 type siteRecord struct {
+	ContainerProxy          bool   `json:",omitempty"`
 	PublicSubpath           string `json:",omitempty"`
 	LogID                   string `json:",omitempty"`
 	StateLogs               bool   `json:",omitempty"`
@@ -91,7 +92,7 @@ func (p Provision) validate(op string) error {
 		if phpVersion.MatchString(p.PHP) {
 			return nil
 		}
-	case "static", "go", "python", "node", "binary":
+	case "static", "go", "python", "node", "binary", "docker":
 		if p.PHP == "" {
 			return nil
 		}
@@ -129,10 +130,15 @@ func (s siteRecord) nginx() string { return s.nginxConfig(true) }
 
 // Only the upgrade path compares against the pre-v1.2.8 format.
 func (s siteRecord) nginxConfig(pages bool) string {
+	proxy := s.Port != 0 || s.Kind == "docker" && s.ContainerProxy
 	body := "location / { try_files $uri $uri/ =404; }"
 	switch {
-	case s.Port != 0:
-		body = fmt.Sprintf("location / { proxy_pass http://127.0.0.1:%d; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-For $remote_addr; }", s.Port)
+	case proxy:
+		target := fmt.Sprintf("127.0.0.1:%d", s.Port)
+		if s.Kind == "docker" {
+			target = fmt.Sprintf("unix:/run/deploycp-containers/%d.sock", s.ID)
+		}
+		body = fmt.Sprintf("location / { proxy_pass http://%s; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-For $remote_addr; }", target)
 		if s.Rules.AuthFile != "" {
 			body = strings.Replace(body, "proxy_set_header Host", "proxy_set_header Authorization \"\"; proxy_set_header Host", 1)
 		}
@@ -154,10 +160,10 @@ func (s siteRecord) nginxConfig(pages bool) string {
 	if opts.SPA {
 		body = "location / { try_files $uri $uri/ /index.html =404; }"
 	}
-	if opts.Websocket && s.Port != 0 {
+	if opts.Websocket && proxy {
 		body = strings.Replace(body, "proxy_pass ", "proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $dcp_upgrade_"+strconv.FormatUint(uint64(s.ID), 10)+"; proxy_pass ", 1)
 	}
-	if s.Port != 0 || s.Kind == "static" || s.Kind == "php" {
+	if proxy || s.Kind == "static" || s.Kind == "php" {
 		body += opts.Locations
 	}
 	var maintenance string
@@ -182,7 +188,7 @@ func (s siteRecord) nginxConfig(pages bool) string {
 		}
 		body += s.errorPages()
 	}
-	if opts.Websocket && s.Port != 0 {
+	if opts.Websocket && proxy {
 		maintenance += fmt.Sprintf("map $http_upgrade $dcp_upgrade_%d { default upgrade; '' close; }\n", s.ID)
 	}
 	if opts.Server != "" {

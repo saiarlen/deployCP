@@ -12,6 +12,8 @@ check_source() (
   go vet ./...
   for file in scripts/linux/*.sh tests/*.sh; do bash -n "$file"; done
   bash tests/profiles.sh
+  bash tests/docker-setup.sh
+  python3 tests/backup-inventory.py
 )
 
 if [[ ${1:-} == check && $# == 1 ]]; then
@@ -101,7 +103,7 @@ build_target() {
   )
   cp "${ROOT_DIR}/.env.example" "$out_dir/"
   mkdir -p "${out_dir}/scripts/linux" "${out_dir}/assets" "${out_dir}/docs" "${out_dir}/frontend"
-  for script in backup harden-host install install-state install-remote layout prepare-journals profiles reconcile recovery-repository check-backup runtime-manager self-update separated-panel ssh-protection sqlite-snapshot uninstall update verify-host; do
+  for script in backup docker-hosting harden-host install install-state install-remote layout prepare-journals profiles reconcile recovery-repository check-backup runtime-manager self-update separated-panel ssh-protection sqlite-snapshot uninstall update verify-host; do
     cp "$ROOT_DIR/scripts/linux/$script.sh" "$out_dir/scripts/linux/"
   done
   cp "$ROOT_DIR"/scripts/linux/{recovery-public.pem,deploycp-channel.json} "$out_dir/scripts/linux/"
@@ -113,7 +115,7 @@ build_target() {
     "$ROOT_DIR/readme.md" > "$out_dir/readme.md"
   cp "$ROOT_DIR"/docs/{index,install,operations,troubleshooting}.html "$ROOT_DIR"/docs/{app.js,styles.css} "$out_dir/docs/"
   cp -R "${ROOT_DIR}/assets/." "${out_dir}/assets/"
-  for doc in panel-security separated-panel upgrade-recovery; do
+  for doc in panel-security separated-panel upgrade-recovery docker-hosting; do
     cp "$ROOT_DIR/docs/$doc.md" "$out_dir/docs/"
   done
   cp -R "${ROOT_DIR}/frontend/." "${out_dir}/frontend/"

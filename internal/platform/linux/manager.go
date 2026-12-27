@@ -602,6 +602,24 @@ func (u *userManager) ensureSSHPasswordAccess(ctx context.Context) error {
 		return fmt.Errorf("validate managed SSH configuration: %w", err)
 	}
 
+	// With socket activation there may be no daemon until the first
+	// connection. The next activation reads the validated configuration.
+	// Never restart an active listener or ignore a failed running daemon.
+	show := func(unit string) string {
+		out, err := u.runner.Run(ctx, system.CommandRequest{
+			Binary: u.cfg.Paths.SystemctlBinary, Args: []string{"show", unit, "-p", "SubState", "--value"},
+			Timeout: 5 * time.Second, AuditAction: "ssh.activation",
+		})
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(out.Stdout)
+	}
+	for _, name := range []string{"ssh", "sshd"} {
+		if show(name+".socket") == "listening" && show(name+".service") == "dead" {
+			return nil
+		}
+	}
 	var reloadErrors []error
 	for _, serviceName := range []string{"ssh", "sshd"} {
 		if _, err := u.runner.Run(ctx, system.CommandRequest{

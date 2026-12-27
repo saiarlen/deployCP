@@ -48,6 +48,9 @@ func RequireDatabaseTool(s *services.SettingsService, sm *middleware.SessionMana
 		if tool == "redis" {
 			id = c.Params("rid")
 		}
+		if c.Params("service") != "" {
+			id = c.Params("id") + "/" + c.Params("service")
+		}
 		if allowed && p.Reconfirm {
 			sess, err := sm.Store.Get(c)
 			if err != nil {
@@ -65,7 +68,7 @@ func RequireDatabaseTool(s *services.SettingsService, sm *middleware.SessionMana
 				return c.Redirect("/profile/database-approval?target=" + url.QueryEscape(path))
 			}
 		}
-		if !allowed || (c.Method() == fiber.MethodGet && len(c.Context().QueryArgs().QueryString()) == 0 && (tool == "redis" || strings.HasSuffix(c.Path(), "/"))) {
+		if !allowed || (c.Method() == fiber.MethodGet && len(c.Context().QueryArgs().QueryString()) == 0 && (tool == "redis" || c.Params("service") != "" || strings.HasSuffix(c.Path(), "/"))) {
 			s.AuditDatabaseTool(tool, id, allowed, currentUserID(c), c.IP())
 		}
 		if !allowed {
@@ -80,7 +83,20 @@ func RequireDatabaseTool(s *services.SettingsService, sm *middleware.SessionMana
 	}
 }
 
-var databaseTarget = regexp.MustCompile("^/(apps|websites)/[0-9]+/manage/(database/[0-9]+/(postgres-)?adminer|redis/[0-9]+/info)$")
+var databaseTarget = regexp.MustCompile("^/((apps|websites)/[0-9]+/manage/(database/[0-9]+/(postgres-)?adminer|redis/[0-9]+/info)|websites/[1-9][0-9]*/docker/(postgres|mysql|mariadb|redis)/[a-z0-9][a-z0-9_-]{0,47}/[0-9]{10,20})$")
+
+func RequireDockerDatabase(s *services.SettingsService, sm *middleware.SessionManager) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		if !databaseTarget.MatchString(c.Path()) {
+			return fiber.ErrBadRequest
+		}
+		tool := c.Params("engine")
+		if tool == "mysql" {
+			tool = "mariadb"
+		}
+		return RequireDatabaseTool(s, sm, tool)(c)
+	}
+}
 
 func (h *AuthHandler) DatabaseApproval(c *fiber.Ctx) error {
 	target := c.Query("target")

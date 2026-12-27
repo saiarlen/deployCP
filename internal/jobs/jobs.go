@@ -94,6 +94,33 @@ func (r RestoreFailure) Error() string {
 	return fmt.Sprintf("Previous data from safety backup #%d was reapplied. Verify the site before resuming writes.", r.SafetyID)
 }
 
+// DockerSetupFailure uses fixed messages for the installer stages in docker-hosting.sh.
+type DockerSetupFailure int
+
+func (stage DockerSetupFailure) Error() string {
+	switch stage {
+	case 41:
+		return "Docker needs a supported Linux host with systemd and cgroup v2. Check for another setup in progress."
+	case 42:
+		return "Existing Docker or containerd detected. Check Engine 28+, rootless extras, Compose and Buildx before retrying."
+	case 43:
+		return "Check the distribution package sources, architecture and package manager availability."
+	case 44:
+		return "Docker repository key verification failed. Check access to download.docker.com and the signing fingerprint."
+	case 45:
+		return "Check existing Docker repository and key files for conflicts. DeployCP preserves administrator changes."
+	case 46:
+		return "Check Docker CE package availability, package manager state and system Docker service masks before retrying."
+	case 47:
+		return "Check the deploycp-docker account and its subordinate UID and GID ranges."
+	case 48:
+		return "Verify Engine 28+, Compose, Buildx, user namespaces, systemd-logind and user cgroup delegation."
+	case 49:
+		return "Check the Nginx group, SELinux policy and DeployCP container socket units."
+	}
+	return "Docker setup could not finish. Check the host service and retry Check installation."
+}
+
 func (t task) transition(from, to string, cause error) error {
 	fields := map[string]any{"state": to}
 	switch to {
@@ -101,6 +128,10 @@ func (t task) transition(from, to string, cause error) error {
 		fields["detail"] = "Check the last stage and verify the resource before retrying."
 	case "timeout":
 		fields["detail"] = "Timed out. Verify service and operation status before retrying."
+	}
+	var setup DockerSetupFailure
+	if errors.As(cause, &setup) {
+		fields["detail"] = setup.Error()
 	}
 	var recovery RestoreFailure
 	if errors.As(cause, &recovery) {

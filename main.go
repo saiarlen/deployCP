@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"deploycp/internal/containers"
 	"deploycp/internal/jobs"
 	"flag"
 	"fmt"
@@ -29,6 +30,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "docker-route" {
+		if e := containers.Gateway(os.Args[2]); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "release-channel" {
 		if err := releasechannel.Command(os.Args[2:]); err != nil {
 			log.Fatal(err)
@@ -82,6 +90,16 @@ func main() {
 		case panelcli.ExportWorker:
 			if err := panelcli.ReceiveExport(bootstrap.DumpSnapshot); err != nil {
 				log.Fatal(err)
+			}
+			return
+		case "docker-worker":
+			if e := containers.Worker(); e != nil {
+				log.Fatal(e)
+			}
+			return
+		case "docker-export":
+			if e := containers.ExportAll(); e != nil {
+				log.Fatal(e)
 			}
 			return
 		case "host-action":

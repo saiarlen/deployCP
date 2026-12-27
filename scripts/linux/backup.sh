@@ -103,6 +103,11 @@ record_backup running || true
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 ARCHIVE_PATH="${TARGET_DIR}/deploycp-backup-${TIMESTAMP}.tar.gz"
 
+# Quiesce applications before taking any snapshots, including container volumes.
+export DEPLOYCP_BACKUP_TARGET="$ARCHIVE_PATH"
+export DEPLOYCP_BACKUP_TARGET_DIR="$TARGET_DIR"
+run_hook "$PRE_HOOK"
+
 INCLUDE_LIST=()
 
 add_path() {
@@ -155,6 +160,24 @@ add_path "/etc/logrotate.d/deploycp-site-logs"
 add_path "/etc/fail2ban/jail.d/deploycp.local"
 
 if [[ "$INCLUDE_SITE_CONTENT" == "true" ]]; then
+  docker_exports=""
+  if [[ -d /var/lib/deploycp-docker/projects ]]; then
+    [[ ! -L /var/lib/deploycp-docker && ! -L /var/lib/deploycp-docker/projects ]]
+    docker_uid="$(id -u deploycp-docker)"
+    [[ $docker_uid -ge 1000 && $(getent passwd deploycp-docker | cut -d: -f6) == /var/lib/deploycp-docker ]]
+    docker_exports="$(runuser -u deploycp-docker -- env -i HOME=/var/lib/deploycp-docker USER=deploycp-docker \
+      PATH=/usr/bin:/bin XDG_RUNTIME_DIR="/run/user/$docker_uid" DOCKER_HOST="unix:///run/user/$docker_uid/docker.sock" \
+      COMPOSE_DISABLE_ENV_FILE=1 "$CORE_DIR/bin/deploycp" docker-export)"
+    add_path /var/lib/deploycp-docker/projects
+  fi
+  # A missing engine data directory must not silently produce a partial backup.
+  for record in "$DATA_DIR"/registry/dcp-*.json; do
+    [[ -f $record && ! -L $record ]] || continue
+    if grep -Fq '"ContainerProxy":true' "$record"; then
+      project="$(basename "$record" .json)"
+      grep -Fxq -- "$project" <<<"$docker_exports" || { echo "Missing Docker export for $project" >&2; exit 1; }
+    fi
+  done
   add_path "$(env_or_default DEFAULT_SITE_ROOT "${SITES_DIR}")"
 fi
 if [[ "$INCLUDE_PLATFORM_LOGS" == "true" ]]; then
@@ -169,10 +192,6 @@ if [[ "${#INCLUDE_LIST[@]}" -eq 0 ]]; then
   echo "nothing to back up" >&2
   exit 1
 fi
-
-export DEPLOYCP_BACKUP_TARGET="$ARCHIVE_PATH"
-export DEPLOYCP_BACKUP_TARGET_DIR="$TARGET_DIR"
-run_hook "$PRE_HOOK"
 
 mkdir -p "$WORK/tree$(dirname "$DB")"
 snapshot_sqlite "$DB" "$WORK/tree$DB"

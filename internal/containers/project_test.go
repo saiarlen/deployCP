@@ -1,0 +1,572 @@
+package containers
+
+import (
+	"archive/tar"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	syncatomic "sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func defaults() Options {
+	return Options{Memory: 512, Pids: 256, CPU: 1, Restart: "unless-stopped", Interval: 30, Timeout: 5, Failures: 3, Successes: 2, Grace: 60}
+}
+func source(t *testing.T, files map[string]string) *bytes.Buffer {
+	t.Helper()
+	b := new(bytes.Buffer)
+	w := tar.NewWriter(b)
+	for name, data := range files {
+		h := &tar.Header{Name: "htdocs/" + name, Size: int64(len(data)), Mode: 0644}
+		if data == "symlink" {
+			h.Typeflag = tar.TypeSymlink
+			h.Linkname = "/"
+			h.Size = 0
+			data = ""
+		}
+		if e := w.WriteHeader(h); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := w.Write([]byte(data)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := w.Close(); e != nil {
+		t.Fatal(e)
+	}
+	return b
+}
+func TestSourceChecks(t *testing.T) {
+	dir := t.TempDir()
+	for _, file := range []string{"../outside", "lib/../../app", "/etc/shadow"} {
+		if snapshot(dir, source(t, map[string]string{file: "test"})) == nil {
+			t.Fatal(file)
+		}
+	}
+	if snapshot(dir, source(t, map[string]string{"link": "symlink"})) == nil {
+		t.Fatal("accepted link")
+	}
+	if err := snapshot(dir, source(t, map[string]string{"Dockerfile": "FROM scratch\nEXPOSE 8080", ".env": "secret", ".git/config": "secret", "private.key": "secret"})); err != nil {
+		t.Fatal(err)
+	}
+	if files, _ := os.ReadDir(dir); len(files) != 1 {
+		t.Fatal(files)
+	}
+	r, e := compile(dir, "dcp-1", newID(), defaults())
+	if e != nil || r.Options.Port != 8080 || r.Options.Primary != "web" {
+		t.Fatal(e)
+	}
+}
+func TestComposePolicy(t *testing.T) {
+	dir := t.TempDir()
+	o := defaults()
+	o.Primary = "web"
+	o.Port = 8080
+	parse := func(data string) (Release, error) {
+		if e := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(data), 0600); e != nil {
+			t.Fatal(e)
+		}
+		return compile(dir, "dcp-2", newID(), o)
+	}
+	for _, field := range []string{"cpus: .nan", "environment: [TOKEN=${SECRET}]", "network_mode: host", "privileged: true", "volumes: [/etc:/data]", "volumes: [/var/run/docker.sock:/var/run/docker.sock]", "ports: [80,81]", "env_file: .env", "devices: [/dev/sda]", "cap_add: [ALL]", "pid: host", "extends: service", "build: ../other", "build: https://example.test", "depends_on: [web]", "image: second", "mem_limit: 4g", "cpus: 5", "logging: {driver: syslog}", "labels: {foo: x}", "command: &cmd hello", "environment: [SECRET]", "develop: {}", "post_start: []"} {
+		if _, e := parse("services:\n  web:\n    image: nginx\n    " + field + "\n"); e == nil {
+			t.Errorf("accepted %q", field)
+		}
+	}
+	if _, e := parse("services: {web: {image: nginx}}\nvolumes: {unused: {}}"); e == nil {
+		t.Fatal("unused volume breaks cold backup")
+	}
+	if e := os.Mkdir(filepath.Join(dir, "api"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(dir, "api", "Dockerfile"), []byte("FROM scratch"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if r, e := parse("services: {web: {build: ./api}}"); e != nil || r.Plan.Services["web"].Build != "api" {
+		t.Fatal("project-relative build rejected", e)
+	}
+	o.Env = "API_TOKEN=abc$123"
+	r, e := parse(`services:
+  web:
+    image: nginx
+    ports: ["8081:8080"]
+    depends_on: [worker]
+  worker:
+    image: busybox
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:17
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: [CMD, pg_isready]
+volumes:
+  data:
+`)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !slices.Equal(r.Order, []string{"db", "worker", "web"}) || len(r.blockers("db", nil)) != 2 {
+		t.Fatal(r.Order)
+	}
+	r.HostPort = 40123
+	b, e := r.config()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{"127.0.0.1:40123:8080", "abc$$123", "no-new-privileges", "max-size", "512m"} {
+		if !bytes.Contains(b, []byte(want)) {
+			t.Error(want)
+		}
+	}
+	if len(r.Plan.Services["web"].Ports) != 0 {
+		t.Fatal("render changed stored ports")
+	}
+	if bytes.Contains(b, []byte("8081:")) || strings.Contains(redact(r, "key=abc$123"), "abc") {
+		t.Fatal("unsafe config or log")
+	}
+	if e := (&project{}).update(r, Request{Action: "stop", Service: "db"}); e == nil {
+		t.Fatal("dependency stop accepted")
+	}
+}
+
+// All CLI calls go through the stub. The HTTP endpoint is a private test socket.
+func TestSimulatedProject(t *testing.T) {
+	root := t.TempDir()
+	p := project{ctx: t.Context(), name: "dcp-1", root: root + "/project"}
+	sock := filepath.Join(root, "s")
+	if len(sock) > 95 {
+		f, e := os.CreateTemp("", "dc")
+		if e != nil {
+			t.Fatal(e)
+		}
+		sock = f.Name()
+		f.Close()
+		os.Remove(sock)
+	}
+	listener, e := net.Listen("unix", sock)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer listener.Close()
+	t.Setenv("DOCKER_HOST", "unix://"+sock)
+	id := strings.Repeat("a", 64)
+	img := "sha256:" + id
+	var commands []string
+	failNext, failRestore := false, false
+	exists := false
+	p.run = func(in io.Reader, out io.Writer, args ...string) error {
+		// Match exec.Cmd.Dir on the real worker. No CLI is launched.
+		if st, err := os.Stat(p.root); err != nil || !st.IsDir() {
+			t.Fatalf("missing CLI working directory before %s", args[0])
+		}
+		cmd := strings.Join(args, " ")
+		commands = append(commands, cmd)
+		switch args[0] {
+		case "info":
+			fmt.Fprint(out, "28.1.0 2 systemd name=rootless")
+		case "buildx":
+			fmt.Fprint(out, "buildx")
+		case "compose":
+			if args[1] == "version" {
+				fmt.Fprint(out, "2.37")
+				return nil
+			}
+			b, _ := io.ReadAll(in)
+			if !bytes.Contains(b, []byte("127.0.0.1:")) || !strings.Contains(cmd, "-p dcp-1 -f -") {
+				t.Fatal(cmd)
+			}
+			if strings.Contains(cmd, " up ") && failNext {
+				failNext = false
+				return errors.New("synthetic failure")
+			}
+			if strings.Contains(cmd, " up ") {
+				exists = true
+			}
+			if strings.Contains(cmd, " down ") {
+				exists = false
+			}
+		case "logs":
+			fmt.Fprint(out, "TOKEN=very-private")
+		case "image":
+			if strings.Contains(cmd, ".Config.Volumes") {
+				fmt.Fprint(out, "null")
+				return nil
+			}
+			if args[1] == "inspect" {
+				fmt.Fprint(out, img)
+			}
+			if args[1] == "save" {
+				return os.WriteFile(args[3], []byte("fixture"), 0600)
+			}
+		case "ps":
+			if exists && !strings.Contains(cmd, "volume=") {
+				fmt.Fprint(out, id)
+			}
+		case "volume":
+			if args[1] == "ls" {
+				fmt.Fprint(out, "dcp-1_data")
+			}
+			if args[1] == "inspect" {
+				fmt.Fprint(out, p.name)
+			}
+		case "run":
+			if failRestore && in != nil {
+				failRestore = false
+				return errors.New("interrupted volume import")
+			}
+			if out != nil {
+				fmt.Fprint(out, "volume fixture")
+			}
+		case "stats":
+			fmt.Fprintf(out, `{"ID":%q,"CPUPerc":"6.5%%","MemUsage":"12MiB / 512MiB","PIDs":"4"}`, id)
+		default:
+			t.Fatal(cmd)
+		}
+		return nil
+	}
+	do := func(req Request) Summary {
+		req.ID = 1
+		s, e := p.execute(req, nil)
+		if e != nil {
+			t.Fatalf("%s failed %v", req.Action, e)
+		}
+		b, _ := json.Marshal(s)
+		if bytes.Contains(b, []byte("very-private")) {
+			t.Fatal("secret in summary")
+		}
+		return s
+	}
+	if do(Request{Action: "status"}).Status != "Awaiting deployment" {
+		t.Fatal("expected pending")
+	}
+	if _, e = os.Stat(p.root); !os.IsNotExist(e) {
+		t.Fatal("read created state")
+	}
+	o := defaults()
+	o.Image = "nginx:alpine"
+	o.File = "image"
+	o.Port = 80
+	o.Env = "TOKEN=very-private"
+	o.Storage = "/data"
+	staged := do(Request{Action: "validate", Options: o})
+	if len(staged.PendingKeys) != 1 || staged.PendingKeys[0] != "TOKEN" {
+		t.Fatal("incorrect snapshot review")
+	}
+	if len(commands) < 4 || !strings.HasPrefix(commands[0], "info ") || strings.Count(strings.Join(commands, "\n"), "info ") != 1 {
+		t.Fatalf("first validation should check the engine once: %v", commands)
+	}
+	r, e := p.load(staged.Pending)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var warming syncatomic.Bool
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if warming.Swap(false) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer web.Close()
+	r.HostPort = web.Listener.Addr().(*net.TCPAddr).Port
+	if e = p.store(r); e != nil {
+		t.Fatal(e)
+	}
+	port := strconv.Itoa(r.HostPort)
+	server := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/v1.48/containers/"+id+"/json" {
+			t.Errorf("invalid path %s", req.URL.Path)
+		}
+		fmt.Fprintf(w, `{"Id":%q,"Image":%q,"Config":{"Labels":{"com.docker.compose.project":"dcp-1","com.docker.compose.service":"web"}},"State":{"Status":"running","Health":{"Status":"healthy"}},"Mounts":[{"Type":"volume","Name":"dcp-1_data","Destination":"/data"}],"HostConfig":{"Memory":536870912,"NanoCpus":1000000000,"PidsLimit":256},"NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"127.0.0.1","HostPort":%q}]}}}`, id, img, port)
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+	if _, e = p.execute(Request{ID: 1, Action: "deploy", Revision: newID()}, nil); e == nil {
+		t.Fatal("stale approval")
+	}
+	s := do(Request{Action: "deploy", Revision: staged.Pending})
+	if s.Active != staged.Pending || s.Status != "Healthy" || s.Port == 0 {
+		t.Fatal(s.Status)
+	}
+	multi := r
+	multi.Images = map[string]string{"web": img}
+	multi.Plan.Services["cache"] = &Service{}
+	multi.Order = append(multi.Order, "cache")
+	p.state.Stopped = []string{"cache"}
+	if state, err := p.status(multi, false, false); err != nil || state.Status != "Unhealthy" || state.Port != 0 {
+		t.Fatal("stopped required dependency still routed", state.Status, err)
+	}
+	multi.Options.Optional = "cache"
+	if state, err := p.status(multi, false, false); err != nil || state.Status != "Degraded" || state.Port == 0 {
+		t.Fatal("optional dependency blocked routing", state.Status, err)
+	}
+	p.state.Stopped = nil
+	if do(Request{Action: "status"}).Rows[0].CPU != "6.5%" {
+		t.Fatal("metrics missing")
+	}
+	if do(Request{Action: "logs", Lines: 100, Service: "web"}).Logs != "TOKEN=[hidden]" {
+		t.Fatal("unsafe logs")
+	}
+	if do(Request{Action: "stop"}).Port != 0 {
+		t.Fatal("traffic enabled")
+	}
+	warming.Store(true)
+	if started := do(Request{Action: "start"}); started.Port == 0 {
+		t.Fatal("start returned before routing recovered")
+	}
+	// A concurrent status poll should delay a restart briefly, not reject it.
+	poll, err := os.Open(p.root + "/lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer poll.Close()
+	if err := syscall.Flock(int(poll.Fd()), syscall.LOCK_SH); err != nil {
+		t.Fatal(err)
+	}
+	release := time.AfterFunc(50*time.Millisecond, func() { poll.Close() })
+	defer release.Stop()
+	do(Request{Action: "restart", Service: "web"})
+	do(Request{Action: "recreate", Service: "web"})
+	next := do(Request{Action: "validate", Options: o})
+	pendingPath := p.root + "/" + next.Pending + ".enc"
+	if e = os.Rename(pendingPath, pendingPath+".unavailable"); e != nil {
+		t.Fatal(e)
+	}
+	if got := do(Request{Action: "sample"}); got.Port == 0 || got.Active != s.Active {
+		t.Fatal("lost snapshot took live site offline")
+	}
+	if got := do(Request{Action: "status"}); got.Pending != "" || got.Port == 0 || !strings.Contains(got.Events[0], "Validate") {
+		t.Fatal("invalid pending snapshot offered")
+	}
+	if e = os.Rename(pendingPath+".unavailable", pendingPath); e != nil {
+		t.Fatal(e)
+	}
+	rebuilt := do(Request{Action: "rebuild"})
+	if rebuilt.Active == s.Active || rebuilt.Pending != next.Pending {
+		t.Fatal("rebuild must preserve the reviewed snapshot")
+	}
+	do(Request{Action: "rollback", Revision: s.Active})
+	beforeFail := len(commands)
+	failNext = true
+	if _, e = p.execute(Request{ID: 1, Action: "deploy", Revision: next.Pending}, nil); e == nil || p.state.Active != s.Active || p.state.Interrupted != "" {
+		t.Fatal("failed to restore previous release")
+	}
+	for _, c := range commands[beforeFail:] {
+		if strings.Contains(c, " down ") {
+			t.Fatal("healthy service torn down after pre-start failure")
+		}
+	}
+	do(Request{Action: "deploy", Revision: next.Pending})
+	do(Request{Action: "rollback", Revision: s.Active})
+	saved := do(Request{Action: "backup"})
+	stale := p.root + "/" + s.Active + "/stale"
+	if e = os.WriteFile(stale, []byte("later"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	failRestore = true
+	if _, err := p.execute(Request{ID: 1, Action: "restore", Revision: saved.Backups[0]}, nil); err == nil {
+		t.Fatal("interrupted restore succeeded")
+	}
+	if got := do(Request{Action: "status"}); got.Status != "Interrupted" || got.Port != 0 || got.Restoring != saved.Backups[0] || got.RestoreSafety != got.Backups[0] {
+		t.Fatal("partial volume was routed")
+	}
+	if _, err := os.Stat(p.root + "/route.json"); !os.IsNotExist(err) {
+		t.Fatal("old route survived interrupted restore")
+	}
+	if _, err := p.execute(Request{ID: 1, Action: "resume"}, nil); err == nil {
+		t.Fatal("resume enabled incomplete data")
+	}
+	other := newID()
+	p.state.Backups = append(p.state.Backups, other)
+	if err := p.restore(other); err == nil || !strings.Contains(err.Error(), "safety backup") {
+		t.Fatalf("unrelated restore during retry: %v", err)
+	}
+	p.state.Backups = p.state.Backups[:len(p.state.Backups)-1]
+	if got := do(Request{Action: "restore", Revision: saved.Backups[0]}); got.Restoring != "" || got.RestoreSafety != "" {
+		t.Fatal("retry did not clear recovery state")
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatal("restore reused modified build context")
+	}
+	if len(p.state.Backups) != 2 {
+		t.Fatal("safety copy missing")
+	}
+	path := p.root + "/backups/" + saved.Backups[0] + "/volume-data.tar"
+	if e = os.WriteFile(path, []byte("corrupt"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	before := len(commands)
+	if _, e = p.execute(Request{ID: 1, Action: "restore", Revision: saved.Backups[0]}, nil); e == nil || !strings.Contains(e.Error(), "integrity") {
+		t.Fatal("damaged archive accepted", e)
+	}
+	for _, c := range commands[before:] {
+		if strings.Contains(c, " down ") || strings.Contains(c, " stop ") {
+			t.Fatal("damaged archive interrupted service")
+		}
+	}
+	do(Request{Action: "forget", Revision: saved.Backups[0]})
+	do(Request{Action: "export"})
+	do(Request{Action: "export"})
+	if len(p.state.Backups) != 2 {
+		t.Fatal("unbounded exports")
+	}
+	// Reconstruct only the files needed on a new engine from a server export.
+	fresh := project{root: root + "/recovered", ctx: p.ctx, name: p.name, run: p.run}
+	if e = os.Mkdir(fresh.root, 0700); e != nil {
+		t.Fatal(e)
+	}
+	for a, b := range map[string]string{"key": "key", "recovery.json": "state.json"} {
+		raw, err := os.ReadFile(p.root + "/" + a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e = os.WriteFile(fresh.root+"/"+b, raw, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	meta, err := os.ReadFile(fresh.root + "/state.json")
+	if err != nil || !bytes.Contains(meta, []byte(`"ExportVolumes":["data"]`)) {
+		t.Fatal("server export missing volume inventory")
+	}
+	idPath := "/backups/" + p.state.Exported
+	if e = os.MkdirAll(fresh.root+"/backups", 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.CopyFS(fresh.root+idPath, os.DirFS(p.root+idPath)); e != nil {
+		t.Fatal(e)
+	}
+	exists = false
+	restored, e := fresh.execute(Request{ID: 1, Action: "restore", Revision: p.state.Exported}, nil)
+	if e != nil || restored.Status != "Healthy" {
+		t.Fatal("portable recovery", e, restored.Status)
+	}
+	do(Request{Action: "stop"})
+	frozen := do(Request{Action: "backup"})
+	do(Request{Action: "start"})
+	if restored := do(Request{Action: "restore", Revision: frozen.Backups[0]}); restored.Status != "Stopped" || restored.Port != 0 {
+		t.Fatal("restore undid intentional stop")
+	}
+	if _, e = p.execute(Request{ID: 1, Action: "purge"}, nil); e == nil {
+		t.Fatal("allowed active purge")
+	}
+	do(Request{Action: "remove"})
+	do(Request{Action: "purge"})
+	if _, e = os.Stat(p.root); !os.IsNotExist(e) {
+		t.Fatal("project files remain")
+	}
+	for _, cmd := range commands {
+		if strings.Contains(cmd, "prune") || strings.Contains(cmd, "very-private") {
+			t.Fatal(cmd)
+		}
+	}
+}
+
+func TestHTTPReadiness(t *testing.T) {
+	r := Release{Options: defaults()}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/":
+			if req.Method != "HEAD" {
+				t.Error("implicit probe must not GET the homepage")
+			}
+			w.WriteHeader(401)
+		case "/ready":
+			w.WriteHeader(204)
+		case "/redirect":
+			http.Redirect(w, req, "/ready", 302)
+		default:
+			w.WriteHeader(503)
+		}
+	}))
+	defer srv.Close()
+	r.HostPort = srv.Listener.Addr().(*net.TCPAddr).Port
+	for path, want := range map[string]bool{"": true, "/ready": true, "/redirect": false, "/failed": false} {
+		r.Options.Path = path
+		if probe(t.Context(), r) != want {
+			t.Errorf("unexpected readiness for %q", path)
+		}
+	}
+	r.Options.Path = ""
+	srv.Close()
+	if probe(t.Context(), r) {
+		t.Fatal("accepted closed application port")
+	}
+}
+
+func TestServiceRecoverySelection(t *testing.T) {
+	r := Release{ID: newID(), Options: Options{Primary: "web", Jobs: "migrate"}, Order: []string{"db", "migrate", "web"}, Plan: Plan{Services: map[string]*Service{"db": {}, "migrate": {}, "web": {}}}}
+	p := project{root: t.TempDir(), state: state{History: []string{r.ID}}}
+	var started []string
+	p.run = func(in io.Reader, _ io.Writer, argv ...string) error {
+		var replay Plan
+		if err := json.NewDecoder(in).Decode(&replay); err != nil || replay.Services["migrate"] != nil || replay.Services["web"] == nil {
+			t.Fatal("unexpected replay configuration", err)
+		}
+		if r.Plan.Services["migrate"] == nil {
+			t.Fatal("modified approved release")
+		}
+		started = argv
+		if p.state.Restoring != "" {
+			return nil
+		}
+		return errors.New("stop before readiness")
+	}
+	if p.activate(r) == nil || !slices.Contains(started, "--no-deps") || slices.Contains(started, "migrate") || !slices.Contains(started, "web") {
+		t.Fatal(started)
+	}
+	p.state.Restoring = newID()
+	p.state.Stopped = []string{"db"}
+	if p.activate(r) != nil || slices.Contains(started, "db") || slices.Contains(started, "migrate") {
+		t.Fatal(started)
+	}
+}
+
+func TestProjectIdentityAndLimits(t *testing.T) {
+	p := project{name: "dcp-12"}
+	r := Release{Images: map[string]string{"db": "expected"}, Plan: Plan{Volumes: map[string]map[string]any{"data": {}}, Services: map[string]*Service{"db": {Pids: 64, CPU: 1, Volumes: []string{"data:/db"}}}}, Options: Options{Memory: 512}}
+	var c inspected
+	c.Image = "expected"
+	c.HostConfig.Memory = 512 << 20
+	c.HostConfig.PidsLimit = 64
+	c.HostConfig.NanoCpus = 1e9
+	c.Mounts = append(c.Mounts, struct{ Type, Name, Destination string }{"volume", "dcp-12_data", "/db"})
+	if err := p.verify(r, "db", c); err != nil {
+		t.Fatal(err)
+	}
+	r.Plan.Services["db"].Memory = "128m"
+	if p.verify(r, "db", c) == nil {
+		t.Fatal("service memory exceeded its approved limit")
+	}
+	c.HostConfig.Memory = 128 << 20
+	if e := p.verify(r, "db", c); e != nil {
+		t.Fatal(e)
+	}
+	c.Mounts[0].Destination = "/wrong"
+	if p.verify(r, "db", c) == nil {
+		t.Fatal("wrong mount destination")
+	}
+	c.Mounts[0].Destination = "/db"
+	c.HostConfig.PidsLimit++
+	if p.verify(r, "db", c) == nil {
+		t.Fatal("higher process limit")
+	}
+	c.HostConfig.PidsLimit--
+	c.Image = "changed"
+	if p.verify(r, "db", c) == nil {
+		t.Fatal("changed image")
+	}
+}

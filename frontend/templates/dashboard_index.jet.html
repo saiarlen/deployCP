@@ -1,4 +1,6 @@
 <div class="dashboard-page">
+{{ if isset(DockerOverview) && DockerOverview }}<section hidden class="surface p-5 mb-5 docker-ui" data-docker="overview"><h2 class="text-lg font-semibold">Docker applications</h2><div data-apps></div></section>
+<script defer src="/assets/docker.js?v={{ AssetVersion }}"></script>{{ end }}
 <div class="page-top">
   <div class="content-card dashboard-stats-bar-wrap">
     <div class="dashboard-stats-bar">

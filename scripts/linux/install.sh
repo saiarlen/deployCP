@@ -170,7 +170,7 @@ apt_get_install() {
 install_packages() {
   local manager="$1" item extra=(git)
   for item in "${components[@]}"; do
-    [[ "$item" == php ]] || extra+=("$(profile_package "$manager" "$item")")
+    [[ "$item" == php || "$item" == docker ]] || extra+=("$(profile_package "$manager" "$item")")
   done
   case "$manager" in
     apt)
@@ -803,7 +803,23 @@ else
   fi
   profile="${DEPLOYCP_PROFILE:-standard}"
   case "$profile" in minimal|standard|full|custom) ;; *) install_error "Unknown installation profile" ;; esac
-  profile_select "$profile" "${DEPLOYCP_COMPONENTS:-}"
+  if [[ $profile == custom && -z ${DEPLOYCP_COMPONENTS:-} && -t 0 ]]; then
+    choices=(php mariadb postgres redis ftp varnish docker)
+    selected=()
+    echo "Choose components. Docker adds the signed Docker CE repository when needed."
+    while true; do
+      for i in "${!choices[@]}"; do
+        printf ' %s [%s] %s\n' "$((i+1))" "${selected[i]:- }" "${choices[i]}"
+      done
+      read -rp 'Toggle a number or press Enter to continue: ' answer
+      [[ -n $answer ]] || break
+      [[ $answer =~ ^[1-7]$ ]] || continue
+      i=$((answer-1))
+      if [[ -n ${selected[i]:-} ]]; then unset 'selected[i]'; else selected[i]=x; fi
+    done
+    for i in "${!selected[@]}"; do DEPLOYCP_COMPONENTS="${DEPLOYCP_COMPONENTS:+$DEPLOYCP_COMPONENTS,}${choices[i]}"; done
+  fi
+  profile_select "$profile" "${DEPLOYCP_COMPONENTS:-}" fresh
   version=$(resolved_release_version)
   selection=$(selected_components)
   digest=$(install_digest "$PACKAGE_ROOT") || install_error "Incomplete release."
@@ -918,9 +934,19 @@ if profile_has ftp; then services+=("$PROFTPD_SERVICE_NAME"); fi
 if profile_has mariadb; then services+=("$DB_SERVICE_NAME"); fi
 if profile_has postgres; then services+=("$POSTGRES_SERVICE_NAME"); fi
 if profile_has varnish; then services+=("$VARNISH_SERVICE_NAME"); fi
+docker_status="Check in Settings > Services"
 if [[ $phase == services ]]; then
   if profile_has ftp; then configure_managed_ftps; fi
   for service in "${services[@]}"; do ensure_service_enabled "$service"; done
+  if profile_has docker; then
+    echo "Setting up rootless Docker hosting with signed packages..."
+    if /bin/bash "$CORE_DIR/scripts/linux/docker-hosting.sh"; then
+      docker_status="Ready (rootless)"
+    else
+      docker_status="Setup failed - retry in Settings > Services"
+      echo "WARNING: Docker hosting is not ready. Continuing with the panel. Retry in Settings > Services > Docker hosting." >&2
+    fi
+  fi
   checkpoint bootstrap
 fi
 if [[ $phase == bootstrap ]]; then
@@ -994,6 +1020,7 @@ echo "║                    DeployCP Installation Completed :)        ║"
 echo "╠══════════════════════════════════════════════════════════════╣"
 print_summary_row "Name" "DeployCP"
 print_summary_row "Version" "${DISPLAY_VERSION}"
+if profile_has docker; then print_summary_row "Docker" "$docker_status"; fi
 print_summary_row "Panel URL" "${PANEL_URL}"
 print_summary_row "Config" "${ENV_FILE}"
 print_summary_row "Service" "systemctl status ${SERVICE_NAME}"

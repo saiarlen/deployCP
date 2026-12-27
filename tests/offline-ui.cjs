@@ -8,6 +8,9 @@ const fixtures = process.env.DEPLOYCP_RENDER_FIXTURES;
 assert(fixtures && path.isAbsolute(fixtures), "Set DEPLOYCP_RENDER_FIXTURES");
 const assets = path.resolve(process.env.DEPLOYCP_TEST_ASSETS || path.join(__dirname, "../frontend/assets"));
 const cases = [
+  ["docker","docker","Containers"],
+  ["postgresdb","","Connection"],
+  ["redisdb","","Connection"],
   ["create", "", "Deploy New Platform"],
   ["services", "services", "Managed System Services"],
   ["general", "general", "Panel Identity"],
@@ -48,7 +51,7 @@ async function check(browser, width) {
   const quoted = 'draft "A" <b>v1.txt';
   let testFolders = false, slowFolder;
   const replacements = [];
-  let current, attempts = 0, logLists = 0;
+  let current, attempts = 0, logLists = 0, interrupted=false, validated=false, bulkActions=0, installs=0, engineReady=false, settingsReady=false;
   const accessLine = '  127.0.0.1 "GET /path?a=1&b=2 HTTP/1.1" 200 54 <em>literal</em>  ';
   await page.route("**/*", async route => {
     const req = route.request();
@@ -56,6 +59,57 @@ async function check(browser, width) {
     if (url.origin !== "http://deploycp.invalid") {
       failures.push("Unexpected remote origin " + url.origin);
       return route.abort();
+    }
+    if (['/postgresdb','/redisdb'].includes(url.pathname) && req.method()==='POST'){
+      const body=req.postDataBuffer().toString();
+      assert.match(body,/name="password"/);
+      assert.match(body,/name="_csrf"/);
+      const mode=body.match(/name="mode"\r\n\r\n(\w+)/)[1];
+      if(mode==='query') assert.match(body,/RUN/);
+      if(mode==='import') assert.match(body,/IMPORT/);
+      if(mode==='export')return route.fulfill({contentType:'application/octet-stream',body:'SELECT 1;'});
+      return route.fulfill({json:{result:mode==='tables'?'orders\n':mode+' <em>literal</em>'}});
+    }
+    if (/^\/websites\/\d+\/docker$/.test(url.pathname)) {
+      if(req.method()==='POST'){
+        const form=new URLSearchParams(req.postData());
+        assert(form.get('_csrf'));
+        assert.equal(form.get('action'),'validate');
+        assert.equal(form.get('Vars'),'DB_PASSWORD=ui-test');
+        assert.equal(form.get('Env'),'worker.LOG=warn');
+        assert.equal(form.get('Port'),'8080');validated=true;
+        return route.fulfill({json:{ok:true}});
+      }
+      if(url.searchParams.get('view')==='history')return route.fulfill({json:[{At:new Date(),CPU:4,Memory:120,Available:true}]});
+      if(url.searchParams.get('view')==='logs')return route.fulfill({json:{Logs:'<em>literal</em>'}});
+      if(interrupted)return route.fulfill({json:{Status:'Interrupted',Restoring:'1827791095100',RestoreSafety:'1827791095200',Backups:['1827791095200','1827791095100','1827791094900'],History:['1827791095001']}});
+      return route.fulfill({json:{Pending:validated?'1827791095100':'',PendingKeys:['worker.LOG','DB_PASSWORD'],Services:['web','worker'],Source:'compose.yaml · web',Active:'1827791095001',Status:'Healthy',Primary:'web',Port:32100,Target:8080,Options:{Port:8080,File:'compose.yaml',Primary:'web'},History:['1827791095001','1827791094001'],Rows:['web','worker'].map(Name=>({Name,Engine:Name==='worker'?'postgres':'',State:'running',Health:'healthy',Restarts:0,Required:true,Image:'studio:stable',CPU:'4%',Memory:'120 MiB / 512 MiB',Network:'1 MB / 2 MB',IO:'8 MB / 4 MB',Pids:8}))}});
+    }
+    if (url.pathname==='/settings/jobs' && current==='services' && installs===3) {
+      settingsReady=true;
+      return route.fulfill({json:[{id:81,state:'complete'}]});
+    }
+    if (url.pathname==='/settings/jobs' && current==='create') {
+      engineReady=installs===2;
+      return route.fulfill({json:[{id:81,state:engineReady?'complete':'failed',detail:'Check package sources.'}]});
+    }
+    if (url.pathname==='/settings/docker') {
+      if(req.method()==='POST'){
+        const f=new URLSearchParams(req.postData());
+        if(f.get('action')==='install'){
+          assert.equal(current,installs===2?'services':'create');
+          assert.equal(f.get('confirm'),'INSTALL');
+          assert.equal(req.headers().prefer,'respond-async');
+          assert(f.get('_csrf')); installs++;
+          return route.fulfill({json:{job:81}});
+        }
+        assert.equal(++bulkActions,1);assert.equal(f.get('confirm'),'BULK');assert.equal(f.get('ids'),'7');
+        assert.equal(f.get('action'),'start');assert(f.get('_csrf'));
+        return route.fulfill({json:{ok:true}});
+      }
+      if(url.searchParams.get('view')==='engine' && ((current==='create' && !engineReady) || (current==='services' && !settingsReady)))return route.fulfill({status:422,json:{error:'Enable rootless Docker hosting in Settings → Services first.'}});
+      if(url.searchParams.get('view')==='engine')return route.fulfill({json:{Version:'28.1',Compose:'2.37',Buildx:'buildx'}});
+      return route.fulfill({json:[{ID:7,URL:'/platforms/7#docker',Name:'studio.test',Sample:{Status:'Healthy',Running:2,Total:2,At:new Date()}}]});
     }
     if (url.pathname.endsWith('/elfinder')) {
       if (req.headers()['content-type'].startsWith('multipart/form-data')) {
@@ -192,6 +246,78 @@ async function check(browser, width) {
     const heading = label.startsWith("#") ? page.locator(label) : page.getByText(label, {exact: true}).first();
     await heading.waitFor({state: "visible", timeout: 5000});
     await heading.evaluate(el => el.scrollIntoView({block:"center"}));
+    if(view==='postgresdb'||view==='redisdb'){
+      const f=page.locator('#dc-database');
+      await f.locator('[name=user]').fill('app');
+      await f.locator('[name=password]').fill('ui-test');
+      if(view==='postgresdb'){
+        await f.locator('[name=database]').fill('shop');
+        await f.locator('[value=tables]').click();
+        await f.getByText('orders',{exact:true}).click();
+        await f.locator('pre').getByText('preview <em>literal</em>').waitFor({timeout:4000});
+        await f.locator('summary').first().click();
+        await f.locator('textarea').fill('SELECT 1;');
+        page.once('dialog',d=>d.accept());
+        await f.locator('[value=query]').click();
+        await f.locator('pre').getByText('query <em>literal</em>').waitFor({timeout:4000});
+        await f.locator('summary').first().click();
+        await f.locator('summary').last().click();
+        await f.locator('[type=file]').setInputFiles({name:'input.sql',mimeType:'text/plain',buffer:Buffer.from('SELECT 1;')});
+        page.once('dialog',d=>d.accept('IMPORT'));
+        await f.locator('[value=import]').click();
+        await f.locator('pre').getByText('import <em>literal</em>').waitFor({timeout:4000});
+        await f.locator('summary').last().click();
+        const download=page.waitForEvent('download',{timeout:4000});
+        await f.locator('[value=export]').click();
+        assert.equal((await download).suggestedFilename(),'shop.sql');
+      }else{
+        await f.locator('[value=info]').click();
+        await f.locator('pre').getByText('info <em>literal</em>').waitFor({timeout:4000});
+      }
+      assert.equal(await f.locator('pre em').count(),0);
+      await f.locator('[type=reset]').click();
+      assert.equal(await f.locator('[name=password]').inputValue(),'');
+      await heading.evaluate(el=>el.scrollIntoView({block:'center'}));
+    }
+    if(view==='docker'){
+      await page.locator('[data-rows] strong').first().waitFor({timeout:4000});
+      await page.locator('[data-logbox] summary').click();
+      await page.locator('[data-output]').getByText('<em>literal</em>').waitFor({timeout:4000});
+      assert.equal(await page.locator('[data-output] em').count(),0);
+      await page.locator('[data-logbox] summary').click();
+      await page.locator('[data-config] > summary').click();
+      assert.match(await page.getByText('Manage database').getAttribute('href'),/\/docker\/postgres\/worker\/1827791095001$/);
+      await page.locator('[data-plan] summary').first().click();
+      await page.locator('[data-plan] [name=Vars]').fill('DB_PASSWORD=ui-test');
+      await page.locator('[data-plan] [name=Env]').fill('worker.LOG=warn');
+      await page.getByText('Validate snapshot',{exact:true}).click();
+      await page.getByText('Completed · validate',{exact:true}).waitFor({timeout:4000});
+      assert.equal(await page.locator('[data-plan] [name=Vars]').inputValue(),'');
+      assert.equal(await page.locator('[data-plan] [name=Env]').inputValue(),'');
+      const deploy=page.locator('[data-action=deploy]');
+      await deploy.waitFor({state:'visible',timeout:4000});
+      assert.match(await page.locator('[data-review]').innerText(),/worker.LOG, DB_PASSWORD/);
+      assert(!((await page.locator('[data-review]').innerText()).includes('ui-test')));
+      assert.equal(await deploy.getAttribute('data-revision'),'1827791095100');
+      await page.locator('[data-config] > summary').click();
+      await page.locator('[data-plan] [name=Port]').fill('8081');
+      assert(await deploy.isHidden());
+      await page.locator('[data-config] > summary').click();
+      interrupted=true;
+      await page.locator('[data-refresh]').click();
+      await page.locator('[data-release]').getByText(/safety backup 1827791095200/).waitFor({timeout:4000});
+      const recovery=page.getByText('Backups and recovery',{exact:true});
+      await recovery.click();
+      assert.equal(await page.locator('[data-action=restore]').count(),2);
+      assert.equal(await page.locator('[data-action=rollback]').count(),0);
+      assert.equal(await page.locator('[data-action=forget]:visible').count(),0);
+      assert(await page.locator('[data-action=resume]').isHidden());
+      await recovery.click();
+      interrupted=false;
+      await page.locator('[data-refresh]').click();
+      await page.locator('[data-rows] strong').first().waitFor({timeout:4000});
+      await heading.evaluate(el => el.scrollIntoView({block:'start'}));
+    }
     if (view === "site" && tab !== "file-manager") assert.deepEqual(fileRequests,[]);
     if (tab === "file-manager") {
       await page.waitForFunction(() => document.querySelector("#fm-btn-upload") !== null);
@@ -355,7 +481,24 @@ async function check(browser, width) {
     }
     assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
     if (view === "create") {
-      assert.equal(await page.locator(".pw-stack-icon svg").count(), 6);
+      assert.equal(await page.locator(".pw-stack-icon svg").count(), 7);
+      await page.locator('.sa-tile[data-kind="docker"]').click();
+      const setup=page.locator('#sa-docker'), install=setup.getByRole('button',{name:'Install Docker'});
+      await install.waitFor({timeout:4000});
+      await setup.screenshot({path:path.join(fixtures,'setup'+width+'.png'),animations:'disabled'});
+      page.once('dialog',d=>d.dismiss());
+      await install.click();
+      assert.equal(installs,0);
+      for(const expected of [/Check package sources/,/Ready · Engine/]){
+        page.once('dialog',d=>d.accept('INSTALL'));
+        await install.click();
+        assert(await page.locator('.pw-submit-btn').isDisabled());
+        await setup.locator('output').getByText(expected).waitFor({timeout:7000});
+        assert(await page.locator('.pw-submit-btn').isEnabled());
+      }
+      assert.equal(installs,2);
+      assert(await install.isHidden());
+      await page.getByRole("button", {name:"Reset Flow"}).click();
       await page.locator('.sa-tile[data-kind="static"]').click();
       await page.fill("#sa-domain", "old.test");
       await page.fill("#sa-root-path", "/old/htdocs");
@@ -518,6 +661,20 @@ async function check(browser, width) {
       assert.match(await page.inputValue("#ssh-password"), /^[A-Za-z0-9_-]{24}$/);
     }
     if (view === "services") {
+      const install=page.getByRole('button',{name:'Install Docker'});
+      await install.waitFor({timeout:4000});
+      page.once('dialog',dialog=>dialog.accept('INSTALL'));
+      await install.click();
+      await page.locator('.docker-ui output').getByText(/Ready · Engine/).waitFor({timeout:7000});
+      assert.equal(installs,3);
+      assert(await install.isHidden());
+      await page.locator('[data-engine]').click();
+      await page.locator('.docker-ui output').getByText(/Ready · Engine/).waitFor({timeout:4000});
+      await page.locator('[data-apps] input').check();
+      page.once("dialog",dialog=>dialog.accept());
+      await page.locator('[data-bulk] [data-action=start]').click();
+      await page.locator('.docker-ui output').getByText('Completed · start').waitFor({timeout:4000});
+      await page.locator('[data-docker=settings]').screenshot({path:path.join(fixtures,'engine'+width+'.png'),animations:'disabled'});
       const cards = page.locator("[data-runtime-card]");
       assert.equal(await cards.count(), 4);
       assert.equal(await cards.locator('select.runtime-version-select').count(), 4);

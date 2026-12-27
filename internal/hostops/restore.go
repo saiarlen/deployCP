@@ -53,7 +53,7 @@ func (s siteRecord) canRestoreWithoutService() bool {
 		return false
 	}
 	switch s.Kind {
-	case "static", "php", "go", "node", "python", "binary":
+	case "static", "php", "go", "node", "python", "binary", "docker":
 		return true
 	}
 	return false

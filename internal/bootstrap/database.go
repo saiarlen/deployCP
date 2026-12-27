@@ -21,13 +21,14 @@ import (
 )
 
 // Connection options apply to every pooled handle, including handles reopened
-// after an idle interval. Escape literal question marks in database filenames.
+// after an idle interval. Sync committed WAL entries so a host crash cannot
+// roll back acknowledged panel changes on storage that honors fsync.
 func sqliteDSN(path string) string {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return path
 	}
-	return (&url.URL{Scheme: "file", Path: absolute, RawQuery: "_busy_timeout=5000&_foreign_keys=on&_txlock=immediate"}).String()
+	return (&url.URL{Scheme: "file", Path: absolute, RawQuery: "_busy_timeout=5000&_foreign_keys=on&_txlock=immediate&_synchronous=FULL"}).String()
 }
 
 func NewDB(cfg *config.Config) (*gorm.DB, error) {
@@ -73,7 +74,7 @@ func databaseLogger() logger.Interface {
 
 // v1.2 never adopts an unknown database. Append future changes to this list
 // and write their ledger entry in the same transaction as the schema change.
-var schemaMigrations = []func(*gorm.DB) error{createSchema, jobs.Migrate, backupAuthentication, publicSubpath, jobs.Migrate, maintenanceMessage, managedBuildSettings}
+var schemaMigrations = []func(*gorm.DB) error{createSchema, jobs.Migrate, backupAuthentication, publicSubpath, jobs.Migrate, maintenanceMessage, managedBuildSettings, func(db *gorm.DB) error { return db.AutoMigrate(&models.DockerMetric{}) }}
 
 func managedBuildSettings(db *gorm.DB) error {
 	for _, field := range []string{"BuildPreset", "BuildSubdir"} {
@@ -159,6 +160,7 @@ func createSchema(db *gorm.DB) error {
 		&models.SiteUser{},
 		&models.Website{},
 		&models.WebsiteDomain{},
+
 		&models.TwoFactor{},
 		&models.AppEnvVar{},
 		&models.ManagedService{},

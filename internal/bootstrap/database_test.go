@@ -164,3 +164,34 @@ func TestMaintenanceSchemaUpgrade(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerMigrationFromManagedV129(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "existing.sqlite")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = applySchema(db, schemaMigrations[:7]); err != nil {
+		t.Fatal(err)
+	}
+	if db.Migrator().HasTable(&models.DockerMetric{}) {
+		t.Fatal("previous schema contains metrics")
+	}
+	site := models.Website{Name: "existing.test", Type: "php", PHPVersion: "8.5", RootPath: "/home/deploycp-sites/existing.test/htdocs"}
+	if err = db.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = applySchema(db, schemaMigrations); err != nil {
+			t.Fatal(err)
+		}
+		var got models.Website
+		if err = db.First(&got, site.ID).Error; err != nil || got.Type != site.Type || got.RootPath != site.RootPath || got.PHPVersion != site.PHPVersion || !db.Migrator().HasTable(&models.DockerMetric{}) {
+			t.Fatalf("existing site changed or metrics missing: %v", err)
+		}
+	}
+}

@@ -72,8 +72,9 @@ func (s siteRecord) errorPages() string {
 		}
 		config += "\n error_page 503 @dcp_maintenance;\n location @dcp_maintenance { " + p.response(200) + " }"
 	}
-	if (s.Port != 0 || s.Kind == "php") && (!s.Disabled || s.MaintenanceIPs != "") {
-		if s.Port != 0 {
+	proxy := s.Port != 0 || s.Kind == "docker" && s.ContainerProxy
+	if (proxy || s.Kind == "php") && (!s.Disabled || s.MaintenanceIPs != "") {
+		if proxy {
 			config += "\n proxy_intercept_errors off;"
 		} else {
 			config += "\n fastcgi_intercept_errors off;"

@@ -2,14 +2,36 @@
 
 See the [v1.2 systemd and recovery report](v1.2-systemd-readiness.md) for the fresh systemd installation. Earlier phases and measurements below are historical v1 results.
 
+## v1.3.0 Docker hosting checks
+
+**Release hold.** ARM64 Linux guests on Apple Virtualization experienced kernel faults during server backup and reboot checks. Ubuntu 26.04 (7.0.0-56-generic) reported a paging fault during a backup and a separate panic involving systemd during a post-boot setup retry. AlmaLinux 9.9 (5.14.0-741.38.1.el9_9) panicked in the SELinux kernel code during Docker startup. The affected AlmaLinux disk subsequently reported ext4 inode checksum errors and was retired. These observations do not establish a cause. A successful retry is insufficient to clear this risk.
+
+The [operator guide](docker-hosting.md) describes the supported Compose subset, controls and recovery procedure. Local tests used real systemd, cgroup v2, Nginx and rootless Docker CE 29.10.2 in private ARM64 VMs. The tests drove the installed panel through authenticated HTTP requests. Browser coverage used fixtures.
+
+| Area | Observed result across the local trials |
+| --- | --- |
+| Installation | Ubuntu Full and AlmaLinux Custom installed Docker automatically. The panel setup job enabled Docker on existing installations. Interrupted panel installs resumed. The isolated Linux suite upgraded a local v1.2.8 build and verified rollback. |
+| Routing | Verified Nginx, self-signed HTTPS, WebSocket upgrade and a text frame, maintenance and return to service. The Mac reached HTTP on both guests while the selected loopback app ports and port 5432 were inaccessible. Each platform completed a 3,000-request HTTP burst without a failed response after the gateway fixes. |
+| Operation | Ran an image, a standalone Dockerfile, a Python project and multi-service Compose builds. Checked cgroup limits, live stats, history, service logs, dependency protection, individual and bulk actions, rebuild, redeploy, rollback, removal and purge. |
+| Data | Exercised PostgreSQL, MySQL and MariaDB queries, export and reimport, wrong password handling, Redis diagnostics, separate PostgreSQL projects, environment overrides and stale release rejection. |
+| Recovery | Verified both server archives and restored a modified PostgreSQL volume on both distributions. Recovered the Ubuntu panel database, site identity, content, Nginx, certificate and Docker project on a fresh installation. Restored the five-service project from the AlmaLinux archive onto an empty engine with SELinux enforcing. Verified all three SQL markers, Redis and HTTPS again after reboot with no failed systemd units. A modified manual backup was refused before replacing live data. |
+
+The Ubuntu fault left a newly issued test certificate on disk without its corresponding panel record. SQLite now uses FULL synchronization on every connection. The pooled connection test checks this setting. Host crash durability still needs a separate rehearsal. Preserve system logs and offline copies of backups before attempting any recovery on a damaged server.
+
+### Open release checks
+
+- [ ] Reproduce or rule out the guest faults on independent hosts, including the intended production architecture. Compare clean OS, Docker-only and DeployCP runs with the same kernel. Check the filesystem offline after an unclean shutdown.
+- [ ] Repeat cold boots, multi-hour traffic, active database writes, interrupted recovery and low-disk backup behavior. Test alert cooldown, recovery notifications and actual log rollover under sustained load.
+- [ ] Rehearse the signed production package upgrade on populated Ubuntu and RHEL-family hosts. Verify existing native sites and unrelated Docker workloads, host policy, SSH continuity and firewall rules before cutover.
+
 ## Installation profiles
 
 | Profile | Requested components on a fresh host |
 | --- | --- |
 | Minimal | Panel, SQLite, Nginx, TLS tools and base host safeguards including cron, firewall tools, fail2ban and logrotate |
 | Standard | Minimal plus PHP-FPM, PHP database tools and MariaDB. Default for new installs |
-| Full | Standard plus PostgreSQL, Redis, ProFTPD with required TLS and Varnish |
-| Custom | Minimal plus selected components from `php,mariadb,postgres,redis,ftp,varnish` |
+| Full | Standard plus PostgreSQL, Redis, ProFTPD with required TLS, Varnish and rootless Docker |
+| Custom | Minimal plus selected components from `php,mariadb,postgres,redis,ftp,varnish,docker` |
 
 ### v1.2.4 release checks
 
@@ -51,18 +73,18 @@ Adding PHP to a Minimal installation through **Settings → Services** uses the 
 
 On Ubuntu 26.04, verify that `php8.5-fpm` and `mariadb-server` have APT candidates. The PHP packages require the Ubuntu Universe repository. Check a fresh Standard install with `sudo systemctl is-active php8.5-fpm mariadb nginx deploycp deploycp-ingress` and `sudo deploycp verify-host`. In **Create Platform**, confirm PHP 8.5 is selectable. A PHP or WordPress platform still needs its own site content and database setup.
 
-To repeat the Ubuntu Docker check, build a trusted v1.2.9 archive for the Docker host architecture. For ARM64, run the following from the source root.
+To repeat the Ubuntu Docker check, build a trusted v1.3.0 archive for the Docker host architecture. For ARM64, run the following from the source root.
 
 ```bash
-VERSION=v1.2.9 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
-bash tests/ubuntu-php-docker.sh dist/deploycp-v1.2.9-linux-arm64.tar.gz
+VERSION=v1.3.0 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+bash tests/ubuntu-php-docker.sh dist/deploycp-v1.3.0-linux-arm64.tar.gz
 ```
 
 The image preparation downloads Ubuntu packages and WordPress. The fresh container has no network or host mounts and starts without PHP or MariaDB. APT uses the cached Ubuntu indexes and archives, so offline index refresh warnings are expected. Service management, socket activation and firewall commands are simulated. Nginx, PHP-FPM, MariaDB, WordPress and both panel processes run as real processes. This check does not validate boot under systemd or public HTTPS.
 
 The v1.2.4 trial checks PHP dropdown recovery, automatic library installation, background Go installation, managed Python, default switching, active default protection and removal. It also checks damaged archives, missing bundled npm, recovery of a broken default link and preservation of an independent system command with the same version. Ubuntu 26.04 ARM64 exercised PHP 8.5.4, Go 1.26.12 and 1.27.5, Python 3.14.4 and Node.js 22.24.0, 24.24.0 and 26.15.1 with bundled npm.
 
-Run `go mod download` then `bash tests/runtime-rpm-docker.sh` for the AlmaLinux 9 runtime catalog, signed DNF transactions, parallel Python and FPM socket checks. To also run the fresh custom PHP installation and exercise runtime management via the authenticated panel, run `bash tests/alma-php-docker.sh dist/deploycp-v1.2.9-linux-arm64.tar.gz` with the native architecture archive. This lab enables EPEL for Certbot and Fail2ban in its image. It verifies a new PHP site over HTTP through Nginx. The runtime Docker tests download pinned Node.js and Go archives and, for the extended SSH checks, the Python 3.13.18 archive during preparation unless `DEPLOYCP_RUNTIME_ARCHIVES` points to a directory containing the verified files. The simulations use real runtimes and a service manager stub. Verify systemd and enforcement policies separately on target VMs.
+Run `go mod download` then `bash tests/runtime-rpm-docker.sh` for the AlmaLinux 9 runtime catalog, signed DNF transactions, parallel Python and FPM socket checks. To also run the fresh custom PHP installation and exercise runtime management via the authenticated panel, run `bash tests/alma-php-docker.sh dist/deploycp-v1.3.0-linux-arm64.tar.gz` with the native architecture archive. This lab enables EPEL for Certbot and Fail2ban in its image. It verifies a new PHP site over HTTP through Nginx. The runtime Docker tests download pinned Node.js and Go archives and, for the extended SSH checks, the Python 3.13.18 archive during preparation unless `DEPLOYCP_RUNTIME_ARCHIVES` points to a directory containing the verified files. The simulations use real runtimes and a service manager stub. Verify systemd and enforcement policies separately on target VMs.
 
 The v1.2.1 and v1.2.2 ARM64 Docker runs on Ubuntu 26.04 selected PHP 8.5.4 and MariaDB 11.8.6. The panel provisioned a WordPress platform, and the test loaded Ubuntu's WordPress package into its document root. Nginx and the per-site FPM pool handled installation and a second request. Both requests returned the value stored in MariaDB, and a request for `wp-config.php` returned 403. A separate Minimal install added PHP 8.5 through the dashboard.
 
@@ -89,10 +111,13 @@ System packages may bring additional dependencies, including database clients. M
 ```bash
 sudo DEPLOYCP_PROFILE=minimal bash scripts/linux/install.sh
 sudo DEPLOYCP_PROFILE=standard bash scripts/linux/install.sh
-sudo DEPLOYCP_PROFILE=custom DEPLOYCP_COMPONENTS=php,postgres bash scripts/linux/install.sh
+sudo DEPLOYCP_PROFILE=full bash scripts/linux/install.sh
+sudo DEPLOYCP_PROFILE=custom DEPLOYCP_COMPONENTS=php,postgres,docker bash scripts/linux/install.sh
 ```
 
 The matching remote bootstrap also accepts `--profile minimal`. The fresh installer refuses an existing environment file. On installed servers use the panel updater for release changes. Servers without a recorded profile appear as Custom.
+
+Interactive Custom installations offer a checklist when `DEPLOYCP_COMPONENTS` is unset. Docker setup requires access to signed packages. If it fails, the panel finishes installation and shows a warning. Retry from Settings → Services. On existing installations, expanding to Full covers native components only. Docker always requires separate confirmation.
 
 ### Expanding after months of use
 

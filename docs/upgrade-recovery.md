@@ -1,8 +1,12 @@
 # Upgrade and recovery runbook
 
-DeployCP v1.2 uses a new installation and schema. Only update a v1.2 installation with the v1.2 updater. Keep an independent backup and test recovery before updates.
+DeployCP v1.3.0 retains the managed v1.2 installation layout. Older v1.1 installations require a separate migration. Keep an independent backup and test recovery before updates.
 
-## Verify v1.2.9
+## Verify v1.3.0
+
+Check that existing sites and runtimes remain available. Upgrades leave Docker unchanged, even for an existing Full profile. Use Settings → Services → Docker hosting to enable its dedicated rootless engine. Check the [Docker hosting and recovery guide](docker-hosting.md) before enabling it. Recover the pre-upgrade database together with its matching binary if rolling back the migration.
+
+## Verify the v1.2.9 fixes
 
 The dashboard Services total should match **Settings → Services**, including stopped services. In **Settings → Users**, search for a platform and check that clearing the search keeps the selection.
 
@@ -177,7 +181,7 @@ Use the hexadecimal ID from the list. Verification reads all repository data and
 
 ### Moving to a different Linux host
 
-Before copying files onto the replacement host, run `sudo bash scripts/linux/check-backup.sh /private/recovered/deploycp.tar.gz` from a verified release on an isolated Linux machine. The offline check uses Python 3, SQLite and util-linux. It drops privileges, checks the gzip stream, required metadata, SQLite integrity and exported file inventory. It needs temporary space for the snapshot. It cannot authenticate a local archive or prove that an import will succeed. Use a known-good protected copy. Older archives without the recovery manifest require manual checks.
+Before copying files onto the replacement host, run `sudo bash scripts/linux/check-backup.sh /private/recovered/deploycp.tar.gz` from a verified release on an isolated Linux machine. The offline check uses Python 3, SQLite and util-linux. It drops privileges, checks the gzip stream, required metadata, SQLite integrity and exported file inventory. For each active Docker proxy in a site-content backup, it checks the project key, core export entries and a nonempty archive for every named volume listed in the export. The project restore verifies the full file manifest, including volume data. It needs temporary space for the snapshot. It cannot authenticate a local archive or prove that an import will succeed. Use a known-good protected copy. Older archives without the recovery manifest require manual checks.
 
 Compare `deploycp-recovery.info` and `deploycp-identities` with the new installation. Check architecture, scope, UID/GID conflicts and the site roots before restoring. Recover into private staging and inspect symlinks before promoting individual files. Never unpack an archive over a live system. Reinstall the matching runtime packages, recover database roles and test imports, and verify TLS files, virtual FTPS credentials, ACLs and service definitions before cutover.
 

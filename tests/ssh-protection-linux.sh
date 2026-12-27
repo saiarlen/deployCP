@@ -18,6 +18,9 @@ SH
 cat >/tmp/ssh-fixture/fail2ban-client <<'SH'
 #!/usr/bin/env bash
 case "$*" in
+  ping)
+    echo ping >>/tmp/pings
+    [[ $(wc -l </tmp/pings) -ge 2 ]] ;;
   'status sshd') ;;
   'get sshd banip') echo "${BANNED:-}" ;;
   '-t') [[ ${FAIL:-} != test ]] ;;
@@ -39,6 +42,7 @@ refuse() {
 }
 export PORT=22
 protect install
+[[ $(wc -l </tmp/pings) == 2 ]]
 sed -i '/^port = /d' "$jail" # Existing v1.2.1 stock file
 export PORT=7722
 if protect verify; then exit 1; fi

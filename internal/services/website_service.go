@@ -2088,6 +2088,10 @@ func (s *WebsiteService) validate(in WebsiteInput) error {
 	}
 	switch in.Type {
 	case "static", "proxy", "php":
+	case "docker":
+		if !s.cfg.App.Separated || in.ShellRuntime != "" || in.ProxyTarget != "" {
+			return fmt.Errorf("Docker requires a managed Linux platform")
+		}
 	default:
 		return fmt.Errorf("type must be static, php, or proxy")
 	}

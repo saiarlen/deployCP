@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Run from the checkout with a locally built native Linux archive.
 set -euo pipefail
-archive=${1:?pass the trusted v1.2.9 Linux archive for the Docker host architecture}
+archive=${1:?pass the trusted v1.3.0 Linux archive for the Docker host architecture}
 [[ -f $archive ]]
 case "$(docker info --format '{{.Architecture}}')" in
   arm64|aarch64) arch=arm64 ;;
   amd64|x86_64) arch=amd64 ;;
   *) exit 2 ;;
 esac
-[[ $(basename "$archive") == "deploycp-v1.2.9-linux-$arch.tar.gz" ]]
+[[ $(basename "$archive") == "deploycp-v1.3.0-linux-$arch.tar.gz" ]]
 image="deploycp-alma-php:lab-$$-$RANDOM"
 trial=
 cleanup() {
@@ -37,7 +37,7 @@ grep -q '^AlmaLinux release 9' /etc/redhat-release
 [[ ! -e /usr/bin/php && ! -e /usr/bin/node ]]
 ssh-keygen -A
 mkdir -p /run/sshd
-export DEPLOYCP_REAL_DNF=1 DEPLOYCP_VERSION=v1.2.9
+export DEPLOYCP_REAL_DNF=1 DEPLOYCP_VERSION=v1.3.0
 source tests/install-linux.sh custom
 php-fpm -t
 test -S /run/php-fpm/www.sock

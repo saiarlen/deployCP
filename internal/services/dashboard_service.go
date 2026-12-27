@@ -73,12 +73,14 @@ type DashboardHistoryPoint struct {
 }
 
 type DashboardService struct {
-	services *ServiceService
-	repos    *repositories.Repositories
-	once     sync.Once
-	stop     chan struct{}
-	done     chan struct{}
-	mu       sync.Mutex
+	DockerMonitor func(<-chan struct{})
+	monitor       sync.WaitGroup
+	services      *ServiceService
+	repos         *repositories.Repositories
+	once          sync.Once
+	stop          chan struct{}
+	done          chan struct{}
+	mu            sync.Mutex
 
 	sampleMu  sync.Mutex
 	sampledAt time.Time
@@ -100,6 +102,9 @@ func NewDashboardService(repos *repositories.Repositories, services *ServiceServ
 
 func (s *DashboardService) StartCollector() {
 	s.once.Do(func() {
+		if s.DockerMonitor != nil {
+			s.monitor.Go(func() { s.DockerMonitor(s.stop) })
+		}
 		go s.collectorLoop()
 	})
 }
@@ -232,7 +237,7 @@ func (s *DashboardService) History(rangeKey string) ([]DashboardHistoryPoint, er
 	return points, nil
 }
 
-func (s *DashboardService) StopCollector() { close(s.stop); <-s.done }
+func (s *DashboardService) StopCollector() { close(s.stop); <-s.done; s.monitor.Wait() }
 func (s *DashboardService) collectorLoop() {
 	defer close(s.done)
 	ticker := time.NewTicker(1 * time.Minute)

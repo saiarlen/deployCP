@@ -1108,6 +1108,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 
 <div class="manage-tabs" id="manage-tabs">
   <button class="manage-tab manage-tab-active" data-tab="settings"><i data-lucide="settings"></i><span>Settings</span></button>
+  {{ if Item.Type == "docker" }}<button class="manage-tab" data-tab="docker"><i data-lucide="container"></i><span>Docker</span></button>{{ end }}
   <button class="manage-tab" data-tab="vhost"><i data-lucide="server"></i><span>Vhost</span></button>
   <button class="manage-tab" data-tab="databases"><i data-lucide="database"></i><span>Databases</span></button>
   <button class="manage-tab" data-tab="varnish"><i data-lucide="layers"></i><span>Varnish Cache</span></button>
@@ -1121,12 +1122,17 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 </div>
 
 <!-- ═══════════ Settings ═══════════ -->
+{{ if Item.Type == "docker" }}
+<div class="manage-panel" data-panel="docker">{{ include "platform_docker" }}</div>
+{{ end }}
 <div class="manage-panel manage-panel-active" data-panel="settings">
   {{ if CacheOn }}<p class="surface p-4 mb-4 text-sm">Disable the Varnish policy before enabling maintenance, changing the public root or deleting this site.</p>{{ end }}
   <div class="platform-settings-stack">
 
   <!-- Domain Settings -->
-  {{ if ManagedVhost && ProxySite }}
+  {{ if Item.Type == "docker" }}
+  <div class="surface p-5"><h3 class="settings-section-title">Docker application</h3><p class="settings-section-copy">Upload source to htdocs or use Git. Open Docker to validate and deploy a snapshot. Website backups cover source files. Back up containers and named volumes in Docker.</p></div>
+  {{ else if ManagedVhost && ProxySite }}
   <div class="surface p-5">
     <h3 class="settings-section-title">Platform Structure</h3>
     <p class="settings-section-copy">Application files are under <code>{{ RootPathBase }}</code>. {{ if LinkedApp != nil }}Nginx forwards requests to the runtime service.{{ else }}Visitors see the awaiting deployment page until you attach a service.{{ end }}</p>
@@ -1173,7 +1179,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     <div class="settings-section-head">
       <div>
         <h3 class="settings-section-title">Primary Access</h3>
-        <p class="settings-section-copy">SSH opens in the platform home directory.{{ if !ProxySite }} The public root is <code>{{ PublicRoot }}</code>.{{ end }}</p>
+        <p class="settings-section-copy">SSH opens in the platform home directory.{{ if !ProxySite && Item.Type != "docker" }} The public root is <code>{{ PublicRoot }}</code>.{{ end }}</p>
       </div>
       {{ if Item.SiteUser }}
       <span class="badge {{ if Item.SiteUser.IsActive && Item.SiteUser.SSHEnabled }}badge-ok{{ else }}badge-neutral{{ end }}">{{ if !Item.SiteUser.IsActive }}Inactive{{ else if Item.SiteUser.SSHEnabled }}Active{{ else }}SSH disabled{{ end }}</span>
@@ -1887,7 +1893,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <details class="text-xs mt-3"><summary class="cursor-pointer">Supported site rules and examples</summary>
       <div class="mt-2 space-y-2">
       {{ if Item.Type == "static" && !ProxySite }}<p><code>spa_fallback on;</code> serves index.html for missing routes. Set <code>asset_cache 7d;</code> for CSS, JS, images and fonts. Choose 1h, 1d, 7d or 30d.</p>{{ end }}
-      {{ if ProxySite }}<p>Use <code>websocket on;</code> for upgrades. Set proxy_read_timeout, proxy_connect_timeout or proxy_send_timeout from 1s to 300s.</p>{{ end }}
+      {{ if ProxySite || Item.Type == "docker" }}<p>Use <code>websocket on;</code> for upgrades. Set proxy_read_timeout, proxy_connect_timeout or proxy_send_timeout from 1s to 300s.</p>{{ end }}
       <p><code>redirect /old /new;</code> sends a permanent redirect. <code>rewrite /help /guide;</code> routes internally. Use exact local paths without chains.</p>
       <p><code>add_header X-Content-Type-Options nosniff;</code> · X-Frame-Options accepts DENY or SAMEORIGIN. Referrer-Policy accepts no-referrer or strict-origin-when-cross-origin.</p>
       </div></details>

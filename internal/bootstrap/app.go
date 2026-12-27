@@ -198,9 +198,7 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 	siteUserService := services.NewSiteUserService(cfg, repos.SiteUsers, platformAdapter, auditService)
 	serviceService := services.NewServiceService(cfg, repos.Services, repos.Settings, platformAdapter, auditService, packageService)
 	dashboardService := services.NewDashboardService(repos, serviceService)
-	if serve {
-		dashboardService.StartCollector()
-	}
+
 	settingsService := services.NewSettingsService(cfg, repos.Settings, repos.UserPrefs, auditService)
 	if cfg.App.Separated {
 		name, _ := settingsService.Get("panel_custom_domain")
@@ -226,6 +224,12 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 	reconcileService := services.NewReconcileService(repos, websiteService, appService, firewallService, cronService, ftpService, varnishService, databaseService)
 	hostLifecycleService := services.NewHostLifecycleService(cfg, repos, platformAdapter, websiteService, appService, siteUserService, databaseService, firewallService, ftpService, sslService)
 	platformOpsService := services.NewPlatformOpsService(cfg, repos, platformAdapter, websiteService, appService, auditService)
+	if serve {
+		if cfg.App.Separated {
+			dashboardService.DockerMonitor = platformOpsService.MonitorDocker
+		}
+		dashboardService.StartCollector()
+	}
 	if !httpRoutes {
 		return &Application{Config: cfg, DB: db, Repos: repos, Platform: platformAdapter,
 			PreflightService: preflightService, ReconcileService: reconcileService,
@@ -459,10 +463,13 @@ func separatedOperations(c *fiber.Ctx) error {
 	if c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead || isDatabaseUIProxyPath(path) {
 		return c.Next()
 	}
-	if c.Method() == fiber.MethodPost && (path == "/updates/install" || path == "/settings/general" || path == "/settings/runtime-versions/php/repository") {
+	if c.Method() == fiber.MethodPost && (path == "/settings/docker" || path == "/updates/install" || path == "/settings/general" || path == "/settings/runtime-versions/php/repository") {
 		return c.Next()
 	}
 	parts := strings.Split(path, "/")
+	if c.Method() == fiber.MethodPost && (len(parts) == 4 || len(parts) == 7) && parts[1] == "websites" && parts[3] == "docker" {
+		return c.Next()
+	}
 	if c.Method() == fiber.MethodPost && len(parts) == 4 && (parts[1] == "websites" || parts[1] == "apps") && parts[3] == "delete" {
 		return c.Next()
 	}
@@ -825,6 +832,14 @@ func (a *Application) registerRoutes() {
 	provisioningAllowed := middleware.ProvisioningAllowed(a.Sessions)
 	secured.Get("/", a.DashboardHandler.Index)
 	secured.Get("/settings/jobs", adminOnly, a.recentJobs)
+	secured.Get("/settings/docker", adminOnly, a.WebsiteHandler.DockerView)
+	secured.Post("/settings/docker", adminOnly, a.WebsiteHandler.DockerAction)
+	secured.Get("/websites/:id/docker", a.WebsiteHandler.DockerView)
+	secured.Post("/websites/:id/docker", a.WebsiteHandler.DockerAction)
+	const dockerDB = "/websites/:id/docker/:engine/:service/:revision"
+	dbGate := handlers.RequireDockerDatabase(a.SettingsService, a.Sessions)
+	secured.Get(dockerDB, dbGate, a.WebsiteHandler.DockerDatabase)
+	secured.Post(dockerDB, dbGate, a.WebsiteHandler.DockerDatabase)
 	secured.Get("/dashboard/live", a.DashboardHandler.Live)
 	secured.Get("/dashboard/history", a.DashboardHandler.History)
 	secured.Get("/profile", a.AuthHandler.ProfilePage)

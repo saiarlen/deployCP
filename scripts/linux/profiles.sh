@@ -5,12 +5,17 @@ profile_select() {
     minimal) components=() ;;
     php|mariadb|postgres|redis|ftp|varnish) components=("$1") ;;
     standard) components=(php mariadb) ;;
-    full) components=(php mariadb postgres redis ftp varnish) ;;
+    full)
+      components=(php mariadb postgres redis ftp varnish)
+      # Panel expansion has its own separately confirmed Docker action.
+      if [[ ${3:-} == fresh ]]; then components+=(docker); fi
+      ;;
     custom)
-      [[ "${2:-}" =~ ^(php|mariadb|postgres|redis|ftp|varnish)(,(php|mariadb|postgres|redis|ftp|varnish))*$ ]] || {
+      [[ "${2:-}" =~ ^(php|mariadb|postgres|redis|ftp|varnish|docker)(,(php|mariadb|postgres|redis|ftp|varnish|docker))*$ ]] || {
         echo "Set DEPLOYCP_COMPONENTS to comma-separated component names" >&2
         return 2
       }
+      [[ ${3:-} == fresh || ,$2, != *,docker,* ]] || return 2
       IFS=, read -ra components <<< "$2"
       ;;
     *) echo "Unknown installation profile" >&2; return 2 ;;
@@ -19,6 +24,7 @@ profile_select() {
 
 profile_has() {
   local item
+  [[ ${#components[@]} -gt 0 ]] || return 1
   for item in "${components[@]}"; do
     [[ "$item" != "$1" ]] || return 0
   done

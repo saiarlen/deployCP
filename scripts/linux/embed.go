@@ -8,3 +8,6 @@ var Profiles string
 
 //go:embed ssh-protection.sh
 var SSHProtection string
+
+//go:embed docker-hosting.sh
+var DockerHosting string

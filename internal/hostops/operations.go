@@ -28,6 +28,7 @@ const (
 )
 
 type Request struct {
+	Docker     *DockerRequest `json:",omitempty"`
 	Data       *DataTarget    `json:",omitempty"`
 	LogName    string         `json:",omitempty"`
 	Log        *SiteRef       `json:",omitempty"`
@@ -71,11 +72,26 @@ func (r Request) Check() error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	data, err := json.Marshal(r)
+	data, err := r.wireData()
 	if err != nil || len(data) > maxRequest {
 		return denied
 	}
 	return nil
+}
+
+// The helper socket carries JSON, never HTML. Avoid inflating literal
+// environment values past the framing limit during transport.
+func (r Request) wireData() ([]byte, error) {
+	if r.Docker == nil {
+		return json.Marshal(r)
+	}
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(r); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func singleComponent(target string) bool {
@@ -86,6 +102,12 @@ func singleComponent(target string) bool {
 	return false
 }
 func (r Request) validate() error {
+	if r.Docker != nil {
+		if r != (Request{Operation: "docker", Docker: r.Docker}) {
+			return denied
+		}
+		return r.Docker.validate()
+	}
 	if r.LogName != "" && (r.Log == nil || r.Operation != "site-custom-log") {
 		return denied
 	}
@@ -312,7 +334,7 @@ func decode(b []byte) (Request, error) {
 	if d.Decode(&r) != nil || d.Decode(new(any)) != io.EOF {
 		return r, denied
 	}
-	if len(b) > 8192 && r.TLS == nil {
+	if len(b) > 8192 && r.TLS == nil && r.Docker == nil {
 		return r, denied
 	}
 	return r, r.validate()
@@ -334,11 +356,18 @@ type response struct {
 	Failed bool
 }
 
+func (r Request) needsDescriptor() bool {
+	return r.Package != nil || r.Operation == "expand" || r.Operation == "site-archive" || r.Operation == "site-files" || r.Operation == "site-restore" || r.Operation == "site-import" || r.Docker != nil && r.Docker.Job.DatabasePipe()
+}
+
 func execute(r Request, lock *os.File) response {
-	if r.validate() != nil || (r.Package != nil || r.Operation == "expand" || r.Operation == "site-archive" || r.Operation == "site-files" || r.Operation == "site-restore" || r.Operation == "site-import") != (lock != nil) {
+	if r.validate() != nil || r.needsDescriptor() != (lock != nil) {
 		return response{Failed: true}
 	}
 	timeout := 45 * time.Second
+	if r.Docker != nil {
+		timeout = 41 * time.Minute
+	}
 	if r.Operation == "panel-domain" || r.Operation == "tls-issue" || r.Operation == "tls-renew" || r.Operation == "site-git" {
 		timeout = 3 * time.Minute
 	}
@@ -350,6 +379,9 @@ func execute(r Request, lock *os.File) response {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	if r.Docker != nil {
+		return r.Docker.apply(ctx, lock)
+	}
 	if r.Log != nil {
 		return r.siteLog(ctx)
 	}

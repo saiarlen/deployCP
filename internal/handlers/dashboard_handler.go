@@ -33,7 +33,7 @@ func (h *DashboardHandler) Index(c *fiber.Ctx) error {
 	loadBarPct := (metrics.Load1 / float64(vcpu)) * 100
 	loadBarPct = math.Min(100, math.Max(0, loadBarPct))
 	return h.base.Render(c, "dashboard_index", fiber.Map{
-		"Title":      "Dashboard",
+		"Title": "Dashboard", "DockerOverview": h.base.Config.App.Separated && authUserRole(c) == "admin",
 		"Metrics":    metrics,
 		"VCPUCount":  vcpu,
 		"LoadBarPct": loadBarPct,

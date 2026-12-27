@@ -21,7 +21,7 @@ if [[ -x "$release/candidate" ]]; then
   mv "$release/candidate" "$release/deploycp"
   echo "Testing upgrade between different controller builds"
 fi
-export DEPLOYCP_VERSION=v1.2.9
+export DEPLOYCP_VERSION=v1.3.0
 sqlite3() { command sqlite3 -cmd '.timeout 10000' "$@"; }
 scratch=$(mktemp -d)
 old_tree=$(stat -c '%d:%i' "$CORE_DIR")
@@ -170,7 +170,7 @@ else
   page /profile
 fi
 cmp "$CORE_DIR/bin/deploycp" /usr/local/libexec/deploycp-transfer
-grep -qx APP_VERSION=v1.2.9 "$ENV_FILE"
+grep -qx APP_VERSION=v1.3.0 "$ENV_FILE"
 for action in prepare-update bootstrap-host verify-host; do
   if "$release/deploycp" "$action" >/tmp/unpacked-maintenance 2>&1; then exit 1; fi
   grep -Fq 'use the installed /opt/deploycp/bin/deploycp' /tmp/unpacked-maintenance
@@ -221,7 +221,8 @@ grep -q '^failed ' "$LOG_DIR/system/backup.status"
 echo 'PASS missing database refusal'
 # Prepare a failed snapshot without modifying the panel database.
 ln -s /bin/false "/tmp/install-tools/sqlite3"
-if DEPLOYCP_VERSION=v1.2.9 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
+# Simulate a newer target so the release policy reaches the snapshot step.
+if DEPLOYCP_VERSION=v1.3.1 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
 grep -i snapshot "$scratch/snapshot.log"
 mv "/tmp/install-tools/sqlite3" "$scratch/failed-snapshot"
 check_data

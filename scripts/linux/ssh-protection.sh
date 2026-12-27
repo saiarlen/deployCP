@@ -49,6 +49,18 @@ JAIL
   if [[ -n $1 ]]; then printf 'port = %s\n' "$1"; fi
 }
 
+# A freshly enabled service can be active before its command socket accepts
+# requests. Wait for the daemon before reloading only the managed jail.
+wait_for_fail2ban() {
+  local attempt
+  for attempt in {1..50}; do
+    if fail2ban-client ping >/dev/null 2>&1; then return 0; fi
+    sleep 0.2
+  done
+  echo "Fail2ban did not become ready." >&2
+  return 1
+}
+
 jail_matches() {
   local actions action port
   actions=$(fail2ban-client get sshd actions) || return 1
@@ -101,7 +113,7 @@ sync_ssh_jail() (
   chmod 0644 "$tmp/new"
   mv -T "$tmp/new" "$file"
   if fail2ban-client -t >/dev/null &&
-     { [[ $mode != install ]] || systemctl enable --now fail2ban; }; then
+     { [[ $mode != install ]] || { systemctl enable --now fail2ban && wait_for_fail2ban; }; }; then
     reload_attempted=yes
     if fail2ban-client reload --restart sshd >/dev/null && jail_matches; then
       return 0

@@ -1,0 +1,50 @@
+<form id="dc-database" class="docker-ui dc-db" autocomplete="off" method="post" enctype="multipart/form-data">
+  <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+  <div class="dc-bar">
+    <a href="{{ BackURL }}" class="btn btn-ghost"><i data-lucide="arrow-left"></i> Docker</a>
+    <strong>{{ Domain }} / {{ Service }}</strong>
+    <span class="badge badge-neutral">{{ Engine }}</span>
+  </div>
+  <section class="surface p-5 sm:p-6">
+    <h2 class="settings-section-title">Connection</h2>
+    <p class="settings-section-copy">{{ if Engine == "redis" }}View server diagnostics. Leave credentials empty only for a service without authentication.{{ else }}Enter the database login for this container. Credentials are used only on this page.{{ end }}</p>
+    <div class="dc-grid">
+      {{ if Engine != "redis" }}<label>Database<input name="database" required maxlength="63" spellcheck="false"></label>{{ end }}
+      <label>Username<input name="user" {{ if Engine != "redis" }}required{{ end }} maxlength="63" spellcheck="false"></label>
+      <label>Password<input type="password" name="password" {{ if Engine != "redis" }}required{{ end }} maxlength="1024" autocomplete="new-password"></label>
+    </div>
+    <div class="dc-bar">
+      {{ if Engine == "redis" }}
+      <button class="btn btn-primary" value="info" type="submit">Refresh diagnostics</button>
+      {{ else }}
+      <button class="btn btn-primary" value="tables" type="submit"><i data-lucide="table-2"></i> List tables</button>
+      <button class="btn btn-ghost" value="export" type="submit"><i data-lucide="download"></i> Export SQL</button>
+      {{ end }}
+      <button class="btn btn-ghost" type="reset">Clear session</button>
+    </div>
+  </section>
+  {{ if Engine != "redis" }}
+  <section class="surface p-5 sm:p-6">
+    <h2 class="settings-section-title">Tables</h2>
+    <p class="settings-section-copy" data-hint>List tables, then choose one to preview up to 100 rows.{{ if Engine == "postgres" }} The list covers the public schema.{{ end }}</p>
+    <div class="dc-bar" data-tables></div>
+    <details>
+      <summary>SQL editor</summary>
+      <label>SQL statement<textarea rows="5" spellcheck="false" name="sql" placeholder="SELECT 1;"></textarea></label>
+      <button type="submit" value="query" class="btn btn-primary mt-3">Run SQL</button>
+    </details>
+    <details>
+      <summary>Import SQL</summary>
+      <p class="settings-section-copy">Use a trusted plain SQL file up to 3 MiB. Imports can replace existing data. Take a backup first.</p>
+      <label>SQL file<input name="dump" type="file" accept=".sql,text/plain,application/sql"></label>
+      <button type="submit" value="import" class="btn btn-primary mt-3">Import SQL</button>
+    </details>
+  </section>
+  {{ end }}
+  <section class="surface p-5" data-results hidden>
+    <h2 class="settings-section-title">Results</h2>
+    <output aria-live="polite"></output>
+    <pre class="log" hidden></pre>
+  </section>
+</form>
+<script defer src="/assets/docker-database.js?v={{ AssetVersion }}"></script>

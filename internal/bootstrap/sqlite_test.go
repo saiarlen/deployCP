@@ -41,6 +41,10 @@ func TestV2PooledDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 		conns = append(conns, c)
+		var syncMode int
+		if err := c.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&syncMode); err != nil || syncMode != 2 {
+			t.Fatalf("expected FULL durability, got %d: %v", syncMode, err)
+		}
 		var mode string
 		if err := c.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
 			t.Fatalf("journal %q %v", mode, err)

@@ -47,7 +47,7 @@ func (s siteRecord) ownsLogin(login Login) bool {
 func (s siteRecord) shellRuntime() (ShellRuntime, error) {
 	p := Package{Kind: s.Kind, Version: s.Version}
 	switch s.Kind {
-	case "static", "binary":
+	case "static", "binary", "docker":
 		return ShellRuntime{}, nil
 	case "php":
 		p.Version = s.PHP

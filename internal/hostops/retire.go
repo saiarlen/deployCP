@@ -28,6 +28,11 @@ func (r Retire) apply(ctx context.Context, op string) response {
 		if err != nil || s.User != r.User || s.UID != r.UID || s.GID != r.GID {
 			return denied
 		}
+		if s.Kind == "docker" {
+			if _, e := os.Lstat("/var/lib/deploycp-docker/projects/" + s.name()); s.ContainerProxy || !os.IsNotExist(e) {
+				return denied
+			}
+		}
 		if s.Port != 0 && !s.ownsUnit(ctx) || (s.Runtime == nil) != (s.Port == 0) {
 			return denied
 		}

@@ -382,7 +382,7 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		"DomainScheme":  domainSchemeFor(primaryDomain, scopedSSL),
 		"ServerAddress": serverAddress,
 		"SSHCommand":    sshCommand, "SSHCommands": sshCommands,
-		"Item":                 item,
+		"Item": item, "DockerRole": authUserRole(c),
 		"PhpCfg":               phpCfg,
 		"PHPLimits":            phpLimitFields(phpCfg),
 		"PHPVersionAvailable":  slices.Contains(phpVersions, item.PHPVersion),

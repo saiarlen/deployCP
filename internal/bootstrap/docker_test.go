@@ -1,0 +1,121 @@
+package bootstrap
+
+import (
+	"bytes"
+	"deploycp/internal/models"
+	"deploycp/internal/services"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDockerAccessAndHistory(t *testing.T) {
+	app := testPanel(t, false)
+	sessionFor, request := panelRequests(t, app)
+	admin := sessionFor(1)
+	request(admin, "GET", "/settings/docker", "", 404)
+	app.Config.App.Separated = true
+	for _, role := range []string{"site_manager", "user"} {
+		if e := app.DB.Exec("INSERT INTO users (username,email,password_hash,role,is_admin,is_active) VALUES (?,?, 'test',?,0,1)", role, role+"@example.invalid", role).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, kind := range []string{"docker", "docker", "php"} {
+		name := fmt.Sprintf("%s%d.test", kind, time.Now().UnixNano())
+		site := models.Website{Type: kind, Name: name, RootPath: "/home/deploycp-sites/" + name + "/htdocs", Domains: []models.WebsiteDomain{{Domain: name, Primary: true}}}
+		if e := app.DB.Create(&site).Error; e != nil {
+			t.Fatal(e)
+		}
+		if e := app.Repos.Websites.RecordDocker(&models.DockerMetric{WebsiteID: site.ID, At: time.Now(), Status: "Healthy"}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := app.Repos.UserPlatformAccess.ReplaceForUser(3, []uint{1}); e != nil {
+		t.Fatal(e)
+	}
+	manager, viewer := sessionFor(2), sessionFor(3)
+	path := "/websites/1/docker/postgres/db/1827791095001"
+	request(admin, "GET", path, "", 200)
+	request(admin, "GET", strings.Replace(path, "postgres", "shell", 1), "", 400)
+	request(admin, "POST", path, "mode=tables", 400)
+	for _, tc := range []struct {
+		mode, confirm string
+		want          int
+	}{{"query", "", 400}, {"import", "", 400}, {"import", "IMPORT", 400}, {"query", "RUN", 422}, {"export", "", 422}, {"exec", "", 422}} {
+		var buf bytes.Buffer
+		form := multipart.NewWriter(&buf)
+		for name, value := range map[string]string{"mode": tc.mode, "confirm": tc.confirm, "database": "shop", "user": "app", "password": "never-return-this", "sql": "SELECT 42;"} {
+			if e := form.WriteField(name, value); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if e := form.Close(); e != nil {
+			t.Fatal(e)
+		}
+		req := httptest.NewRequest("POST", path, &buf)
+		req.AddCookie(admin)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		req.Header.Set("Accept", "application/json")
+		res, e := app.Fiber.Test(req, 5000)
+		if e != nil {
+			t.Fatal(e)
+		}
+		body, e := io.ReadAll(res.Body)
+		res.Body.Close()
+		// No owner is provisioned for this fixture. Confirmed requests
+		// must stop before the host helper and disclose no credentials.
+		if e != nil || res.StatusCode != tc.want || bytes.Contains(body, []byte("never-return-this")) || bytes.Contains(body, []byte("SELECT 42")) {
+			t.Fatalf("%s %d", tc.mode, res.StatusCode)
+		}
+	}
+	request(viewer, "GET", path, "", 403)
+	request(manager, "GET", path, "", 403)
+	policy := services.InitialDatabaseAccess()
+	policy.Postgres = "platform"
+	policy.MariaDB = "disabled"
+	save := func() {
+		if err := app.SettingsService.SaveDatabaseAccess(policy, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	request(viewer, "GET", path, "", 200)
+	request(viewer, "GET", strings.Replace(path, "/1/", "/2/", 1), "", 403)
+	request(admin, "GET", strings.Replace(path, "postgres", "mysql", 1), "", 403)
+	request(admin, "GET", strings.Replace(path, "/1/", "/3/", 1), "", 404)
+	policy.Reconfirm = true
+	save()
+	request(admin, "GET", path, "", 302)
+	request(admin, "POST", path, "mode=tables", 403)
+	policy.Postgres = "disabled"
+	save()
+	request(admin, "GET", path, "", 403)
+	policy = services.InitialDatabaseAccess()
+	save()
+	request(manager, "GET", "/settings/docker", "", 403)
+	request(manager, "POST", "/settings/docker", "action=install&confirm=INSTALL", 403)
+	request(admin, "POST", "/settings/docker", "action=install", 400)
+	request(admin, "POST", "/settings/docker", "action=install&confirm=install", 400)
+	request(admin, "POST", "/websites/1/docker", "action=install&confirm=INSTALL", 400)
+	request(manager, "POST", "/platforms", "create_kind=docker", 403)
+	request(viewer, "GET", "/websites/2/docker?view=history", "", 403)
+	request(viewer, "GET", "/websites/1/docker?view=logs", "", 403)
+	request(viewer, "POST", "/websites/1/docker", "action=start", 403)
+	request(manager, "POST", "/websites/1/docker", "action=stop&override=yes&service=db", 403)
+	request(manager, "POST", "/websites/1/docker", "action=deploy", 403)
+	request(admin, "GET", "/websites/3/docker?view=history", "", 404)
+	request(admin, "GET", "/websites/1/docker?view=purge", "", 400)
+	request(admin, "POST", "/settings/docker", "action=stop&confirm=BULK&ids=1,3", 404)
+	request(admin, "POST", "/websites/1/docker", "action=purge", 422)
+	request(admin, "POST", "/websites/1/docker", "action=recover", 400)
+	if data := request(viewer, "GET", "/websites/1/docker?view=history", "", 200); !strings.Contains(data, "Healthy") || strings.Contains(data, "WebsiteID\":2") {
+		t.Fatal(data)
+	}
+	if data := request(admin, "GET", "/settings/docker", "", 200); strings.Count(data, "Healthy") != 2 {
+		t.Fatal(data)
+	}
+}

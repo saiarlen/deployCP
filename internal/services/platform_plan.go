@@ -31,6 +31,8 @@ func (p PlatformPlan) Input(base string, phpVersions []string) (WebsiteInput, er
 	in := WebsiteInput{Name: name, Domains: []string{domain}, RootPath: root, Type: "static", Enabled: true}
 	switch p.Kind {
 	case "static":
+	case "docker":
+		in.Type = "docker"
 	case "php", "wordpress":
 		in.Type = "php"
 		in.WordPress = p.Kind == "wordpress"

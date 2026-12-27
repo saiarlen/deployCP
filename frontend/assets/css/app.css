@@ -5807,3 +5807,36 @@ body.light-theme .pw-runtime-head h4 {
   .manage-header-value { font-size:.8125rem; }
   .manage-tabs { flex-wrap:nowrap; overflow-x:auto; }
 }
+
+/* Docker hosting */
+.docker-ui [hidden],.docker-ui[hidden]{display:none!important}
+.docker-ui{min-width:0;font-size:.875rem;overflow-wrap:anywhere}
+.docker-ui[data-docker=setup] .dc-bar{justify-content:center}
+.docker-ui[data-docker=setup] output{width:100%}
+.docker-ui[data-docker=site]{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
+.docker-ui .dc-bar{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+.docker-ui .dc-bar>:first-child:is(h2,h3,strong,span,a){margin-right:auto}
+.docker-ui .dc-bar+.dc-bar,.docker-ui p+.dc-bar,.docker-ui .dc-row{margin-top:.85rem}
+.docker-ui .dc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:.8rem;margin-top:1rem}
+.docker-ui .dc-row,.docker-ui section details{padding-top:.9rem;border-top:1px solid var(--border);margin-top:.9rem}
+.docker-ui summary{cursor:pointer;font-weight:600}
+.docker-ui details[open]>summary{margin-bottom:.85rem}
+.docker-ui .dc-row small{display:block;opacity:.76;line-height:1.65;font-size:.8rem}
+.docker-ui .dc-row .btn{min-height:32px;padding:.35rem .7rem;font-size:.8rem}
+.docker-ui output:not(:empty){display:block;margin:.65rem 0;white-space:pre-line}
+.docker-ui output[data-error]{color:var(--danger,#ef6767)}
+.docker-ui input:not([type=checkbox]),.docker-ui select,.docker-ui textarea{color:inherit;border:1px solid var(--border-strong);background:transparent;padding:.55rem .65rem;border-radius:.5rem;max-width:100%;min-width:0}
+.docker-ui form :is(input:not([type=checkbox]),select,textarea){display:block;width:100%;margin-top:.3rem}
+.docker-ui form label{display:block;font-size:.83rem}
+.docker-ui details>label{margin:.75rem 0}
+.docker-ui pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;margin-top:.9rem;font-size:.8rem}
+.docker-ui [data-review]{background:var(--accent-soft);padding:.85rem;border-radius:.6rem;margin-top:.75rem}
+.docker-ui canvas{display:block;width:100%;height:68px;margin:.55rem 0}
+.docker-ui.dc-db{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr);max-width:1100px}
+.dc-db .dc-grid+.dc-bar,.dc-db [data-tables]:not(:empty){margin-top:1rem}
+.dc-db label{display:grid;gap:.35rem;font-size:.84rem;min-width:0}
+.dc-db textarea,.docker-ui [data-plan] textarea,.dc-db [data-tables] button{font-family:ui-monospace,monospace}
+.dc-db textarea{width:100%;resize:vertical}
+.dc-db [data-tables] button{font-size:.83rem;white-space:normal;overflow-wrap:anywhere}
+.dc-db [data-results] pre{white-space:pre;max-height:55vh}
+.dc-db [data-tables]:empty{display:none}

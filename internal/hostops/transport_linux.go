@@ -109,7 +109,7 @@ func serve(conn *net.UnixConn) error {
 			if e != nil || k != nil || err != nil || domain != unix.AF_UNIX || kind != unix.SOCK_STREAM || other.Uid == 0 || !peer(conn, other.Uid) {
 				return denied
 			}
-		} else if r.Operation != "site-archive" && r.Operation != "site-restore" && r.Operation != "site-import" {
+		} else if !r.needsDescriptor() {
 			return denied
 		}
 	}
@@ -119,10 +119,13 @@ func serve(conn *net.UnixConn) error {
 }
 
 func Call(ctx context.Context, r Request, lock *os.File) (string, error) {
-	if r.validate() != nil || (r.Package != nil || r.Operation == "expand" || r.Operation == "site-archive" || r.Operation == "site-files" || r.Operation == "site-restore" || r.Operation == "site-import") != (lock != nil) {
+	if r.validate() != nil || r.needsDescriptor() != (lock != nil) {
 		return "", denied
 	}
 	timeout := time.Minute
+	if r.Docker != nil {
+		timeout = 42 * time.Minute
+	}
 	if r.Operation == "panel-domain" || r.Operation == "tls-issue" || r.Operation == "tls-renew" || r.Operation == "site-git" {
 		timeout = 4 * time.Minute
 	}
@@ -145,7 +148,7 @@ func Call(ctx context.Context, r Request, lock *os.File) (string, error) {
 	}
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
-	data, err := json.Marshal(r)
+	data, err := r.wireData()
 	if err != nil || len(data) > maxRequest {
 		return "", denied
 	}

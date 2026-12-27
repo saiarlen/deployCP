@@ -1,0 +1,97 @@
+<div class="docker-ui" data-docker="site" data-id="{{ Item.ID }}" data-role="{{ DockerRole }}" data-tools="{{ if DBTools.Postgres }}postgres {{ end }}{{ if DBTools.MariaDB }}mysql mariadb {{ end }}{{ if DBTools.Redis }}redis{{ end }}" data-token="{{ CSRFToken }}">
+  <section class="surface p-5">
+    <div class="dc-bar"><h3 class="settings-section-title">Containers</h3><span data-state class="badge badge-neutral">Checking</span><span data-release></span><button class="btn btn-ghost" data-refresh>Refresh</button></div>
+    <output aria-live="polite"></output>
+    {{ if DockerRole != "user" }}
+    <div hidden class="dc-bar" data-live>
+      <button class="btn btn-primary" data-action="start">Start all</button>
+      <button class="btn btn-ghost" data-action="restart">Restart all</button>
+      <button class="btn btn-ghost" data-action="stop">Stop all</button>
+      <button class="btn btn-ghost" data-storage>Measure disk</button>
+    </div>
+    {{ end }}
+    <div data-rows></div>
+    <details><summary>Resource history · 24 hours</summary><div data-history></div></details>
+  </section>
+  {{ if DockerRole == "admin" }}
+  <section class="surface p-5">
+    <div class="dc-bar"><h3 class="settings-section-title">Deployment</h3>
+      <div class="dc-bar" data-live hidden>
+        <button class="btn btn-ghost" data-action="pull">Pull images</button>
+        <button class="btn btn-ghost" data-action="rebuild">Rebuild</button>
+        <button class="btn btn-ghost" data-action="redeploy">Redeploy</button>
+      </div>
+    </div>
+    <details data-config><summary>Source and configuration</summary>
+      <p class="settings-section-copy">Upload trusted code to htdocs or use Git. Validation freezes the source. Changes to files after validation require a new snapshot. Remove credentials before uploading. The snapshot excludes .env files, .pem and .key files, .ssh and Git metadata.</p>
+      <form data-plan method="post" autocomplete="off">
+        <div class="dc-grid">
+          <label>Source<select name="File"><option value="">Auto-detect</option><option>compose.yaml</option><option>compose.yml</option><option>docker-compose.yaml</option><option>docker-compose.yml</option><option>Dockerfile</option><option value="image">Registry image</option></select></label>
+          <label hidden>Public image<input name="Image" placeholder="nginx:alpine"></label>
+          <label>HTTP service<input name="Primary" placeholder="web for a single image"></label>
+          <label>Container port · 0 for auto<input type="number" name="Port" value="0" min="0" max="65535" required></label>
+          <label>Health path<input name="Path" placeholder="Default checks HTTP on /"></label>
+        </div>
+        <details><summary>Environment and storage</summary>
+          <p class="settings-section-copy" data-env></p>
+          <p class="settings-section-copy">Leave both fields empty to keep the active values. Editing either replaces both lists. The combined limit is 16 KiB. Values are encrypted with the release and never shown here again.</p>
+          <div class="dc-grid">
+            <label>Service overrides<textarea name="Env" maxlength="16384" rows="4" autocomplete="off" spellcheck="false" placeholder="web.LOG_LEVEL=info&#10;worker.THREADS=4"></textarea>
+              <small>Use service.KEY=value. A plain KEY applies to the HTTP service.</small></label>
+            <label>Shared Compose variables<textarea name="Vars" maxlength="16384" rows="4" autocomplete="off" spellcheck="false" placeholder="DB_PASSWORD=…"></textarea>
+              <small>Reference ${DB_PASSWORD} in each service’s Compose environment values.</small></label>
+          </div>
+          <label><input type="checkbox" name="ClearEnv"> Clear all saved panel variables</label>
+          <label>Persistent directory for a single image or Dockerfile<input name="Storage" placeholder="/app/data"></label>
+          <p class="settings-section-copy">For Compose, declare project-local named volumes in the file.</p>
+        </details>
+        <details><summary>Limits, dependencies and recovery</summary>
+          <div class="dc-grid">
+            <label>CPU cores per service<input name="CPU" value="1" type="number" min="0.1" step="0.1" required></label>
+            <label>RAM per service (MiB)<input name="Memory" value="512" type="number" min="64" required></label>
+            <label>Processes per service<input name="Pids" value="256" type="number" min="16" required></label>
+            <label>Restart policy<select name="Restart"><option>unless-stopped</option><option>on-failure</option><option>always</option><option>no</option></select></label>
+            <label>Optional services<input name="Optional" placeholder="worker, cache"></label>
+            <label>One-time jobs<input name="Jobs" placeholder="migrate"></label>
+            <label>Check interval (s)<input name="Interval" value="30" type="number" min="15" required></label>
+            <label>Probe timeout (s)<input name="Timeout" value="5" type="number" min="1" required></label>
+            <label>Startup grace (s)<input name="Grace" value="60" type="number" min="0" required></label>
+            <label>Failures to alert<input name="Failures" value="3" type="number" min="1" required></label>
+            <label>Successes to resolve<input name="Successes" value="2" type="number" min="1" required></label>
+          </div>
+          <label><input type="checkbox" name="Recover"> Restart a failing stateless HTTP service automatically (once per 15 minutes)</label>
+        </details>
+        <button type="submit" class="btn btn-primary mt-4">Validate snapshot</button>
+      </form>
+    </details>
+    <div data-review hidden class="dc-bar"><span></span><button class="btn btn-primary" data-action="deploy">Deploy snapshot</button></div>
+    <div data-revisions></div>
+    <details><summary>Deployment events</summary><pre data-events></pre></details>
+  </section>
+  {{ end }}
+  {{ if DockerRole != "user" }}
+  <details class="surface p-5" data-logbox><summary>Container and deployment logs</summary>
+    <div class="dc-bar">
+      <select data-log aria-label="Log source"><option value="">Deployment</option></select>
+      <select data-lines aria-label="Tail lines"><option>100</option><option>500</option><option>1000</option></select>
+      <input type="search" data-filter placeholder="Filter lines" aria-label="Filter logs">
+      <label><input type="checkbox" data-follow> Follow</label>
+      <button class="btn btn-ghost" data-download>Download</button>
+    </div>
+    <pre data-output></pre>
+  </details>
+  {{ end }}
+  {{ if DockerRole == "admin" }}
+  <details class="surface p-5"><summary>Backups and recovery</summary>
+    <p class="settings-section-copy">Snapshots include source, deployment settings, images and named volumes. Services stop briefly for volume copies. External databases and writable container layers are excluded.</p>
+    <p data-volumes></p>
+    <div class="dc-bar"><button class="btn btn-primary" data-action="backup" data-live hidden>Back up application</button><button class="btn btn-ghost" data-action="resume">Resume interrupted operation</button></div>
+    <div data-backups></div>
+  </details>
+  <details class="surface p-5"><summary>Remove deployment</summary>
+    <p class="settings-section-copy">Remove containers first. Purge permanently deletes named volumes, snapshots and project backups. Website files and the domain are managed separately.</p>
+    <div class="dc-bar"><button class="btn btn-ghost" data-action="remove">Remove containers</button><button class="btn btn-danger" data-action="purge">Purge project data</button></div>
+  </details>
+  {{ end }}
+</div>
+<script defer src="/assets/docker.js?v={{ AssetVersion }}"></script>

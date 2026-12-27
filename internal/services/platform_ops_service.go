@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"deploycp/internal/config"
+	"deploycp/internal/containers"
 	"deploycp/internal/hostops"
 	"deploycp/internal/jobs"
 	"deploycp/internal/models"
@@ -294,6 +295,21 @@ func (s *PlatformOpsService) checkHealth(ctx context.Context, websiteID uint, ac
 		if strings.TrimSpace(app.HealthPath) != "" && strings.TrimSpace(app.Host) != "" && app.Port > 0 {
 			runtimeProbe = true
 			httpStatus, httpErr = probeRuntime(ctx, app.Host, app.Port, normalizedHealthPath(app.HealthPath))
+		}
+	}
+	if site.Type == "docker" {
+		summary, e := s.websites.Docker(ctx, site, containers.Request{ID: site.ID, Action: "check"}, nil, "")
+		serviceStatus = strings.ToLower(summary.Status)
+		if e != nil {
+			serviceStatus = "unknown"
+		}
+		if serviceStatus != "healthy" && serviceStatus != "running" {
+			level := "warning"
+			if serviceStatus == "unhealthy" {
+				level = "critical"
+			}
+			status = worseStatus(status, level)
+			messages = append(messages, "Docker "+serviceStatus)
 		}
 	}
 	httpState := "unknown"

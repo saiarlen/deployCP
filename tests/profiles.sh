@@ -19,6 +19,15 @@ profile_select standard
 [[ "${components[*]}" == "php mariadb" ]]
 profile_select full
 [[ "${components[*]}" == "php mariadb postgres redis ftp varnish" ]]
+profile_select full '' fresh
+[[ "${components[*]}" == "php mariadb postgres redis ftp varnish docker" ]] || exit 1
+profile_select custom redis,docker fresh
+[[ "${components[*]}" == "redis docker" ]] || exit 1
+if profile_select custom redis,docker 2>/dev/null; then exit 1; fi
+for profile in standard minimal; do
+  profile_select "$profile" '' fresh
+  if profile_has docker; then exit 1; fi
+done
 profile_select custom redis,php
 [[ "${components[*]}" == "redis php" ]]
 if profile_select custom 'unknown' 2>/dev/null; then exit 1; fi

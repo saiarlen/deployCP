@@ -150,6 +150,7 @@ func (h *AppHandler) SitesAppsNew(c *fiber.Ctx) error {
 		"Title":           "Create Platform",
 		"DefaultSiteRoot": strings.TrimSuffix(h.base.Config.Paths.DefaultSiteRoot, "/"),
 		"IsDryRun":        h.base.Config.Features.PlatformMode == "dryrun",
+		"DockerAvailable": h.base.Config.App.Separated && authUserRole(c) == "admin",
 		"PHPVersions":     phpVersions,
 		"GoVersions":      goVersions,
 		"PythonVersions":  pythonVersions,
@@ -165,6 +166,9 @@ func (h *AppHandler) SitesAppsCreate(c *fiber.Ctx) error {
 		}
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/platforms/new")
+	}
+	if h.platformPlan(c).Kind == "docker" && (!h.base.Config.App.Separated || authUserRole(c) != "admin") {
+		return fiber.ErrForbidden
 	}
 	if h.base.Config.App.Separated && prefersJob(c) {
 		return h.provisionJob(c)

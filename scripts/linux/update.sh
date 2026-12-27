@@ -345,6 +345,8 @@ record_stage applying
 # Create the recovery marker exclusively, without following an existing link.
 (umask 077; set -C; : > "$DB.update-pending")
 "$NEXT/bin/deploycp" exchange-release
+# A staged tree can inherit a different type before the atomic exchange.
+if [[ -e /sys/fs/selinux/enforce ]]; then restorecon "$CORE_DIR/bin" "$CORE_DIR/bin/deploycp"; fi
 sync -f "$CORE_DIR"
 ensure_bundled_adminer
 reset_adminer_helper
