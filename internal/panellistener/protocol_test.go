@@ -1,6 +1,7 @@
 package panellistener
 
 import (
+	"bufio"
 	"bytes"
 	"deploycp/internal/ingress"
 	"encoding/binary"
@@ -12,6 +13,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/valyala/fasthttp"
@@ -107,5 +109,51 @@ func TestSupervisorRejectsInvalidFrames(t *testing.T) {
 		}()
 		handle(server, func(*fasthttp.RequestCtx) { t.Error("invalid request accepted") })
 		server.Close()
+	}
+}
+
+// The first small event must reach the browser before the writer closes.
+func TestEventStreamIncrementalDelivery(t *testing.T) {
+	release := make(chan struct{})
+	proxy := ingress.Proxy(func() (net.Conn, error) {
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			handle(server, func(ctx *fasthttp.RequestCtx) {
+				ctx.SetContentType("text/event-stream")
+				ctx.SetBodyStreamWriter(func(w *bufio.Writer) {
+					_, _ = w.WriteString("data: {}\n\n")
+					_ = w.Flush()
+					<-release
+				})
+			})
+		}()
+		return client, nil
+	})
+	done := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		proxy.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	defer close(release)
+	client := server.Client()
+	client.Timeout = 3 * time.Second
+	resp, err := client.Get(server.URL + "/dashboard/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	line, err := bufio.NewReader(resp.Body).ReadString('\n')
+	if err != nil || line != "data: {}\n" {
+		t.Fatalf("%q: %v", line, err)
+	}
+	// A closed tab must release its proxy slot even when the controller
+	// hasn't sent another sample or finished the stream.
+	resp.Body.Close()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("proxy continued waiting for events after disconnect")
 	}
 }

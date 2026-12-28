@@ -66,7 +66,7 @@
           ? 'Restore files and data from backup #' + form.elements.backup_id.value +
             '? This replaces htdocs, attached database and Redis data, and restarts a running app. DeployCP will create a safety backup first.'
           : form.dataset.confirmMessage;
-        $(form).data('confirmMessage', message);
+        form.dataset.confirmOverride=message;
       });
       // The shared confirmation dialog handles the first submit on document.
       // Only the confirmed, uncancelled submit should start a restore.
@@ -112,9 +112,8 @@
           // Data recovery has its own 30-minute allowance after a job timeout.
           const until = Date.now() + (kind === 'site.restore' ? 96 : 66) * 60 * 1000;
           while (Date.now() < until) {
-            const history = await fetch('/settings/jobs', {cache: 'no-store', credentials: 'same-origin'});
-            if (!history.ok || history.redirected) throw new Error();
-            const job = (await history.json()).find(row => row.id === payload.job && row.kind === kind);
+            const history = await window.panel.request('/settings/jobs');
+            const job = history.find(row => row.id === payload.job && row.kind === kind);
             if (!job) throw new Error();
             if (['complete','failed','timeout','interrupted'].includes(job.state)) {
               status.classList.toggle('is-error', job.state !== 'complete');

@@ -21,9 +21,9 @@ func (b *BaseHandler) siteCertificate(c *fiber.Ctx, websites *services.WebsiteSe
 	}
 	err = ssl.SiteCertificate(c.Context(), site, op, cid, domain, key, chain, currentUserID(c), c.IP())
 	if err != nil {
-		b.Sessions.SetFlash(c, err.Error())
+		b.Sessions.Failure(c, err)
 	} else {
-		b.Sessions.SetFlash(c, "Certificate settings updated")
+		b.Sessions.Success(c, "Certificate settings updated")
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "ssl"))
 }

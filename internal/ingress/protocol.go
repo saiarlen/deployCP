@@ -2,6 +2,7 @@ package ingress
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -130,6 +131,29 @@ func Proxy(dial func() (net.Conn, error)) http.Handler {
 			}
 		}
 		w.WriteHeader(resp.StatusCode)
+		if resp.Header.Get("Content-Type") == "text/event-stream" {
+			// Release this one-request connection when the tab closes, even
+			// while waiting for the next event. Closing the body first would
+			// drain the rest of the stream.
+			stop := context.AfterFunc(r.Context(), func() { _ = c.Close() })
+			defer stop()
+			defer c.Close()
+			buf := make([]byte, 4096)
+			for {
+				n, e := resp.Body.Read(buf)
+				if n > 0 {
+					if _, err = w.Write(buf[:n]); err != nil {
+						return
+					}
+					if f, ok := w.(http.Flusher); ok {
+						f.Flush()
+					}
+				}
+				if e != nil {
+					return
+				}
+			}
+		}
 		if _, err = io.Copy(w, resp.Body); err != nil {
 			panic(http.ErrAbortHandler)
 		}

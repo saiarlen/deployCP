@@ -66,10 +66,20 @@ Use a separate empty LAB directory, Apple Silicon, Docker, Swift, Python 3, zstd
 ```sh
 export LAB=$(mktemp -d /private/tmp/deploycp-ubuntu.XXXXXXXX)
 bash tests/vm/prepare.sh ubuntu
-bash tests/vm/bundle.sh dist/deploycp-v1.3.2-linux-arm64.tar.gz
+bash tests/vm/bundle.sh dist/deploycp-v1.4.0-linux-arm64.tar.gz
 bash tests/vm/run.sh fresh ubuntu-full 4
 bash tests/vm/run.sh interrupted ubuntu-resume 4
 REBOOT_FROM=interrupted bash tests/vm/run.sh restarted ubuntu-reboot 4
 ```
 
-The recovery case deliberately fails a policy reload, verifies that the old override remains intact, checks that systemd refuses to start ProFTPD without its TLS configuration, reproduces the kernel denial, then runs the installed installer with `--resume`. It compares the credentials, setup token and environment before testing a real FTPS handshake and plaintext rejection. For the upgrade case, extract a separately verified v1.2.1 ARM64 archive under `$LAB/bundle/previous` with its top-level directory stripped, then run `bash tests/vm/run.sh upgraded ubuntu-upgrade 4`. The guest installs that version with the two manual FTPS rules, creates a lab admin and checks the session after updating.
+The recovery case deliberately fails a policy reload, verifies that the old override remains intact, checks that systemd refuses to start ProFTPD without its TLS configuration, reproduces the kernel denial, then runs the installed installer with `--resume`. It compares the credentials, setup token and environment before testing a real FTPS handshake and plaintext rejection.
+
+For the upgrade case, use a separately verified v1.3.2 ARM64 release. The guest creates a lab admin and checks the session, FTPS keys, firewall and SSH protection after updating. The older v1.2.1 baseline also exercises the manual FTPS workaround.
+
+```sh
+mkdir "$LAB/bundle/previous"
+tar -xzf dist/deploycp-v1.3.2-linux-arm64.tar.gz --strip-components 1 -C "$LAB/bundle/previous"
+bash tests/vm/run.sh upgraded ubuntu-upgrade 4
+```
+
+Both the upgrade and the HTTPS enrollment case run `panel-ui.sh`. It checks the signed-in pages, compares installed scripts, styles, fonts and chart chunks with the release files, saves appearance preferences, checks rejection of a missing CSRF token and requires multiple dashboard samples within six seconds. This catches buffering anywhere along the tested request path.

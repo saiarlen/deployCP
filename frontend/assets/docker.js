@@ -1,5 +1,5 @@
 // Keep the Docker client independent of the host shell and Docker socket.
-document.querySelectorAll('[data-docker]').forEach(root => {
+document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[data-docker]').forEach(root => {
   const $ = s => root.querySelector(s);
   const site = root.dataset.docker === 'site', settings = root.dataset.docker === 'settings';
   const setup = root.dataset.docker === 'setup';
@@ -18,12 +18,7 @@ document.querySelectorAll('[data-docker]').forEach(root => {
     output.toggleAttribute('data-error', error);
   }
   const fail = err => message(err.message, true);
-  async function request(path, opts) {
-    const res = await fetch(path, {cache:'no-store',...opts});
-    const data = await res.json().catch(() => null);
-    if (!data || !res.ok) throw Object.assign(Error(data?.error || (res.status===409 ? 'Another operation is running.' : 'Request failed. Check your session and the host service.')), {status:res.status});
-    return data;
-  }
+  const request = window.panel.request;
   const command = (label, action, service='', revision='') => {
     const b = node('button',label,'btn btn-ghost');
     Object.assign(b.dataset,{action,service,revision});
@@ -575,4 +570,4 @@ document.querySelectorAll('[data-docker]').forEach(root => {
   if(panel)new MutationObserver(checkVisible).observe(panel,{attributes:true,attributeFilter:['class','hidden','style']});
   checkVisible();
   setInterval(()=>{if(visible()&&!busy){refresh();if($('[data-follow]')?.checked)tail();}},15000);
-});
+}));

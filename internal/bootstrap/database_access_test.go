@@ -836,10 +836,26 @@ func TestSettingsRollback(t *testing.T) {
 }
 
 func TestOfflineHostingViews(t *testing.T) {
+	if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
+		t.Run("first setup", func(t *testing.T) {
+			initial := testPanelSecurity(t, true, true)
+			_, request := panelRequests(t, initial)
+			page := request(&http.Cookie{Name: "guest", Value: "test"}, "GET", "/setup", "", 200)
+			if err := os.WriteFile(filepath.Join(dir, "setup.html"), []byte(page), 0600); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 	// Fiber's in-memory transport uses 0.0.0.0 as the proxy peer.
 	t.Setenv("PANEL_TRUSTED_PROXIES", "0.0.0.0")
 	app := testPanelSecurity(t, false, true)
 	issue, request := panelRequests(t, app, "2001:db8:1234:5678:abcd:1234:5678:abcd")
+	if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
+		page := request(&http.Cookie{Name: "guest", Value: "test"}, "GET", "/login", "", 200)
+		if err := os.WriteFile(filepath.Join(dir, "login.html"), []byte(page), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cookie := issue(1)
 	app.Config.App.Separated = true
 	site := models.Website{Name: "studio.test", Type: "static", RootPath: "/home/deploycp-sites/studio.test/htdocs", Enabled: true, Domains: []models.WebsiteDomain{{Domain: "studio.test", Primary: true}, {Domain: "www.studio.test"}}}
@@ -948,7 +964,7 @@ func TestOfflineHostingViews(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, path := range map[string]string{"general": "/settings?tab=general", "users": "/settings?tab=users", "events": "/settings?tab=events", "ports": "/settings?tab=ports", "access": utils.PlatformShowURL("website", site.ID) + "?tab=settings", "create": "/platforms/new", "services": "/settings?tab=services", "profile": "/profile", "security": "/settings?tab=security", "firewall": "/settings?tab=firewall", "site": utils.PlatformShowURL("website", site.ID) + "?tab=ssl", "operations": utils.PlatformShowURL("website", site.ID) + "?tab=operations"} {
+	for name, path := range map[string]string{"updates": "/updates", "dashboard": "/", "platforms": "/platforms", "general": "/settings?tab=general", "users": "/settings?tab=users", "events": "/settings?tab=events", "ports": "/settings?tab=ports", "access": utils.PlatformShowURL("website", site.ID) + "?tab=settings", "create": "/platforms/new", "services": "/settings?tab=services", "profile": "/profile", "security": "/settings?tab=security", "firewall": "/settings?tab=firewall", "site": utils.PlatformShowURL("website", site.ID) + "?tab=ssl", "operations": utils.PlatformShowURL("website", site.ID) + "?tab=operations"} {
 		page := request(cookie, "GET", path, "", 200)
 		if strings.Contains(page, "<script src=\"https:") || strings.Contains(page, "fonts.googleapis.com") {
 			t.Fatal("remote frontend asset", name)
@@ -983,5 +999,92 @@ func TestOfflineHostingViews(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "enroll.html"), []byte(page), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPlatformDirectoryScope(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	if err := app.DB.Exec("INSERT INTO users (username,email,password_hash,role,is_admin,is_active) VALUES ('limited','limited@example.invalid','test','user',0,1)").Error; err != nil {
+		t.Fatal(err)
+	}
+	limited := issue(2)
+	const route = "/platforms/directory"
+	site := models.Website{Name: "visible.test", Type: "static", RootPath: "/sensitive"}
+	other := models.Website{Name: "hidden.test", Type: "static", RootPath: "/other"}
+	for _, w := range []*models.Website{&site, &other} {
+		if err := app.DB.Create(w).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := request(limited, "GET", route, "", 200); got != "[]" {
+		t.Fatalf("unassigned platforms: %s", got)
+	}
+	if err := app.Repos.UserPlatformAccess.ReplaceForUser(2, []uint{site.ID}); err != nil {
+		t.Fatal(err)
+	}
+	got := request(limited, "GET", route, "", 200)
+	if !strings.Contains(got, site.Name) || !strings.Contains(got, utils.PlatformShowURL("website", site.ID)) || strings.Contains(got, other.Name) || strings.Contains(got, "sensitive") {
+		t.Fatalf("incorrect directory: %s", got)
+	}
+	if !strings.Contains(request(issue(1), "GET", route, "", 200), other.Name) {
+		t.Error("admin missing site")
+	}
+}
+
+func TestAppearanceRequests(t *testing.T) {
+	app := testPanelSecurity(t, false, true)
+	issue, request := panelRequests(t, app)
+	user := issue(1)
+	get := httptest.NewRequest("GET", "/profile", nil)
+	get.AddCookie(user)
+	resp, err := app.Fiber.Test(get, 5000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	token := regexp.MustCompile(`name="csrf-token" content="([^"]+)"`).FindSubmatch(page)
+	if err != nil || len(token) != 2 {
+		t.Fatal("missing panel CSRF metadata", err)
+	}
+	cookies := resp.Cookies()
+	for _, tc := range []struct {
+		body     string
+		csrf     bool
+		want     int
+		contains string
+	}{
+		{"theme=dark", false, 403, "SESSION_EXPIRED"},
+		{"theme=system", true, 200, `"ok":true`},
+		{"accent=violet", true, 200, `"ok":true`},
+		{"accent=unknown", true, 400, "could not be saved"},
+	} {
+		req := httptest.NewRequest("POST", "/profile/theme", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("X-Request-ID", "forged-reference")
+		req.AddCookie(user)
+		for _, cookie := range cookies {
+			if cookie.Name == "deploycp_csrf" {
+				req.AddCookie(cookie)
+			}
+		}
+		if tc.csrf {
+			req.Header.Set("X-CSRF-Token", string(token[1]))
+		}
+		response, err := app.Fiber.Test(req, 5000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil || response.StatusCode != tc.want || !strings.Contains(string(body), tc.contains) || strings.Contains(string(body), "forged-reference") {
+			t.Errorf("appearance %q: %d %.220s", tc.body, response.StatusCode, body)
+		}
+	}
+	saved := request(user, "GET", "/profile", "", 200)
+	if !strings.Contains(saved, `data-theme="system"`) || !strings.Contains(saved, `data-accent="violet"`) {
+		t.Fatal("preferences not persisted")
 	}
 }

@@ -37,7 +37,7 @@ func (h *UpdateHandler) Status(c *fiber.Ctx) error {
 
 func (h *UpdateHandler) Check(c *fiber.Ctx) error {
 	if err := h.updates.CheckNow(context.Background()); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		return c.Status(fiber.StatusBadRequest).JSON(publicError(c, err))
 	}
 	return c.JSON(h.updates.FullView())
 }
@@ -45,14 +45,14 @@ func (h *UpdateHandler) Check(c *fiber.Ctx) error {
 func (h *UpdateHandler) Install(c *fiber.Ctx) error {
 	if err := h.updates.StartInstall(currentUserID(c), c.IP()); err != nil {
 		if strings.Contains(strings.ToLower(c.Get("Accept")), "application/json") {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+			return c.Status(fiber.StatusBadRequest).JSON(publicError(c, err))
 		}
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/updates")
 	}
 	if strings.Contains(strings.ToLower(c.Get("Accept")), "application/json") {
 		return c.JSON(fiber.Map{"ok": true})
 	}
-	h.base.Sessions.SetFlash(c, "update started")
+	h.base.Sessions.Success(c, "update started")
 	return c.Redirect("/updates")
 }

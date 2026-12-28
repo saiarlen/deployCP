@@ -11,12 +11,14 @@ trap 'rm -rf -- "$stage"' EXIT
 out=$stage/vendor
 mkdir -p "$out"
 "$deps/.bin/tailwindcss" --content 'frontend/templates/*.jet.html' --minify -o "$out/utilities.css"
-cp "$deps/jquery/dist/jquery.min.js" "$deps/lucide/dist/umd/lucide.min.js" "$deps/chart.js/dist/chart.umd.min.js" "$deps/notyf/notyf.min.css" "$deps/notyf/notyf.min.js" "$out/"
+cp "$deps/lucide/dist/umd/lucide.min.js" "$out/"
 mkdir -p "$out/vs"
 cp -R "$deps/monaco-editor/min/vs/." "$out/vs/"
-for name in jquery lucide notyf chart.js monaco-editor tailwindcss; do
+for name in lucide monaco-editor tailwindcss vue echarts zrender tslib; do
   cp "$deps/$name"/LICENSE* "$out/$name.license.txt"
 done
+cp "$deps/@fontsource-variable/inter/LICENSE" "$out/inter.license.txt"
+"$deps/.bin/vite" build --config tools/frontend/vite.config.mjs --outDir "$PWD/$out"
 cp tools/frontend/package.json "$out/packages.json"
 dest=frontend/assets/vendor
 if [[ -e $dest || -L $dest ]]; then

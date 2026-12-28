@@ -24,7 +24,7 @@ The controller can write SQLite. A sticky directory protects the root-owned data
 
 ## SSH forwarding permissions
 
-Fresh v1.3.2 installations and upgrades to v1.3.2 install the same restricted SSH policy. Forwarding starts off for every site login. Administrators can grant it individually under **Platforms → SSH/FTP → SSH Users → TCP forwarding**. The primary and additional accounts have separate permissions. Changing an existing grant disconnects SSH sessions for that login. Saving an unchanged grant leaves sessions open. If someone updates the login or permissions while your form is open, reopen TCP forwarding to review the current settings. Start a fresh SSH session after changing permissions.
+Fresh v1.4.0 installations and upgrades to v1.4.0 install the same restricted SSH policy. Forwarding starts off for every site login. Administrators can grant it individually under **Platforms → SSH/FTP → SSH Users → TCP forwarding**. The primary and additional accounts have separate permissions. Changing an existing grant disconnects SSH sessions for that login. Saving an unchanged grant leaves sessions open. If someone updates the login or permissions while your form is open, reopen TCP forwarding to review the current settings. Start a fresh SSH session after changing permissions.
 
 Select up to 16 destinations. Eligible services include the platform’s local runtime, its explicitly linked managed MariaDB, PostgreSQL or dedicated Redis services, and its active [localhost Docker relays](docker-hosting.md#localhost-only-with-ssh). External connections, name matches and public relays are excluded. An SQL listener may serve many databases. Use a separate database user with only the required permissions.
 

@@ -7,7 +7,6 @@
   <link rel="icon" type="image/svg+xml" href="{{ deployCPFaviconURL() }}">
   <link rel="shortcut icon" href="{{ deployCPFaviconURL() }}">
   <link rel="apple-touch-icon" href="{{ deployCPFaviconURL() }}">
-  <link rel="stylesheet" href="/assets/vendor/notyf.min.css">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
   <script src="/assets/vendor/lucide.min.js"></script>
   <style>
@@ -159,7 +158,7 @@
       font-size: 0.9rem;
       color: var(--text-sec);
       line-height: 1.5;
-     
+
     }
     .login-card-body {
       padding: var(--space-6);
@@ -316,6 +315,8 @@
       }
     }
   </style>
+  <link rel="stylesheet" href="/assets/vendor/panel.css?v={{ AssetVersion }}">
+  <script type="module" src="/assets/vendor/panel.js?v={{ AssetVersion }}"></script>
 </head>
 <body class="{{ if Theme == "light" }}light-theme{{ end }}">
 
@@ -358,7 +359,7 @@
         </div>
         <div class="login-card-body">
           {{ if Flash != "" }}
-            <div id="login-flash" class="hidden" data-flash="{{ Flash }}"></div>
+            <div id="login-flash" class="hidden" {{ if isset(Notice) }}data-kind="{{ Notice.Kind }}" data-code="{{ Notice.Code }}" data-reference="{{ Notice.Reference }}" data-hint="{{ Notice.Hint }}"{{ end }} data-flash="{{ Flash }}"></div>
           {{ end }}
 
           <form id="login-form" action="/login" method="post" class="login-form">
@@ -379,7 +380,7 @@
               </div>
             </label>
             <label class="login-label">
-              
+
               <div class="login-captcha-row">
                 <canvas id="captcha-canvas" class="login-captcha-canvas" width="170" height="38"></canvas>
                 <button id="captcha-refresh-btn" type="button" class="login-captcha-refresh" aria-label="Refresh captcha">
@@ -402,10 +403,9 @@
     </div>
   </main>
 
-  <script src="/assets/vendor/jquery.min.js"></script>
-  <script src="/assets/vendor/notyf.min.js"></script>
+
   <script>
-    $(function () {
+    document.addEventListener('DOMContentLoaded',function () {
       function refreshIcons() {
         if (window.lucide && typeof window.lucide.createIcons === 'function') {
           window.lucide.createIcons();
@@ -447,9 +447,9 @@
       }
 
       function setCaptchaChallenge(expr, token) {
-        $('#captcha-expression').val(expr || '');
+        document.getElementById('captcha-expression').value=expr||'';
         if (token != null && token !== undefined) {
-          $('#captcha-token').val(String(token || ''));
+          document.getElementById('captcha-token').value=String(token||'');
         }
         drawCaptcha(String(expr || ''));
       }
@@ -464,53 +464,29 @@
           return res.json();
         }).then(function (payload) {
           setCaptchaChallenge(payload.expression || '', payload.token || '');
-          $('#captcha-answer-field').val('').trigger('focus');
+          const input=document.getElementById('captcha-answer-field'); input.value='';input.focus();
         });
       }
 
-      var $passwordField = $('#login-password');
-      var $passwordToggleBtn = $('#password-toggle-btn');
-      var $passwordToggleIcon = $('#password-toggle-icon');
-      $passwordToggleBtn.on('click', function () {
-        if (!$passwordField.length) return;
-        var hidden = $passwordField.attr('type') === 'password';
-        $passwordField.attr('type', hidden ? 'text' : 'password');
-        $passwordToggleBtn.attr('aria-pressed', hidden ? 'true' : 'false');
-        $passwordToggleBtn.attr('aria-label', hidden ? 'Hide password' : 'Show password');
-        $passwordToggleIcon.attr('data-lucide', hidden ? 'eye-off' : 'eye');
+      const get=id=>document.getElementById(id);
+      const toggle=get('password-toggle-btn');
+      toggle.addEventListener('click',()=>{
+        const pw=get('login-password'),reveal=pw.type==='password';
+        pw.type=reveal?'text':'password';
+        toggle.setAttribute('aria-pressed',String(reveal));
+        toggle.setAttribute('aria-label',reveal?'Hide password':'Show password');
+        get('password-toggle-icon')?.setAttribute('data-lucide',reveal?'eye-off':'eye');
         refreshIcons();
       });
-      $('#captcha-refresh-btn').on('click', function () {
-        refreshCaptchaFromServer().catch(function () {});
+      get('captcha-refresh-btn').addEventListener('click',()=>refreshCaptchaFromServer().catch(()=>window.panel.tell({kind:'error',title:'Could not refresh the challenge. Reload the page.'})));
+      setCaptchaChallenge(get('captcha-expression').value,get('captcha-token').value);
+      get('login-form').addEventListener('submit',()=>{
+        get('login-submit-btn').disabled=true;
+        get('login-submit-btn').textContent='Signing in…';
       });
-
-      setCaptchaChallenge($('#captcha-expression').val(), $('#captcha-token').val());
-
-      var $loginForm = $('#login-form');
-      var $loginSubmitBtn = $('#login-submit-btn');
-      $loginForm.on('submit', function () {
-        if (!$loginSubmitBtn.length) return;
-        $loginSubmitBtn.prop('disabled', true);
-        $loginSubmitBtn.text('Signing in...');
-      });
-
-      var $flash = $('#login-flash');
-      if ($flash.length) {
-        var msg = String($flash.attr('data-flash') || '').trim();
-        if (msg) {
-          if (msg.indexOf('Verification required') === 0) {
-            $('#verification-choice').prop('open', true);
-          }
-          if (typeof Notyf === 'function') {
-            var notyf = new Notyf({ duration: 6000, dismissible: true, position: { x: 'center', y: 'top' }, ripple: false });
-            var isErr = /(error|failed|invalid|required|unable|cannot|can't|denied|blocked|already|exists|duplicate|conflict|unavailable|expired|unsupported|missing|in\s+use|not\s+found|unauthorized)/i.test(msg);
-            notyf.open({ type: isErr ? 'error' : 'success', message: $('<span>').text(msg).html() });
-          }
-        }
-      }
-
       refreshIcons();
     });
   </script>
+<div id="dc-feedback"></div>
 </body>
 </html>

@@ -51,11 +51,10 @@ func (b *BaseHandler) manageSSH(c *fiber.Ctx, sites *services.WebsiteService, us
 	}
 	msg := map[string]string{"ssh-create": "SSH user created", "ssh-password": "Password updated", "ssh-delete": "SSH login retired"}[op]
 	if err != nil {
-		msg = err.Error()
-	} else if generated != "" {
-		msg += ". Generated password: " + generated
+		b.Sessions.Failure(c, err)
+	} else {
+		b.Sessions.Credential(c, msg, generated)
 	}
-	b.Sessions.SetFlash(c, msg)
 	return c.Redirect(platformURLWithTab(kind, id, "ssh"))
 }
 
@@ -87,7 +86,7 @@ func (h *WebsiteHandler) SSHForwarding(c *fiber.Ctx) error {
 	if c.Method() != fiber.MethodPost {
 		c.Set("Cache-Control", "no-store")
 		if e != nil {
-			return c.Status(422).JSON(fiber.Map{"error": e.Error()})
+			return c.Status(422).JSON(publicError(c, e))
 		}
 		// A missing destination may still be present in the SSH policy.
 		// Make that visible even if other services remain selectable.
@@ -115,8 +114,9 @@ func (h *WebsiteHandler) SSHForwarding(c *fiber.Ctx) error {
 	}
 	msg := "SSH forwarding updated. Reconnect to apply the new permissions."
 	if e != nil {
-		msg = e.Error()
+		h.base.Sessions.Failure(c, e)
+	} else {
+		h.base.Sessions.Success(c, msg)
 	}
-	h.base.Sessions.SetFlash(c, msg)
 	return c.Redirect(platformURLWithTab("website", id, "ssh"))
 }

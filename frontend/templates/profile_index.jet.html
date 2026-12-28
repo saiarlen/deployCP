@@ -1,3 +1,4 @@
+<div id="dc-appearance" class="mb-5"></div>
 <div class="profile-shell">
   <section class="surface p-5 sm:p-6 profile-hero">
     <div class="profile-hero-main">
@@ -142,127 +143,33 @@
 </div>
 
 <script>
-$(function () {
-  function fieldError($field) {
-    return $field.closest('.pw-field').find('.pw-error').first();
+document.addEventListener('DOMContentLoaded',()=>{
+  function validate(field) {
+    const v=field.value;
+    const labels={name:'Name',email:'Email',current_password:'Current Password',new_password:'New Password',confirm_password:'Confirm New Password'};
+    if(!labels[field.name])return true;
+    let message='';
+    if(!v.trim())message=labels[field.name]+' is required.';
+    else if(field.name==='email'&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()))message='Enter a valid email address.';
+    else if(field.name==='new_password'&&v.length<10)message='New Password must be at least 10 characters.';
+    else if(field.name==='confirm_password'&&v!==field.form.elements.new_password.value)message='Password confirmation does not match.';
+    field.classList.toggle('pw-input-error',!!message);
+    field.setAttribute('aria-invalid',String(!!message));
+    const error=field.closest('.pw-field')?.querySelector('.pw-error');
+    if(error)error.textContent=message;
+    return !message;
   }
-
-  function setFieldError($field, msg) {
-    var $err = fieldError($field);
-    if (msg) {
-      $field.addClass('pw-input-error').attr('aria-invalid', 'true');
-      $err.text(msg);
-    } else {
-      $field.removeClass('pw-input-error').removeAttr('aria-invalid');
-      $err.text('');
+  for(const form of document.querySelectorAll('#profile-details-form,#profile-password-form')){
+    for(const input of form.querySelectorAll('input')){
+      for(const ev of ['input','blur'])input.addEventListener(ev,()=>{
+        validate(input);
+        if(input.name==='new_password'&&form.elements.confirm_password?.value)validate(form.elements.confirm_password);
+      });
     }
+    form.addEventListener('submit',event=>{
+      const first=[...form.querySelectorAll('input')].filter(f=>!validate(f))[0];
+      if(first){event.preventDefault();first.focus();}
+    });
   }
-
-  function validateRequired($field, label) {
-    if (!$field.length) return true;
-    if (String($field.val() || '').trim() === '') {
-      setFieldError($field, label + ' is required.');
-      return false;
-    }
-    setFieldError($field, '');
-    return true;
-  }
-
-  function validateDetailsForm() {
-    var $name = $('#profile-details-form [name="name"]');
-    var $email = $('#profile-details-form [name="email"]');
-    if (!validateRequired($name, 'Name')) return false;
-    if (!validateRequired($email, 'Email')) return false;
-    var email = String($email.val() || '').trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setFieldError($email, 'Enter a valid email address.');
-      return false;
-    }
-    setFieldError($email, '');
-    return true;
-  }
-
-  function validateNewPasswordField($next) {
-    if (!validateRequired($next, 'New Password')) return false;
-    if (String($next.val() || '').length < 10) {
-      setFieldError($next, 'New Password must be at least 10 characters.');
-      return false;
-    }
-    setFieldError($next, '');
-    return true;
-  }
-
-  function validatePasswordConfirmField() {
-    var $next = $('#profile-password-form [name="new_password"]');
-    var $confirm = $('#profile-password-form [name="confirm_password"]');
-    if (!validateRequired($confirm, 'Confirm New Password')) return false;
-    if (String($confirm.val() || '') !== String($next.val() || '')) {
-      setFieldError($confirm, 'Password confirmation does not match.');
-      return false;
-    }
-    setFieldError($confirm, '');
-    return true;
-  }
-
-  function validatePasswordForm() {
-    var $current = $('#profile-password-form [name="current_password"]');
-    var $next = $('#profile-password-form [name="new_password"]');
-    return validateRequired($current, 'Current Password') &&
-      validateNewPasswordField($next) &&
-      validatePasswordConfirmField();
-  }
-
-  $('#profile-details-form input').on('input blur', function () {
-    var $field = $(this);
-    var name = String($field.attr('name') || '');
-    if (name === 'name') {
-      validateRequired($field, 'Name');
-      return;
-    }
-    if (name === 'email') {
-      if (!validateRequired($field, 'Email')) return;
-      var email = String($field.val() || '').trim();
-      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        setFieldError($field, 'Enter a valid email address.');
-      } else {
-        setFieldError($field, '');
-      }
-      return;
-    }
-  });
-
-  $('#profile-password-form input').on('input blur', function () {
-    var $field = $(this);
-    var name = String($field.attr('name') || '');
-    if (name === 'current_password') {
-      validateRequired($field, 'Current Password');
-      return;
-    }
-    if (name === 'new_password') {
-      validateNewPasswordField($field);
-      var confirmVal = String($('#profile-password-form [name="confirm_password"]').val() || '');
-      if (confirmVal !== '') {
-        validatePasswordConfirmField();
-      }
-      return;
-    }
-    if (name === 'confirm_password') {
-      validatePasswordConfirmField();
-    }
-  });
-
-  $('#profile-details-form').on('submit', function (e) {
-    if (!validateDetailsForm()) {
-      e.preventDefault();
-    }
-  });
-
-  $('#profile-password-form').on('submit', function (e) {
-    if (!validatePasswordForm()) {
-      e.preventDefault();
-    }
-  });
-
-  if (typeof lucide !== 'undefined') lucide.createIcons();
 });
 </script>

@@ -11,6 +11,7 @@
   <link rel="apple-touch-icon" href="{{ deployCPFaviconURL() }}">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
   <script src="/assets/vendor/lucide.min.js"></script>
+  <link rel="stylesheet" href="/assets/vendor/panel.css">
 </head>
 <body class="font-sans antialiased" style="background:var(--bg);color:var(--text)">
   <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:var(--space-8)">
@@ -25,7 +26,7 @@
       <h2 class="auth-title">Something went wrong</h2>
       <p class="auth-subtitle">The server could not complete this request.</p>
       {{ end }}
-      <p style="margin-top:var(--space-4);padding:var(--space-3) var(--space-4);border-radius:var(--radius);background:var(--bg-elevated);border:1px solid var(--border);font-family:var(--mono);font-size:0.8125rem;color:var(--text-sec);word-break:break-word">{{ Error }}</p>
+      <p style="margin-top:var(--space-4);padding:var(--space-3) var(--space-4);border-radius:var(--radius);background:var(--bg-elevated);border:1px solid var(--border);font-family:var(--mono);font-size:0.8125rem;color:var(--text-sec);word-break:break-word">{{ Error }}</p>{{ if isset(Notice) }}<p>{{ Notice.Hint }}</p>{{ if Notice.Reference!="" }}<small>Reference {{ Notice.Reference }}</small>{{ end }}{{ end }}
       <div style="margin-top:var(--space-5);display:flex;flex-wrap:wrap;gap:var(--space-2)">
         {{ if isset(StatusCode) && StatusCode == 403 }}
         <a href="/login" class="btn btn-primary"><i data-lucide="log-in"></i> Sign in</a>

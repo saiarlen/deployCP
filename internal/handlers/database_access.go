@@ -23,9 +23,10 @@ func (h *SettingsHandler) UpdateDatabaseAccess(c *fiber.Ctx) error {
 	}
 	message := "Database tool permissions saved"
 	if err := h.service.SaveDatabaseAccess(policy, currentUserID(c), c.IP()); err != nil {
-		message = err.Error()
+		h.base.Sessions.Failure(c, err)
+	} else {
+		h.base.Sessions.Success(c, message)
 	}
-	h.base.Sessions.SetFlash(c, message)
 	return c.Redirect("/settings?tab=security#database-access")
 }
 

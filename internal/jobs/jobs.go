@@ -5,6 +5,7 @@ package jobs
 
 import (
 	"context"
+	"deploycp/internal/feedback"
 	"errors"
 	"fmt"
 	"sync"
@@ -126,6 +127,9 @@ func (t task) transition(from, to string, cause error) error {
 	switch to {
 	case "failed":
 		fields["detail"] = "Check the last stage and verify the resource before retrying."
+		if n, ok := feedback.Known(cause); ok {
+			fields["detail"] = n.Title + " " + n.Hint
+		}
 	case "timeout":
 		fields["detail"] = "Timed out. Verify service and operation status before retrying."
 	}

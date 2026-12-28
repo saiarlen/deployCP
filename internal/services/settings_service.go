@@ -177,8 +177,15 @@ func (s *SettingsService) UserTheme(userID uint) string {
 	return "light"
 }
 
+func (s *SettingsService) SetAccent(uid uint, accent string) error {
+	switch accent {
+	case "mint", "blue", "violet", "rose", "amber":
+		return s.userRepo.Set(uid, "ui_accent", accent)
+	}
+	return fmt.Errorf("invalid accent color")
+}
 func (s *SettingsService) SetUserTheme(userID uint, theme string, actor *uint, ip string) error {
-	if theme != "dark" && theme != "light" {
+	if theme != "dark" && theme != "light" && theme != "system" {
 		return fmt.Errorf("invalid theme")
 	}
 	if err := s.userRepo.Set(userID, "ui_theme", theme); err != nil {

@@ -16,6 +16,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/middleware"
 )
 
@@ -39,7 +40,19 @@ func (h *BaseHandler) Render(c *fiber.Ctx, page string, data fiber.Map) error {
 	data["Section"] = section
 	data["AppName"] = h.Config.App.Name
 	data["BaseURL"] = h.Config.App.EffectiveURL()
-	data["Flash"] = h.Sessions.PullFlash(c)
+	notice, credential := h.Sessions.PullNotice(c)
+	data["Flash"] = notice.Title
+	data["Notice"] = notice
+	data["IssuedCredential"] = credential
+	data["Accent"] = c.Locals("ui_accent")
+	data["ThemeChoice"] = c.Locals("ui_theme")
+	data["PanelHost"] = c.Hostname()
+	if data["Accent"] == nil {
+		data["Accent"] = "mint"
+	}
+	if data["ThemeChoice"] == nil {
+		data["ThemeChoice"] = "light"
+	}
 	data["AuthUser"] = c.Locals("auth_user")
 	data["AuthUserRole"] = authUserRole(c)
 	data["CanAccessSettings"] = canAccessSettings(c)
@@ -327,6 +340,9 @@ func csrfTokenFromContext(c *fiber.Ctx) string {
 
 func assetVersion() string {
 	candidates := []string{
+		"./frontend/assets/vendor/panel.js",
+		"../frontend/assets/vendor/panel.js",
+		"../../frontend/assets/vendor/panel.js",
 		"./frontend/assets/css/app.css",
 		"../frontend/assets/css/app.css",
 		"../../frontend/assets/css/app.css",
@@ -337,7 +353,7 @@ func assetVersion() string {
 	for _, p := range candidates {
 		clean := filepath.Clean(p)
 		if info, err := os.Stat(clean); err == nil {
-			return strconv.FormatInt(info.ModTime().Unix(), 10)
+			return strconv.FormatInt(info.ModTime().UnixNano(), 10)
 		}
 	}
 	return strconv.FormatInt(time.Now().Unix(), 10)
@@ -368,4 +384,10 @@ func sectionFromPage(page string) string {
 		}
 	}
 	return page
+}
+
+func publicError(c *fiber.Ctx, err error) fiber.Map {
+	n := feedback.Public(err)
+	n.Reference = middleware.Reference(c)
+	return fiber.Map{"error": n.Title, "notice": n}
 }

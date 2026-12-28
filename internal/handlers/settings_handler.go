@@ -132,7 +132,7 @@ func NewSettingsHandler(
 func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	items, err := h.service.Combined()
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	}
 	activeTab := strings.TrimSpace(strings.ToLower(c.Query("tab")))
 	switch activeTab {
@@ -148,7 +148,7 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		var svcErr error
 		svcItems, svcErr = h.svcService.ListSystem(c.Context())
 		if svcErr != nil {
-			h.base.Sessions.SetFlash(c, svcErr.Error())
+			h.base.Sessions.Failure(c, svcErr)
 		}
 	}
 	total := len(svcItems)
@@ -169,7 +169,7 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 
 	users, userErr := h.userService.List()
 	if userErr != nil {
-		h.base.Sessions.SetFlash(c, userErr.Error())
+		h.base.Sessions.Failure(c, userErr)
 		users = []models.User{}
 	}
 	userAccess := h.userPlatformAccessMap(users)
@@ -241,14 +241,14 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 			firewallHostActive = active
 			if active {
 				if err := h.syncHostFirewallRules(rules); err != nil {
-					h.base.Sessions.SetFlash(c, err.Error())
+					h.base.Sessions.Failure(c, err)
 				}
 			}
 		}
 	}
 	firewallRules, fwErr := h.firewalls.List()
 	if fwErr != nil {
-		h.base.Sessions.SetFlash(c, fwErr.Error())
+		h.base.Sessions.Failure(c, fwErr)
 		firewallRules = []models.PanelFirewallRule{}
 	}
 
@@ -469,10 +469,10 @@ func (h *SettingsHandler) Update(c *fiber.Ctx) error {
 		return c.Redirect("/settings?tab=general")
 	}
 	if err := h.service.Update(key, value, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=general")
 	}
-	h.base.Sessions.SetFlash(c, "setting updated")
+	h.base.Sessions.Success(c, "setting updated")
 	return c.Redirect("/settings?tab=general")
 }
 
@@ -500,16 +500,17 @@ func (h *SettingsHandler) UpdateGeneral(c *fiber.Ctx) error {
 		}
 		msg := "general settings updated"
 		if err := h.service.ManagedGeneral(c.Context(), domain, address, tz, actor, ip); err != nil {
-			msg = err.Error()
+			h.base.Sessions.Failure(c, err)
+		} else {
+			h.base.Sessions.Success(c, msg)
 		}
-		h.base.Sessions.SetFlash(c, msg)
 		return c.Redirect("/settings?tab=general")
 	}
 	existingCustomDomain, _ := h.service.Get("panel_custom_domain")
 	if h.panelDomainService != nil && (customDomain != "" || strings.TrimSpace(existingCustomDomain) != "") {
 		if err := h.panelDomainService.Configure(c.Context(), customDomain, actor, ip); err != nil {
 			if customDomain == "" {
-				h.base.Sessions.SetFlash(c, err.Error())
+				h.base.Sessions.Failure(c, err)
 			} else {
 				h.base.Sessions.SetFlash(c, friendlySSLIssueMessage(customDomain, err))
 			}
@@ -517,23 +518,23 @@ func (h *SettingsHandler) UpdateGeneral(c *fiber.Ctx) error {
 		}
 	}
 	if err := h.service.Update("panel_custom_domain", customDomain, actor, ip); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=general")
 	}
 	if err := h.service.Update("proftpd_masquerade_address", proftpdMasqueradeAddress, actor, ip); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=general")
 	}
 	if h.ftpService != nil {
 		if err := h.ftpService.ReconcileConfig(c.Context(), actor, ip); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 			return c.Redirect("/settings?tab=general")
 		}
 	}
 	if panelTimezone != "" {
 		normalizedTZ, err := h.service.NormalizeTimezone(panelTimezone)
 		if err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 			return c.Redirect("/settings?tab=general")
 		}
 		panelTimezone = normalizedTZ
@@ -542,11 +543,11 @@ func (h *SettingsHandler) UpdateGeneral(c *fiber.Ctx) error {
 		panelTimezone = "UTC"
 	}
 	if err := h.service.Update("panel_timezone", panelTimezone, actor, ip); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=general")
 	}
 
-	h.base.Sessions.SetFlash(c, "general settings updated")
+	h.base.Sessions.Success(c, "general settings updated")
 	return c.Redirect("/settings?tab=general")
 }
 
@@ -562,7 +563,7 @@ func (h *SettingsHandler) PanelLog(c *fiber.Ctx) error {
 	}
 	content, err := tailPanelLog(path, lines)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=events")
 	}
 	return h.base.Render(c, "services_logs", fiber.Map{
@@ -602,12 +603,12 @@ func (h *SettingsHandler) UpdateSecurity(c *fiber.Ctx) error {
 	}
 	normalizedAllowlist, err := normalizePanelIPList(ipAllowlist)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=security")
 	}
 	normalizedDenylist, err := normalizePanelIPList(ipDenylist)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=security")
 	}
 	if normalizedAllowlist != "" && !panelIPMatchesList(ip, normalizedAllowlist) {
@@ -651,10 +652,10 @@ func (h *SettingsHandler) UpdateSecurity(c *fiber.Ctx) error {
 		values["panel_basic_auth_password_hash"] = hash
 	}
 	if err := h.service.SavePanelPolicy(values, actor, ip); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=security")
 	}
-	h.base.Sessions.SetFlash(c, "security settings updated")
+	h.base.Sessions.Success(c, "security settings updated")
 	return c.Redirect("/settings?tab=security")
 }
 
@@ -669,10 +670,10 @@ func (h *SettingsHandler) UsersCreate(c *fiber.Ctx) error {
 		PlatformIDs: parseUintMultiFormValues(c, "platform_ids"),
 	}, currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=users")
 	}
-	h.base.Sessions.SetFlash(c, "user created")
+	h.base.Sessions.Success(c, "user created")
 	return c.Redirect("/settings?tab=users")
 }
 
@@ -704,10 +705,10 @@ func (h *SettingsHandler) UsersUpdate(c *fiber.Ctx) error {
 		PlatformIDs: parseUintMultiFormValues(c, "platform_ids"),
 	}, currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=users")
 	}
-	h.base.Sessions.SetFlash(c, "user updated")
+	h.base.Sessions.Success(c, "user updated")
 	return c.Redirect("/settings?tab=users")
 }
 
@@ -731,10 +732,10 @@ func (h *SettingsHandler) UsersDelete(c *fiber.Ctx) error {
 		return c.Redirect("/settings?tab=users")
 	}
 	if err := h.userService.Delete(id, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=users")
 	}
-	h.base.Sessions.SetFlash(c, "user deleted")
+	h.base.Sessions.Success(c, "user deleted")
 	return c.Redirect("/settings?tab=users")
 }
 
@@ -868,15 +869,14 @@ func (h *SettingsHandler) RuntimePHPRepositoryRefresh(c *fiber.Ctx) error {
 
 func (h *SettingsHandler) runtimeActionError(c *fiber.Ctx, err error, result services.RuntimeActionResult) error {
 	if h.runtimeAsync(c) {
-		return c.Status(400).JSON(fiber.Map{
-			"ok":       false,
-			"error":    err.Error(),
-			"stdout":   result.Stdout,
-			"stderr":   result.Stderr,
-			"redirect": "/settings?tab=services",
-		})
+		response := publicError(c, err)
+		response["ok"] = false
+		response["redirect"] = "/settings?tab=services"
+		// Keep diagnostics in the admin-only details view, separate from the notice.
+		response["stdout"], response["stderr"] = result.Stdout, result.Stderr
+		return c.Status(400).JSON(response)
 	}
-	h.base.Sessions.SetFlash(c, err.Error())
+	h.base.Sessions.Failure(c, err)
 	return c.Redirect("/settings?tab=services")
 }
 
@@ -890,7 +890,7 @@ func (h *SettingsHandler) runtimeActionSuccess(c *fiber.Ctx, message string, res
 			"redirect": "/settings?tab=services",
 		})
 	}
-	h.base.Sessions.SetFlash(c, message)
+	h.base.Sessions.Success(c, message)
 	return c.Redirect("/settings?tab=services")
 }
 
@@ -909,16 +909,17 @@ func (h *SettingsHandler) SyncSSHProtection(c *fiber.Ctx) error {
 	ports, err := h.firewallService.SyncSSHProtection(c.Context(), currentUserID(c), c.IP())
 	message := "Fail2ban protects SSH on TCP " + ports
 	if err != nil {
-		message = err.Error()
+		h.base.Sessions.Failure(c, err)
+	} else {
+		h.base.Sessions.Success(c, message)
 	}
-	h.base.Sessions.SetFlash(c, message)
 	return c.Redirect("/settings?tab=firewall")
 }
 
 func (h *SettingsHandler) FirewallCreate(c *fiber.Ctx) error {
 	rule, err := h.firewallInputFromForm(c, 0)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=firewall")
 	}
 	if c.FormValue("adopt") == "yes" {
@@ -935,19 +936,19 @@ func (h *SettingsHandler) FirewallCreate(c *fiber.Ctx) error {
 			}
 		}
 		if err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 		} else {
 			h.audit.Record(currentUserID(c), "firewall_rule.adopt", "firewall_rule", fmt.Sprint(rule.ID), c.IP(), rule)
-			h.base.Sessions.SetFlash(c, "Firewall rule adopted")
+			h.base.Sessions.Success(c, "Firewall rule adopted")
 		}
 		return c.Redirect("/settings?tab=firewall")
 	}
 	if err := h.saveFirewallRule(c, nil, rule); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=firewall")
 	}
 	h.audit.Record(currentUserID(c), "firewall_rule.create", "firewall_rule", fmt.Sprintf("%d", rule.ID), c.IP(), rule)
-	h.base.Sessions.SetFlash(c, "firewall rule added")
+	h.base.Sessions.Success(c, "firewall rule added")
 	return c.Redirect("/settings?tab=firewall")
 }
 
@@ -975,15 +976,15 @@ func (h *SettingsHandler) FirewallUpdate(c *fiber.Ctx) error {
 		rule, err = h.firewallInputFromForm(c, id)
 	}
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=firewall")
 	}
 	if err := h.saveFirewallRule(c, existing, rule); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=firewall")
 	}
 	h.audit.Record(currentUserID(c), "firewall_rule.update", "firewall_rule", fmt.Sprintf("%d", rule.ID), c.IP(), rule)
-	h.base.Sessions.SetFlash(c, "firewall rule updated")
+	h.base.Sessions.Success(c, "firewall rule updated")
 	return c.Redirect("/settings?tab=firewall")
 }
 
@@ -999,11 +1000,11 @@ func (h *SettingsHandler) FirewallDelete(c *fiber.Ctx) error {
 		return c.Redirect("/settings?tab=firewall")
 	}
 	if err := h.saveFirewallRule(c, existing, nil); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=firewall")
 	}
 	h.audit.Record(currentUserID(c), "firewall_rule.delete", "firewall_rule", fmt.Sprintf("%d", id), c.IP(), nil)
-	h.base.Sessions.SetFlash(c, "firewall rule deleted")
+	h.base.Sessions.Success(c, "firewall rule deleted")
 	return c.Redirect("/settings?tab=firewall")
 }
 
@@ -1652,9 +1653,10 @@ func (h *SettingsHandler) ExpandProfile(c *fiber.Ctx) error {
 	err := h.service.ExpandProfile(c.Context(), c.FormValue("profile"), c.FormValue("components"), currentUserID(c), c.IP(), lock)
 	msg := "Adding services. Refresh to check progress."
 	if err != nil {
-		msg = err.Error()
+		h.base.Sessions.Failure(c, err)
+	} else {
+		h.base.Sessions.Success(c, msg)
 	}
-	h.base.Sessions.SetFlash(c, msg)
 	return c.Redirect("/settings?tab=services#installation")
 }
 

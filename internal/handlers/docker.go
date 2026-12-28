@@ -18,7 +18,7 @@ import (
 )
 
 func dockerFailure(c *fiber.Ctx, err error) error {
-	return c.Status(422).JSON(fiber.Map{"error": err.Error()})
+	return c.Status(422).JSON(publicError(c, err))
 }
 func (h *WebsiteHandler) dockerSite(c *fiber.Ctx) (*models.Website, error) {
 	if !h.base.Config.App.Separated {

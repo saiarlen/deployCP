@@ -45,7 +45,7 @@ func (h *AuthHandler) Factor(c *fiber.Ctx) error {
 		if err := h.auth.DisableFactor(*uid, current, c.FormValue("password"), c.FormValue("code"), c.IP()); err != nil {
 			return fail(err.Error())
 		}
-		h.base.Sessions.SetFlash(c, "Two-factor authentication disabled. Other devices were signed out.")
+		h.base.Sessions.Success(c, "Two-factor authentication disabled. Other devices were signed out.")
 		return c.Redirect("/profile")
 	default:
 		return fiber.ErrNotFound

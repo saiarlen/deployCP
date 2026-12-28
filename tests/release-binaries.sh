@@ -30,10 +30,10 @@ for file in .env.example scripts/linux/install.sh scripts/linux/install-remote.s
             scripts/linux/{docker-hosting,install-state,profiles,separated-panel,ssh-protection,sqlite-snapshot}.sh \
             scripts/linux/{recovery-public.pem,deploycp-channel.json} \
             scripts/linux/check-backup.sh frontend/assets/vendor/packages.json frontend/templates/platform_deploy.jet.html \
-            frontend/assets/vendor/{utilities.css,jquery.min.js,chart.umd.min.js,lucide.min.js,notyf.min.js,notyf.min.css} \
+            frontend/assets/vendor/{utilities.css,panel.js,lucide.min.js,panel.css,charts-*.js,inter-*.woff2} \
             frontend/assets/vendor/vs/{loader.js,editor/editor.main.js,editor/editor.main.css,base/worker/workerMain.js} \
             readme.md docs/{index,install,operations,troubleshooting}.html docs/{app.js,styles.css} \
-            docs/{panel-security,separated-panel,upgrade-recovery,docker-hosting}.md frontend/assets/docker.js frontend/assets/docker-database.js frontend/templates/platform_docker.jet.html frontend/templates/docker_database.jet.html \
+            docs/{panel-ui,panel-security,separated-panel,upgrade-recovery,docker-hosting}.md frontend/assets/{platform,logs,files,docker,docker-database}.js frontend/templates/platform_docker.jet.html frontend/templates/docker_database.jet.html \
             assets/adminer/adminer.php frontend/templates/platforms_show.jet.html \
             frontend/templates/platform_backups.jet.html frontend/assets/css/app.css sbom.cdx.json; do
   [[ -s $file && ! -L $file ]] || { echo "Invalid release file $file" >&2; exit 1; }

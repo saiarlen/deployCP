@@ -322,7 +322,7 @@ func (h *ElfinderHandler) rootEntry(root string) elfEntry {
 func (h *ElfinderHandler) Connector(c *fiber.Ctx) error {
 	site, root, err := h.siteContext(c)
 	if err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": err.Error()})
+		return c.Status(400).JSON(publicError(c, err))
 	}
 	if h.base.Config.App.Separated {
 		return proxySiteFiles(c, site, root)
@@ -686,7 +686,7 @@ func (h *ElfinderHandler) cmdGet(c *fiber.Ctx, root string) error {
 	}
 	data, err := readEditorFile(abs)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": err.Error()})
+		return c.JSON(publicError(c, err))
 	}
 	return c.JSON(fiber.Map{"content": string(data), "revision": editorRevision(data)})
 }
@@ -1042,7 +1042,7 @@ func (h *ElfinderHandler) cmdArchive(c *fiber.Ctx, site *models.Website, root st
 		return c.JSON(fiber.Map{"error": "Invalid archive destination."})
 	}
 	if err := writeZipArchive(root, archivePath, parentDir, names); err != nil {
-		return c.JSON(fiber.Map{"error": err.Error()})
+		return c.JSON(publicError(c, err))
 	}
 	if err := h.ensureOwnedBySiteUser(c.Context(), site, archivePath); err != nil {
 		return c.JSON(fiber.Map{"error": "Archive created, but ownership could not be set."})
@@ -1080,7 +1080,7 @@ func (h *ElfinderHandler) cmdExtract(c *fiber.Ctx, site *models.Website, root st
 		}
 		err = extractUpload(root, abs, destDir)
 		if err != nil {
-			return c.JSON(fiber.Map{"error": err.Error()})
+			return c.JSON(publicError(c, err))
 		}
 		extractedInfo, statErr := os.Stat(destDir)
 		if statErr != nil || h.ensureOwnedBySiteUser(c.Context(), site, destDir) != nil {

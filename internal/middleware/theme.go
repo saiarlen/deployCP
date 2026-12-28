@@ -36,11 +36,16 @@ func InjectTheme(sm *SessionManager, settings *repositories.SettingRepository, p
 			}
 		}
 
+		if uid != 0 {
+			if accent, err := prefs.Get(uid, "ui_accent"); err == nil {
+				c.Locals("ui_accent", accent)
+			}
+		}
 		c.Locals("ui_theme", theme)
 		return c.Next()
 	}
 }
 
 func isAllowedTheme(theme string) bool {
-	return theme == "dark" || theme == "light"
+	return theme == "dark" || theme == "light" || theme == "system"
 }

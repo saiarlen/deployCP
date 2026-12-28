@@ -161,7 +161,7 @@ func NewWebsiteHandler(
 func (h *WebsiteHandler) Create(c *fiber.Ctx) error {
 	form, err := h.payload(c, nil)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/platforms/new")
 	}
 	websiteInput := form.Website
@@ -169,12 +169,12 @@ func (h *WebsiteHandler) Create(c *fiber.Ctx) error {
 		websiteInput.CustomDirectives = ""
 	}
 	if err := h.validatePHPFPMSelection(&websiteInput); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/platforms/new")
 	}
 	createdSiteUserID, generatedPassword, err := h.ensureSiteUser(c.Context(), &websiteInput, form, currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/platforms/new")
 	}
 	site, err := h.service.Create(c.Context(), websiteInput, currentUserID(c), c.IP())
@@ -182,16 +182,16 @@ func (h *WebsiteHandler) Create(c *fiber.Ctx) error {
 		if createdSiteUserID != 0 {
 			_ = h.siteUserService.Delete(c.Context(), createdSiteUserID, currentUserID(c), c.IP())
 		}
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/platforms/new")
 	}
 	if generatedPassword != "" {
-		h.base.Sessions.SetFlash(c, "Platform created. SSH user password: "+generatedPassword)
+		h.base.Sessions.Credential(c, "Platform created", generatedPassword)
 	} else {
-		h.base.Sessions.SetFlash(c, "Platform created")
+		h.base.Sessions.Success(c, "Platform created")
 	}
 	if err := h.createDatabaseFromScopedForm(c, site.Name, site.ID); err != nil {
-		h.base.Sessions.SetFlash(c, "Platform created. DB setup warning: "+err.Error())
+		h.base.Sessions.Warning(c, "Platform created, but database setup failed. Open Databases to check the connection before retrying.")
 	}
 	return c.Redirect(platformURL("website", site.ID))
 }
@@ -199,7 +199,7 @@ func (h *WebsiteHandler) Create(c *fiber.Ctx) error {
 func (h *WebsiteHandler) Show(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	return h.ShowByID(c, id)
 }
@@ -457,7 +457,7 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 func (h *WebsiteHandler) Update(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	current, err := h.service.Find(id)
 	if err != nil {
@@ -487,31 +487,31 @@ func (h *WebsiteHandler) Update(c *fiber.Ctx) error {
 	}
 	form, err := h.payload(c, current)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURL("website", id))
 	}
 	if authUserRole(c) != "admin" {
 		form.Website.CustomDirectives = current.CustomDirectives
 	}
 	if err := h.validatePHPFPMSelection(&form.Website); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURL("website", id))
 	}
 	if err := h.service.Update(c.Context(), id, form.Website, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURL("website", id))
 	}
-	h.base.Sessions.SetFlash(c, "Platform updated")
+	h.base.Sessions.Success(c, "Platform updated")
 	return c.Redirect(platformURL("website", id))
 }
 
 func (h *WebsiteHandler) Delete(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if err := h.service.Delete(c.Context(), id, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	}
 	return c.Redirect("/platforms")
 }
@@ -519,15 +519,15 @@ func (h *WebsiteHandler) Delete(c *fiber.Ctx) error {
 func (h *WebsiteHandler) Toggle(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	enabled := boolFromForm(c, "enabled")
 	if err := h.service.ToggleEnabled(c.Context(), id, enabled, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else if enabled {
-		h.base.Sessions.SetFlash(c, "Maintenance mode disabled")
+		h.base.Sessions.Success(c, "Maintenance mode disabled")
 	} else {
-		h.base.Sessions.SetFlash(c, "Maintenance mode enabled")
+		h.base.Sessions.Success(c, "Maintenance mode enabled")
 	}
 	return c.Redirect(platformURL("website", id))
 }
@@ -535,16 +535,16 @@ func (h *WebsiteHandler) Toggle(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageOpsHealth(c *fiber.Ctx) error {
 	kind, id, err := h.platformKindIDFromRef(c)
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.ops == nil {
 		return c.Status(500).SendString("platform operations unavailable")
 	}
 	check, err := h.ops.CheckHealth(c.Context(), id, currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Health check completed: "+check.Status)
+		h.base.Sessions.Success(c, "Health check completed: "+check.Status)
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "operations"))
 }
@@ -552,15 +552,16 @@ func (h *WebsiteHandler) ManageOpsHealth(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageOpsSaveDeployConfig(c *fiber.Ctx) error {
 	kind, id, err := h.platformKindIDFromRef(c)
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if boolFromForm(c, "key_only") {
 		err := h.ops.ChangeDeployKey(id, c.FormValue("deploy_key_action"), c.FormValue("deploy_key_private"), c.FormValue("replace_public"), currentUserID(c), c.IP())
 		message := "Deploy key saved. Register the public key with your Git provider."
 		if err != nil {
-			message = err.Error()
+			h.base.Sessions.Failure(c, err)
+		} else {
+			h.base.Sessions.Success(c, message)
 		}
-		h.base.Sessions.SetFlash(c, message)
 		return c.Redirect(platformURLWithTab(kind, id, "operations"))
 	}
 	in := services.PlatformDeployInput{
@@ -578,9 +579,9 @@ func (h *WebsiteHandler) ManageOpsSaveDeployConfig(c *fiber.Ctx) error {
 	async := deploy && prefersJob(c)
 	if err := h.ops.SaveDeployConfig(c.Context(), id, in, currentUserID(c), c.IP()); err != nil {
 		if async {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+			return c.Status(fiber.StatusBadRequest).JSON(publicError(c, err))
 		}
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else if async {
 		// Read the saved config under the retained operations lock. Never pass
 		// a Fiber form value or an SSH credential to the detached goroutine.
@@ -591,18 +592,14 @@ func (h *WebsiteHandler) ManageOpsSaveDeployConfig(c *fiber.Ctx) error {
 	} else if deploy {
 		result, err := h.ops.Deploy(c.Context(), id, strings.TrimSpace(c.FormValue("branch")), currentUserID(c), c.IP())
 		if err != nil {
-			message := err.Error()
-			if result != nil && strings.TrimSpace(result.Output) != "" {
-				message = deployFlashOutput(result.Output)
-			}
-			h.base.Sessions.SetFlash(c, "Deploy failed: "+message)
+			h.base.Sessions.SetFlash(c, "Deployment failed. Check the deployment log and verify the repository, branch and deploy key.")
 		} else {
-			h.base.Sessions.SetFlash(c, "Deploy configuration saved and deployed: "+result.Status)
+			h.base.Sessions.Success(c, "Deploy configuration saved and deployed: "+result.Status)
 		}
 	} else if in.GenerateDeployKey {
-		h.base.Sessions.SetFlash(c, "Deploy key generated. Copy the public key into GitHub Deploy keys.")
+		h.base.Sessions.Success(c, "Deploy key generated. Copy the public key into GitHub Deploy keys.")
 	} else {
-		h.base.Sessions.SetFlash(c, "Deploy configuration saved")
+		h.base.Sessions.Success(c, "Deploy configuration saved")
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "operations"))
 }
@@ -610,7 +607,7 @@ func (h *WebsiteHandler) ManageOpsSaveDeployConfig(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageOpsDeploy(c *fiber.Ctx) error {
 	kind, id, err := h.platformKindIDFromRef(c)
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if prefersJob(c) {
 		branch := strings.Clone(strings.TrimSpace(c.FormValue("branch")))
@@ -621,13 +618,9 @@ func (h *WebsiteHandler) ManageOpsDeploy(c *fiber.Ctx) error {
 	}
 	result, err := h.ops.Deploy(c.Context(), id, strings.TrimSpace(c.FormValue("branch")), currentUserID(c), c.IP())
 	if err != nil {
-		message := err.Error()
-		if result != nil && strings.TrimSpace(result.Output) != "" {
-			message = deployFlashOutput(result.Output)
-		}
-		h.base.Sessions.SetFlash(c, "Deploy failed: "+message)
+		h.base.Sessions.SetFlash(c, "Deployment failed. Check the deployment log and verify the repository, branch and deploy key.")
 	} else {
-		h.base.Sessions.SetFlash(c, "Deploy completed: "+result.Status)
+		h.base.Sessions.Success(c, "Deploy completed: "+result.Status)
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "operations"))
 }
@@ -658,12 +651,12 @@ func deployFlashOutput(output string) string {
 func (h *WebsiteHandler) ManageOpsRuntimeRestart(c *fiber.Ctx) error {
 	kind, id, err := h.platformKindIDFromRef(c)
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if err := h.ops.RestartRuntime(c.Context(), id, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Runtime restarted")
+		h.base.Sessions.Success(c, "Runtime restarted")
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "operations"))
 }
@@ -671,7 +664,7 @@ func (h *WebsiteHandler) ManageOpsRuntimeRestart(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageOpsBackup(c *fiber.Ctx) error {
 	kind, id, err := h.platformKindIDFromRef(c)
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	mode := "manual"
 	switch c.FormValue("scope") {
@@ -693,9 +686,9 @@ func (h *WebsiteHandler) ManageOpsBackup(c *fiber.Ctx) error {
 	}
 	backup, err := h.ops.CreateBackup(c.Context(), id, mode, currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, fmt.Sprintf("Backup completed: %s", filepath.Base(backup.FilePath)))
+		h.base.Sessions.Success(c, fmt.Sprintf("Backup completed: %s", filepath.Base(backup.FilePath)))
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "operations"))
 }
@@ -703,11 +696,11 @@ func (h *WebsiteHandler) ManageOpsBackup(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageOpsRestore(c *fiber.Ctx) error {
 	kind, id, err := h.platformKindIDFromRef(c)
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	backupID, err := repositories.ParseID(c.FormValue("backup_id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	restore := h.ops.RestoreBackup
 	scope := strings.Clone(c.FormValue("scope"))
@@ -731,16 +724,16 @@ func (h *WebsiteHandler) ManageOpsRestore(c *fiber.Ctx) error {
 		})
 	}
 	if err := restore(c.Context(), id, backupID, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		if scope == "data" {
-			h.base.Sessions.SetFlash(c, "Platform data restored. Files were left unchanged.")
+			h.base.Sessions.Success(c, "Platform data restored. Files were left unchanged.")
 		} else if scope == "full" {
-			h.base.Sessions.SetFlash(c, "Files and platform data restored. Verify the app before resuming writes.")
+			h.base.Sessions.Success(c, "Files and platform data restored. Verify the app before resuming writes.")
 		} else if h.base.Config.App.Separated {
-			h.base.Sessions.SetFlash(c, "Files restored. Database and Redis data were left unchanged.")
+			h.base.Sessions.Success(c, "Files restored. Database and Redis data were left unchanged.")
 		} else {
-			h.base.Sessions.SetFlash(c, "Backup restored and platform repaired")
+			h.base.Sessions.Success(c, "Backup restored and platform repaired")
 		}
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "operations"))
@@ -749,12 +742,12 @@ func (h *WebsiteHandler) ManageOpsRestore(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageOpsRepair(c *fiber.Ctx) error {
 	kind, id, err := h.platformKindIDFromRef(c)
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if err := h.ops.RepairPlatform(c.Context(), id, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Platform repair completed")
+		h.base.Sessions.Success(c, "Platform repair completed")
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "operations"))
 }
@@ -778,7 +771,7 @@ func (h *WebsiteHandler) platformKindIDFromRef(c *fiber.Ctx) (string, uint, erro
 func (h *WebsiteHandler) ManageCreateDatabase(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
@@ -786,7 +779,7 @@ func (h *WebsiteHandler) ManageCreateDatabase(c *fiber.Ctx) error {
 	}
 	host, port, err := managedDatabaseTarget(strings.TrimSpace(c.FormValue("engine")))
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	in := services.DBConnectionInput{
@@ -807,9 +800,9 @@ func (h *WebsiteHandler) ManageCreateDatabase(c *fiber.Ctx) error {
 		in.Environment = "production"
 	}
 	if err := h.databaseService.CreateDatabase(in, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Database connection saved")
+		h.base.Sessions.Success(c, "Database connection saved")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "databases"))
 }
@@ -856,7 +849,7 @@ func (h *WebsiteHandler) ManageCreateSiteUser(c *fiber.Ctx) error {
 	}
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
@@ -876,15 +869,15 @@ func (h *WebsiteHandler) ManageCreateSiteUser(c *fiber.Ctx) error {
 		WebsiteID:     &id,
 	}, currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "ssh"))
 	}
 	_ = item
 	_ = h.service.RefreshConfig(c.Context(), id)
 	if strings.TrimSpace(c.FormValue("password")) == "" {
-		h.base.Sessions.SetFlash(c, "SSH user created. Generated password: "+generatedPassword)
+		h.base.Sessions.Credential(c, "SSH user created", generatedPassword)
 	} else {
-		h.base.Sessions.SetFlash(c, "SSH user created")
+		h.base.Sessions.Success(c, "SSH user created")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssh"))
 }
@@ -892,7 +885,7 @@ func (h *WebsiteHandler) ManageCreateSiteUser(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageResetSiteUserPassword(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
@@ -905,11 +898,11 @@ func (h *WebsiteHandler) ManageResetSiteUserPassword(c *fiber.Ctx) error {
 	password := c.FormValue("password")
 	generated, err := h.siteUserService.ResetPassword(c.Context(), *site.SiteUserID, password, currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else if strings.TrimSpace(password) == "" {
-		h.base.Sessions.SetFlash(c, "Password reset. Generated password: "+generated)
+		h.base.Sessions.Credential(c, "Password reset", generated)
 	} else {
-		h.base.Sessions.SetFlash(c, "Password updated")
+		h.base.Sessions.Success(c, "Password updated")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "settings"))
 }
@@ -921,7 +914,7 @@ func (h *WebsiteHandler) ManageResetSiteUserPasswordByUID(c *fiber.Ctx) error {
 	id, _ := repositories.ParseID(c.Params("id"))
 	uid, err := repositories.ParseID(c.Params("uid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, err := h.service.Find(id)
 	if err != nil || id == 0 || uid == 0 {
@@ -936,11 +929,11 @@ func (h *WebsiteHandler) ManageResetSiteUserPasswordByUID(c *fiber.Ctx) error {
 	password := c.FormValue("password")
 	generated, err := h.siteUserService.ResetPassword(c.Context(), uid, password, currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else if strings.TrimSpace(password) == "" {
-		h.base.Sessions.SetFlash(c, "Password reset. Generated password: "+generated)
+		h.base.Sessions.Credential(c, "Password reset", generated)
 	} else {
-		h.base.Sessions.SetFlash(c, "Password updated")
+		h.base.Sessions.Success(c, "Password updated")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssh"))
 }
@@ -949,7 +942,7 @@ func (h *WebsiteHandler) ManageResetFTPPassword(c *fiber.Ctx) error {
 	id, _ := repositories.ParseID(c.Params("id"))
 	fid, err := repositories.ParseID(c.Params("fid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
 		item, err := h.ftpUsers.Find(fid)
@@ -962,11 +955,11 @@ func (h *WebsiteHandler) ManageResetFTPPassword(c *fiber.Ctx) error {
 	if h.ftpService != nil {
 		generated, resetErr := h.ftpService.ResetPassword(c.Context(), fid, password, currentUserID(c), c.IP())
 		if resetErr != nil {
-			h.base.Sessions.SetFlash(c, resetErr.Error())
+			h.base.Sessions.Failure(c, resetErr)
 		} else if strings.TrimSpace(password) == "" {
-			h.base.Sessions.SetFlash(c, "FTP password reset. Generated password: "+generated)
+			h.base.Sessions.Credential(c, "FTP password reset", generated)
 		} else {
-			h.base.Sessions.SetFlash(c, "FTP password updated")
+			h.base.Sessions.Success(c, "FTP password updated")
 		}
 	} else {
 		h.base.Sessions.SetFlash(c, "FTP service not available")
@@ -981,7 +974,7 @@ func (h *WebsiteHandler) ManageDeleteSiteUser(c *fiber.Ctx) error {
 	id, _ := repositories.ParseID(c.Params("id"))
 	uid, err := repositories.ParseID(c.Params("uid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
@@ -992,10 +985,10 @@ func (h *WebsiteHandler) ManageDeleteSiteUser(c *fiber.Ctx) error {
 		return c.Redirect(platformURLWithTab("website", id, "ssh"))
 	}
 	if err := h.siteUserService.Delete(c.Context(), uid, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.SetFlash(c, "SSH user deleted")
+		h.base.Sessions.Success(c, "SSH user deleted")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssh"))
 }
@@ -1024,16 +1017,17 @@ func (h *WebsiteHandler) ManageAlias(c *fiber.Ctx) error {
 		msg = "Alias removed"
 	}
 	if err = h.service.ChangeAlias(c.Context(), id, removeID, c.FormValue("domain"), currentUserID(c), c.IP()); err != nil {
-		msg = err.Error()
+		h.base.Sessions.Failure(c, err)
+	} else {
+		h.base.Sessions.Success(c, msg)
 	}
-	h.base.Sessions.SetFlash(c, msg)
 	return c.Redirect(platformURLWithTab(kind, id, "domains"))
 }
 
 func (h *WebsiteHandler) ManageAddDomain(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
@@ -1061,9 +1055,9 @@ func (h *WebsiteHandler) ManageAddDomain(c *fiber.Ctx) error {
 		SiteUserID:           site.SiteUserID,
 		Enabled:              site.Enabled,
 	}, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Domain added")
+		h.base.Sessions.Success(c, "Domain added")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "domains"))
 }
@@ -1071,7 +1065,7 @@ func (h *WebsiteHandler) ManageAddDomain(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageSSLLetsEncrypt(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
 		return h.base.siteCertificate(c, h.service, h.sslService, "website", "tls-issue", id, 0)
@@ -1091,7 +1085,7 @@ func (h *WebsiteHandler) ManageSSLLetsEncrypt(c *fiber.Ctx) error {
 		}
 	}
 	_ = h.service.RefreshConfig(c.Context(), id)
-	h.base.Sessions.SetFlash(c, "Let's Encrypt certificate requested for all domains")
+	h.base.Sessions.Success(c, "Let's Encrypt certificate requested for all domains")
 	return c.Redirect(platformURLWithTab("website", id, "ssl"))
 }
 
@@ -1116,7 +1110,7 @@ func friendlySSLIssueMessage(domain string, err error) string {
 func (h *WebsiteHandler) ManageSSLImport(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
 		return h.base.siteCertificate(c, h.service, h.sslService, "website", "tls-import", id, 0)
@@ -1137,10 +1131,10 @@ func (h *WebsiteHandler) ManageSSLImport(c *fiber.Ctx) error {
 	certificate := c.FormValue("certificate")
 	bundle := c.FormValue("certificate_chain")
 	if err := h.sslService.CreateImport(domain, privateKey, certificate, bundle, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.SetFlash(c, "Certificate imported for "+domain)
+		h.base.Sessions.Success(c, "Certificate imported for "+domain)
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssl"))
 }
@@ -1148,7 +1142,7 @@ func (h *WebsiteHandler) ManageSSLImport(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageSSLSelfSigned(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
 		return h.base.siteCertificate(c, h.service, h.sslService, "website", "tls-self", id, 0)
@@ -1165,10 +1159,10 @@ func (h *WebsiteHandler) ManageSSLSelfSigned(c *fiber.Ctx) error {
 		domain = site.Name
 	}
 	if err := h.sslService.CreateSelfSigned(domain, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.SetFlash(c, "Self-signed certificate created for "+domain)
+		h.base.Sessions.Success(c, "Self-signed certificate created for "+domain)
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssl"))
 }
@@ -1178,7 +1172,7 @@ func (h *WebsiteHandler) ManageSSLSelfSigned(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageCreateRedis(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
@@ -1186,7 +1180,7 @@ func (h *WebsiteHandler) ManageCreateRedis(c *fiber.Ctx) error {
 	}
 	port, db, err := redisNumbers(c)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	in := services.RedisInput{
@@ -1208,9 +1202,9 @@ func (h *WebsiteHandler) ManageCreateRedis(c *fiber.Ctx) error {
 		in.Environment = "production"
 	}
 	if err := h.databaseService.CreateRedis(in, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Redis connection saved")
+		h.base.Sessions.Success(c, "Redis connection saved")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "databases"))
 }
@@ -1218,26 +1212,26 @@ func (h *WebsiteHandler) ManageCreateRedis(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageDeleteDatabase(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	dbid, err := repositories.ParseID(c.Params("dbid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, item, err := h.websiteDatabaseItem(id, dbid)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	confirmation := string(c.Request().PostArgs().Peek("confirm_database"))
 	if err := h.databaseService.DeleteDatabase(item.ID, confirmation, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 	}
 	if services.LocalDatabaseHost(item.Host) {
-		h.base.Sessions.SetFlash(c, "Database and database user deleted")
+		h.base.Sessions.Success(c, "Database and database user deleted")
 	} else {
-		h.base.Sessions.SetFlash(c, "Saved database connection removed")
+		h.base.Sessions.Success(c, "Saved database connection removed")
 	}
 	return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 }
@@ -1245,22 +1239,22 @@ func (h *WebsiteHandler) ManageDeleteDatabase(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageUpdateDatabasePassword(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	dbid, err := repositories.ParseID(c.Params("dbid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, _, err := h.websiteDatabaseItem(id, dbid)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	password := c.FormValue("password")
 	if err := h.databaseService.UpdateDatabasePassword(dbid, password, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Database password updated")
+		h.base.Sessions.Success(c, "Database password updated")
 	}
 	return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 }
@@ -1277,15 +1271,15 @@ func (h *WebsiteHandler) ManageAdminerDB(c *fiber.Ctx) error {
 	}
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	dbid, err := repositories.ParseID(c.Params("dbid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	_, item, err := h.websiteDatabaseItem(id, dbid)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	if !strings.EqualFold(strings.TrimSpace(item.Engine), "mariadb") {
@@ -1293,13 +1287,13 @@ func (h *WebsiteHandler) ManageAdminerDB(c *fiber.Ctx) error {
 	}
 	defer trackDatabaseProxy(c, h.databaseService)()
 	if err := h.databaseService.EnsureAdminerReady(); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	if c.Locals("database_auto_login") == true && shouldInjectAdminerLogin(c) {
 		query, token, err := h.databaseService.AdminerProxyLogin(dbid)
 		if err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 			return c.Redirect(platformURLWithTab("website", id, "databases"))
 		}
 		return proxyToolRequestWithHeaders(c, h.databaseService.AdminerURL(), query, http.Header{"X-Deploycp-Adminer-Token": {token}})
@@ -1319,15 +1313,15 @@ func (h *WebsiteHandler) ManageOpenPostgresGUI(c *fiber.Ctx) error {
 	}
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	dbid, err := repositories.ParseID(c.Params("dbid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	_, item, err := h.websiteDatabaseItem(id, dbid)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	if !strings.EqualFold(strings.TrimSpace(item.Engine), "postgres") {
@@ -1335,13 +1329,13 @@ func (h *WebsiteHandler) ManageOpenPostgresGUI(c *fiber.Ctx) error {
 	}
 	defer trackDatabaseProxy(c, h.databaseService)()
 	if err := h.databaseService.EnsureAdminerReady(); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	if c.Locals("database_auto_login") == true && shouldInjectAdminerLogin(c) {
 		query, token, err := h.databaseService.PostgresAdminerProxyLogin(item.ID)
 		if err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 			return c.Redirect(platformURLWithTab("website", id, "databases"))
 		}
 		return proxyToolRequestWithHeaders(c, h.databaseService.AdminerURL(), query, http.Header{"X-Deploycp-Adminer-Token": {token}})
@@ -1352,20 +1346,20 @@ func (h *WebsiteHandler) ManageOpenPostgresGUI(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageRedisInfo(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	rid, err := repositories.ParseID(c.Params("rid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	_, item, err := h.websiteRedisItem(id, rid)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	info, err := h.databaseService.RedisInfo(item.ID)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	return h.base.Render(c, "redis_info", fiber.Map{
@@ -1378,25 +1372,25 @@ func (h *WebsiteHandler) ManageRedisInfo(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageDeleteRedis(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	rid, err := repositories.ParseID(c.Params("rid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, item, err := h.websiteRedisItem(id, rid)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	if err := h.databaseService.DeleteRedis(item.ID, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 	}
 	if services.LocalDatabaseHost(item.Host) {
-		h.base.Sessions.SetFlash(c, "Redis instance removed")
+		h.base.Sessions.Success(c, "Redis instance removed")
 	} else {
-		h.base.Sessions.SetFlash(c, "Saved Redis connection removed")
+		h.base.Sessions.Success(c, "Saved Redis connection removed")
 	}
 	return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 }
@@ -1404,26 +1398,26 @@ func (h *WebsiteHandler) ManageDeleteRedis(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageUpdateRedisPassword(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	rid, err := repositories.ParseID(c.Params("rid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, redis, err := h.websiteRedisItem(id, rid)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
 	}
 	password := c.FormValue("password")
 	if err := h.databaseService.UpdateRedisPassword(rid, password, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		message := "Redis password updated"
 		if !services.LocalDatabaseHost(redis.Host) {
 			message = "Saved connection password updated. The external Redis server is unchanged."
 		}
-		h.base.Sessions.SetFlash(c, message)
+		h.base.Sessions.Success(c, message)
 	}
 	return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 }
@@ -1431,24 +1425,24 @@ func (h *WebsiteHandler) ManageUpdateRedisPassword(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageRenewSSL(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	cid, err := repositories.ParseID(c.Params("cid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
 		return h.base.siteCertificate(c, h.service, h.sslService, "website", "tls-renew", id, cid)
 	}
 	_, cert, err := h.websiteCertificateItem(id, cid)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "ssl"))
 	}
 	if err := h.sslService.Renew(cert.ID, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "renewal hook executed")
+		h.base.Sessions.Success(c, "renewal hook executed")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssl"))
 }
@@ -1456,25 +1450,25 @@ func (h *WebsiteHandler) ManageRenewSSL(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageDeleteSSL(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	cid, err := repositories.ParseID(c.Params("cid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
 		return h.base.siteCertificate(c, h.service, h.sslService, "website", "tls-delete", id, cid)
 	}
 	_, cert, err := h.websiteCertificateItem(id, cid)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "ssl"))
 	}
 	if err := h.sslService.Delete(cert.ID, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.SetFlash(c, "Certificate deleted")
+		h.base.Sessions.Success(c, "Certificate deleted")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssl"))
 }
@@ -1484,7 +1478,7 @@ func (h *WebsiteHandler) ManageDeleteSSL(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageCreateCronJob(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	schedule := strings.TrimSpace(c.FormValue("schedule"))
 	command := strings.TrimSpace(c.FormValue("command"))
@@ -1498,7 +1492,7 @@ func (h *WebsiteHandler) ManageCreateCronJob(c *fiber.Ctx) error {
 	}
 	job := &models.CronJob{WebsiteID: id, Schedule: schedule, Command: command}
 	if err := h.cronJobs.Create(job); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else if h.cronService != nil {
 		var siteUser *models.SiteUser
 		if site.SiteUser != nil {
@@ -1506,12 +1500,12 @@ func (h *WebsiteHandler) ManageCreateCronJob(c *fiber.Ctx) error {
 		}
 		if err := h.cronService.UpsertWebsiteJob(c.Context(), site, siteUser, job, currentUserID(c), c.IP()); err != nil {
 			_ = h.cronJobs.Delete(job.ID)
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 			return c.Redirect(platformURLWithTab("website", id, "cron-jobs"))
 		}
-		h.base.Sessions.SetFlash(c, "Cron job added")
+		h.base.Sessions.Success(c, "Cron job added")
 	} else {
-		h.base.Sessions.SetFlash(c, "Cron job added")
+		h.base.Sessions.Success(c, "Cron job added")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "cron-jobs"))
 }
@@ -1520,21 +1514,21 @@ func (h *WebsiteHandler) ManageDeleteCronJob(c *fiber.Ctx) error {
 	id, _ := repositories.ParseID(c.Params("id"))
 	cid, err := repositories.ParseID(c.Params("cid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if _, err := h.cronJobs.FindForWebsite(id, cid); err != nil || id == 0 || cid == 0 {
 		return fiber.ErrNotFound
 	}
 	if h.cronService != nil {
 		if err := h.cronService.DeleteJob(c.Context(), id, cid, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 			return c.Redirect(platformURLWithTab("website", id, "cron-jobs"))
 		}
 	}
 	if err := h.cronJobs.Delete(cid); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Cron job deleted")
+		h.base.Sessions.Success(c, "Cron job deleted")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "cron-jobs"))
 }
@@ -1544,7 +1538,7 @@ func (h *WebsiteHandler) ManageDeleteCronJob(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageUpdateVarnish(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	enabled := boolFromForm(c, "enabled")
 	lifetime, _ := strconv.Atoi(c.FormValue("cache_lifetime"))
@@ -1578,9 +1572,10 @@ func (h *WebsiteHandler) ManageUpdateVarnish(c *fiber.Ctx) error {
 			}
 			msg := "Varnish purge accepted for this site and its aliases"
 			if err := h.service.PurgeCache(c.Context(), site, path, currentUserID(c), c.IP()); err != nil {
-				msg = err.Error()
+				h.base.Sessions.Failure(c, err)
+			} else {
+				h.base.Sessions.Success(c, msg)
 			}
-			h.base.Sessions.SetFlash(c, msg)
 			return c.Redirect(platformURLWithTab("website", id, "varnish"))
 		}
 		msg := "Varnish policy saved"
@@ -1588,19 +1583,20 @@ func (h *WebsiteHandler) ManageUpdateVarnish(c *fiber.Ctx) error {
 			msg = "Varnish policy is off. Saved settings are unchanged."
 		}
 		if err := h.service.ManagedCache(c.Context(), site, item, currentUserID(c), c.IP()); err != nil {
-			msg = err.Error()
+			h.base.Sessions.Failure(c, err)
+		} else {
+			h.base.Sessions.Success(c, msg)
 		}
-		h.base.Sessions.SetFlash(c, msg)
 		return c.Redirect(platformURLWithTab("website", id, "varnish"))
 	}
 	if err := h.varnish.Upsert(item); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		if h.varnishService != nil {
 			_ = h.varnishService.ApplyWebsiteConfig(c.Context(), site, item, currentUserID(c), c.IP())
 		}
 		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.SetFlash(c, "Varnish config saved")
+		h.base.Sessions.Success(c, "Varnish config saved")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "varnish"))
 }
@@ -1609,17 +1605,17 @@ func (h *WebsiteHandler) ManageUpdateVarnish(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageIPAccess(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	err = h.service.SetIPAccess(c.Context(), id, c.FormValue("mode"), c.FormValue("addresses"), c.FormValue("ip_revision"), currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		msg := "Site IP access saved"
 		if c.FormValue("mode") == "allow" && !panelIPMatchesList(c.IP(), c.FormValue("addresses")) {
 			msg = "Site IP access saved. Your current panel IP is outside this allowlist."
 		}
-		h.base.Sessions.SetFlash(c, msg)
+		h.base.Sessions.Success(c, msg)
 	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
@@ -1627,7 +1623,7 @@ func (h *WebsiteHandler) ManageIPAccess(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageAddIPBlock(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	ip := strings.TrimSpace(c.FormValue("ip"))
 	if ip == "" {
@@ -1636,17 +1632,17 @@ func (h *WebsiteHandler) ManageAddIPBlock(c *fiber.Ctx) error {
 	}
 	if h.base.Config.App.Separated {
 		if err := h.service.ManagedRule(c.Context(), id, 0, "web-ip-add", ip, nil, nil, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 		} else {
-			h.base.Sessions.SetFlash(c, "Security settings saved")
+			h.base.Sessions.Success(c, "Security settings saved")
 		}
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
 	if err := h.ipBlocks.Create(&models.IPBlock{WebsiteID: id, IP: ip}); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.SetFlash(c, "IP blocked")
+		h.base.Sessions.Success(c, "IP blocked")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
@@ -1655,13 +1651,13 @@ func (h *WebsiteHandler) ManageDeleteIPBlock(c *fiber.Ctx) error {
 	id, _ := repositories.ParseID(c.Params("id"))
 	bid, err := repositories.ParseID(c.Params("bid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
 		if err := h.service.ManagedRule(c.Context(), id, bid, "web-ip-delete", "", nil, nil, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 		} else {
-			h.base.Sessions.SetFlash(c, "Security settings saved")
+			h.base.Sessions.Success(c, "Security settings saved")
 		}
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
@@ -1675,7 +1671,7 @@ func (h *WebsiteHandler) ManageDeleteIPBlock(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageAddBotBlock(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	name := strings.TrimSpace(c.FormValue("bot_name"))
 	if name == "" {
@@ -1684,17 +1680,17 @@ func (h *WebsiteHandler) ManageAddBotBlock(c *fiber.Ctx) error {
 	}
 	if h.base.Config.App.Separated {
 		if err := h.service.ManagedRule(c.Context(), id, 0, "web-bot-add", name, nil, nil, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 		} else {
-			h.base.Sessions.SetFlash(c, "Security settings saved")
+			h.base.Sessions.Success(c, "Security settings saved")
 		}
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
 	if err := h.botBlocks.Create(&models.BotBlock{WebsiteID: id, BotName: name}); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.SetFlash(c, "Bot blocked")
+		h.base.Sessions.Success(c, "Bot blocked")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
@@ -1703,13 +1699,13 @@ func (h *WebsiteHandler) ManageDeleteBotBlock(c *fiber.Ctx) error {
 	id, _ := repositories.ParseID(c.Params("id"))
 	bid, err := repositories.ParseID(c.Params("bid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
 		if err := h.service.ManagedRule(c.Context(), id, bid, "web-bot-delete", "", nil, nil, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 		} else {
-			h.base.Sessions.SetFlash(c, "Security settings saved")
+			h.base.Sessions.Success(c, "Security settings saved")
 		}
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
@@ -1723,7 +1719,7 @@ func (h *WebsiteHandler) ManageDeleteBotBlock(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageUpdateBasicAuth(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	existing, _ := h.basicAuths.FindByWebsite(id)
 	item := &models.BasicAuth{
@@ -1738,7 +1734,7 @@ func (h *WebsiteHandler) ManageUpdateBasicAuth(c *fiber.Ctx) error {
 	} else if strings.TrimSpace(password) != "" {
 		enc, encErr := utils.EncryptString(h.base.Config.Security.StorageKey(), password)
 		if encErr != nil {
-			h.base.Sessions.SetFlash(c, encErr.Error())
+			h.base.Sessions.Failure(c, encErr)
 			return c.Redirect(platformURLWithTab("website", id, "security"))
 		}
 		item.PasswordEnc = enc
@@ -1748,17 +1744,17 @@ func (h *WebsiteHandler) ManageUpdateBasicAuth(c *fiber.Ctx) error {
 	}
 	if h.base.Config.App.Separated {
 		if err := h.service.ManagedRule(c.Context(), id, 0, "web-auth", "", item, nil, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 		} else {
-			h.base.Sessions.SetFlash(c, "Security settings saved")
+			h.base.Sessions.Success(c, "Security settings saved")
 		}
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
 	if err := h.basicAuths.Upsert(item); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.SetFlash(c, "Basic auth settings saved")
+		h.base.Sessions.Success(c, "Basic auth settings saved")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
@@ -1768,7 +1764,7 @@ func (h *WebsiteHandler) ManageUpdateBasicAuth(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageUpdateCloudflare(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	item := &models.CloudflareConfig{
 		WebsiteID: id,
@@ -1776,17 +1772,17 @@ func (h *WebsiteHandler) ManageUpdateCloudflare(c *fiber.Ctx) error {
 	}
 	if h.base.Config.App.Separated {
 		if err := h.service.ManagedRule(c.Context(), id, 0, "web-cloudflare", "", nil, item, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 		} else {
-			h.base.Sessions.SetFlash(c, "Security settings saved")
+			h.base.Sessions.Success(c, "Security settings saved")
 		}
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
 	if err := h.cloudflareCfgs.Upsert(item); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
 		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.SetFlash(c, "Cloudflare settings saved")
+		h.base.Sessions.Success(c, "Cloudflare settings saved")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
@@ -1796,7 +1792,7 @@ func (h *WebsiteHandler) ManageUpdateCloudflare(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageCreateFTPUser(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
@@ -1828,25 +1824,22 @@ func (h *WebsiteHandler) ManageCreateFTPUser(c *fiber.Ctx) error {
 	item := &models.FTPUser{WebsiteID: id, Username: username, Password: password, HomeDir: homeDir}
 	if h.ftpService != nil {
 		if err := h.ftpService.Create(c.Context(), item, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 			return c.Redirect(platformURLWithTab("website", id, "ssh"))
 		}
 	} else if err := h.ftpUsers.Create(item); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
-	} else {
-		h.base.Sessions.SetFlash(c, "FTP user created")
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "ssh"))
 	}
 	if generated {
-		if !h.base.Config.App.Separated {
-			_ = h.service.RefreshConfig(c.Context(), id)
-		}
-		h.base.Sessions.SetFlash(c, "FTP user created. Generated password: "+password)
+		h.base.Sessions.Credential(c, "FTP user created", password)
 	} else {
-		if !h.base.Config.App.Separated {
-			_ = h.service.RefreshConfig(c.Context(), id)
+		h.base.Sessions.Success(c, "FTP user created")
+	}
+	if !h.base.Config.App.Separated {
+		if err := h.service.RefreshConfig(c.Context(), id); err != nil {
+			h.base.Sessions.Warning(c, "FTP user created. The site configuration could not be refreshed. Check the site before retrying.")
 		}
-		h.base.Sessions.SetFlash(c, "FTP user created")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssh"))
 }
@@ -1855,7 +1848,7 @@ func (h *WebsiteHandler) ManageDeleteFTPUser(c *fiber.Ctx) error {
 	id, _ := repositories.ParseID(c.Params("id"))
 	fid, err := repositories.ParseID(c.Params("fid"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
 		item, err := h.ftpUsers.Find(fid)
@@ -1866,7 +1859,7 @@ func (h *WebsiteHandler) ManageDeleteFTPUser(c *fiber.Ctx) error {
 
 	if h.ftpService != nil {
 		if err := h.ftpService.DeleteByID(c.Context(), fid, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 		}
 	} else {
 		_ = h.ftpUsers.Delete(fid)
@@ -1880,7 +1873,7 @@ func (h *WebsiteHandler) ManageDeleteFTPUser(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageUpdatePlatformRuntime(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
@@ -1904,16 +1897,16 @@ func (h *WebsiteHandler) ManageUpdatePlatformRuntime(c *fiber.Ctx) error {
 	}
 	if linkedApp != nil {
 		if err := h.appService.UpdateRuntimeSettings(c.Context(), linkedApp.ID, linkedApp.ProcessManager, linkedApp.Workers, linkedApp.WorkerClass, linkedApp.MaxMemory, nil, linkedApp.Timeout, linkedApp.ExecMode, linkedApp.RestartPolicy, linkedApp.HealthPath, linkedApp.Port, version, "reconfigure", nil, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 			return c.Redirect(platformURLWithTab("website", id, "settings"))
 		}
-		h.base.Sessions.SetFlash(c, "Platform runtime updated and linked service reconfigured")
+		h.base.Sessions.Success(c, "Platform runtime updated and linked service reconfigured")
 		return c.Redirect(platformURLWithTab("website", id, "settings"))
 	}
 	if err := h.service.UpdateShellRuntime(c.Context(), id, runtimeName, version, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Platform runtime updated")
+		h.base.Sessions.Success(c, "Platform runtime updated")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "settings"))
 }
@@ -1927,16 +1920,16 @@ func (h *WebsiteHandler) ManageSaveVhost(c *fiber.Ctx) error {
 	}
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
 		if !submittedField(c, "directives") {
 			return fiber.ErrBadRequest
 		}
 		if err := h.service.UpdateVhost(c.Context(), id, c.FormValue("directives"), currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, err.Error())
+			h.base.Sessions.Failure(c, err)
 		} else {
-			h.base.Sessions.SetFlash(c, "Nginx configuration saved")
+			h.base.Sessions.Success(c, "Nginx configuration saved")
 		}
 		return c.Redirect(platformURLWithTab("website", id, "vhost"))
 	}
@@ -1957,15 +1950,15 @@ func (h *WebsiteHandler) ManageSaveVhost(c *fiber.Ctx) error {
 				return c.Redirect(platformURLWithTab("website", id, "vhost"))
 			}
 			if err := h.platform.Nginx().Reload(c.Context(), h.base.Config.Paths.NginxBinary); err != nil {
-				h.base.Sessions.SetFlash(c, "Vhost saved, but nginx reload failed: "+err.Error())
+				h.base.Sessions.Warning(c, "Vhost saved, but nginx reload failed. Check the active configuration before retrying.")
 				return c.Redirect(platformURLWithTab("website", id, "vhost"))
 			}
 		}
 		if err := h.service.SyncClientMaxBodySizeFromNginxConfig(id, content, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.SetFlash(c, "Vhost saved, but the upload-limit setting could not be synchronized: "+err.Error())
+			h.base.Sessions.Warning(c, "Vhost saved, but the upload-limit setting could not be synchronized. Check the active configuration before retrying.")
 			return c.Redirect(platformURLWithTab("website", id, "vhost"))
 		}
-		h.base.Sessions.SetFlash(c, "Vhost config saved")
+		h.base.Sessions.Success(c, "Vhost config saved")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "vhost"))
 }
@@ -1973,12 +1966,12 @@ func (h *WebsiteHandler) ManageSaveVhost(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageUpdateUploadLimit(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString(err.Error())
+		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if err := h.service.UpdateClientMaxBodySize(c.Context(), id, c.FormValue("client_max_body_size"), currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Upload limit updated and nginx reloaded")
+		h.base.Sessions.Success(c, "Upload limit updated and nginx reloaded")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "vhost"))
 }
@@ -2560,7 +2553,7 @@ func (h *WebsiteHandler) LogFiles(c *fiber.Ctx) error {
 	}
 	files, err := h.service.ListLogFiles(id)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return c.Status(500).JSON(publicError(c, err))
 	}
 	return c.JSON(fiber.Map{"files": files})
 }
@@ -2581,7 +2574,7 @@ func (h *WebsiteHandler) LogContent(c *fiber.Ctx) error {
 	}
 	content, err := h.service.ReadLogFile(id, filename, lines)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return c.Status(500).JSON(publicError(c, err))
 	}
 	return c.JSON(fiber.Map{"content": content, "file": filename, "lines": lines})
 }
@@ -2606,10 +2599,10 @@ func (h *WebsiteHandler) ManageSavePhpSettings(c *fiber.Ctx) error {
 		AdditionalDirectives: c.FormValue("additional_directives", ""),
 	}
 	if err := h.service.UpdatePhpSettings(c.Context(), id, phpVersion, data, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "settings"))
 	}
-	h.base.Sessions.SetFlash(c, "PHP settings updated and nginx reloaded")
+	h.base.Sessions.Success(c, "PHP settings updated and nginx reloaded")
 	return c.Redirect(platformURLWithTab("website", id, "settings"))
 }
 
@@ -2658,7 +2651,7 @@ func (h *WebsiteHandler) ManageCreateLinkedApp(c *fiber.Ctx) error {
 	if v := strings.TrimSpace(c.FormValue("port")); v != "" {
 		parsedPort, portErr := validators.ValidatePort(v)
 		if portErr != nil {
-			h.base.Sessions.SetFlash(c, portErr.Error())
+			h.base.Sessions.Failure(c, portErr)
 			return c.Redirect(platformURLWithTab("website", id, "settings"))
 		}
 		port = parsedPort
@@ -2709,7 +2702,7 @@ func (h *WebsiteHandler) ManageCreateLinkedApp(c *fiber.Ctx) error {
 
 	workers, timeout, err := runtimeNumbers(c)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "settings"))
 	}
 	runtimeVersion := strings.TrimSpace(c.FormValue("runtime_version"))
@@ -2724,7 +2717,7 @@ func (h *WebsiteHandler) ManageCreateLinkedApp(c *fiber.Ctx) error {
 
 	quota, err := cpuQuotaFromForm(c)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "settings"))
 	}
 	_, err = h.appService.Create(c.Context(), services.AppInput{
@@ -2752,9 +2745,9 @@ func (h *WebsiteHandler) ManageCreateLinkedApp(c *fiber.Ctx) error {
 		Env:              map[string]string{"RUNTIME_VERSION": runtimeVersion, "PORT": strconv.Itoa(port), "HOST": "127.0.0.1"},
 	}, currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Runtime configuration created")
+		h.base.Sessions.Success(c, "Runtime configuration created")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "settings"))
 }
@@ -2773,9 +2766,9 @@ func (h *WebsiteHandler) ManageDeleteLinkedApp(c *fiber.Ctx) error {
 		return c.Redirect(platformURLWithTab("website", id, "settings"))
 	}
 	if err := h.service.RemoveRuntime(c.Context(), id, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.SetFlash(c, "Runtime & service deleted")
+		h.base.Sessions.Success(c, "Runtime & service deleted")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "settings"))
 }

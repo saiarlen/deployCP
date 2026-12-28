@@ -115,8 +115,8 @@ build_target() {
     "$ROOT_DIR/readme.md" > "$out_dir/readme.md"
   cp "$ROOT_DIR"/docs/{index,install,operations,troubleshooting}.html "$ROOT_DIR"/docs/{app.js,styles.css} "$out_dir/docs/"
   cp -R "${ROOT_DIR}/assets/." "${out_dir}/assets/"
-  for doc in panel-security separated-panel upgrade-recovery docker-hosting; do
-    cp "$ROOT_DIR/docs/$doc.md" "$out_dir/docs/"
+  for doc in panel-ui panel-security separated-panel upgrade-recovery docker-hosting; do
+    sed -E "s@\]\((stabilization|production-readiness)\.md@]($source_url/docs/\1.md@g" "$ROOT_DIR/docs/$doc.md" > "$out_dir/docs/$doc.md"
   done
   cp -R "${ROOT_DIR}/frontend/." "${out_dir}/frontend/"
   python3 "$ROOT_DIR/scripts/release-sbom.py" "$out_dir" "$VERSION" "${suffix#linux-}"

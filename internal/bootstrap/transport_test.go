@@ -138,6 +138,33 @@ func TestAccountAttemptLimit(t *testing.T) {
 	}
 }
 
+func TestPanelAccessLoggerPreservesStream(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Paths.LogRoot = t.TempDir()
+	app := fiber.New()
+	app.Use(func(c *fiber.Ctx) error {
+		err := c.Next()
+		if !c.Response().IsBodyStream() {
+			t.Error("access logger buffered the stream")
+		}
+		return err
+	})
+	app.Use(panelAccessLogger(cfg))
+	app.Get("/dashboard/stream", func(c *fiber.Ctx) error {
+		c.Set("Content-Type", "text/event-stream")
+		return c.SendStream(strings.NewReader("data: {}\n\n"))
+	})
+	resp, err := app.Test(httptest.NewRequest("GET", "/dashboard/stream", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || string(body) != "data: {}\n\n" {
+		t.Fatalf("stream %q: %v", body, err)
+	}
+}
+
 func TestPanelLogsExcludeSessionAndQuery(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.LogRoot = t.TempDir()

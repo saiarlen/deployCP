@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"deploycp/internal/feedback"
 	"errors"
 	"fmt"
 	"net"
@@ -265,7 +266,7 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 		Views:                   engine,
 		ErrorHandler: func(c *fiber.Ctx, err error) error {
 			code := fiber.StatusInternalServerError
-			msg := err.Error()
+			msg := ""
 			var fe *fiber.Error
 			if errors.As(err, &fe) {
 				code = fe.Code
@@ -273,13 +274,19 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 					msg = fe.Message
 				}
 			}
-			writePanelLogLine(cfg, "app-error.log", fmt.Sprintf("%s %s %s %s %d %q\n", time.Now().In(utils.PanelLocation()).Format(time.RFC3339), c.IP(), c.Method(), panelLogRequest(c), code, http.StatusText(code)))
+			notice := feedback.HTTP(code)
+			if msg != "" && code < 500 && msg != http.StatusText(code) {
+				notice.Title = feedback.Public(errors.New(msg)).Title
+			}
+			notice.Reference = middleware.Reference(c)
+			msg = notice.Title
+			writePanelLogLine(cfg, "app-error.log", fmt.Sprintf("%s %s %s %s %d %q ref=%q cause=%T\n", time.Now().In(utils.PanelLocation()).Format(time.RFC3339), c.IP(), c.Method(), panelLogRequest(c), code, http.StatusText(code), notice.Reference, err))
 			acc := strings.ToLower(c.Get("Accept", ""))
 			if strings.Contains(acc, "application/json") && !strings.Contains(acc, "text/html") {
-				return c.Status(code).JSON(fiber.Map{"error": msg})
+				return c.Status(code).JSON(fiber.Map{"error": msg, "notice": notice})
 			}
 			return c.Status(code).Render("partials_error", fiber.Map{
-				"Error":        msg,
+				"Error": msg, "Notice": notice,
 				"StatusCode":   code,
 				"AssetVersion": fmt.Sprintf("%d", time.Now().Unix()),
 			})
@@ -287,6 +294,7 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 	})
 
 	app.Use(recover.New())
+	app.Use(func(c *fiber.Ctx) error { c.Request().Header.Del("X-Request-ID"); return c.Next() })
 	app.Use(requestid.New())
 	app.Use(panelTransport(cfg))
 	app.Use(panelAccessLogger(cfg))
@@ -385,7 +393,8 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 			ErrorHandler: func(c *fiber.Ctx, _ error) error {
 				acc := strings.ToLower(c.Get("Accept", ""))
 				if strings.Contains(acc, "application/json") && !strings.Contains(acc, "text/html") {
-					return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+					n := feedback.Failure("SESSION_EXPIRED", "Your security token expired or is invalid.", "Reload this page and submit again.")
+					return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": n.Title, "notice": n})
 				}
 				if c.Path() == "/login" && c.Method() == fiber.MethodPost {
 					sm.SetFlash(c, "Your session expired or the security check failed. Please sign in again.")
@@ -566,6 +575,12 @@ func panelAccessLogger(cfg *config.Config) fiber.Handler {
 			status = fiber.StatusInternalServerError
 		}
 		duration := time.Since(start)
+		// Body drains a stream before ingress can forward it. The final size of
+		// an event stream is unknown when the handler returns.
+		size := c.Response().Header.ContentLength()
+		if !c.Response().IsBodyStream() {
+			size = len(c.Response().Body())
+		}
 		reqID := c.GetRespHeader(fiber.HeaderXRequestID)
 		if reqID == "" {
 			reqID = "-"
@@ -577,7 +592,7 @@ func panelAccessLogger(cfg *config.Config) fiber.Handler {
 			reqID,
 			c.Method()+" "+panelLogRequest(c)+" "+c.Protocol(),
 			status,
-			len(c.Response().Body()),
+			size,
 			duration.Round(time.Millisecond),
 			"-", // Referrers can include database queries and one-time tokens.
 			c.Get(fiber.HeaderUserAgent),
@@ -841,6 +856,8 @@ func (a *Application) registerRoutes() {
 	secured.Get(dockerDB, dbGate, a.WebsiteHandler.DockerDatabase)
 	secured.Post(dockerDB, dbGate, a.WebsiteHandler.DockerDatabase)
 	secured.Get("/dashboard/live", a.DashboardHandler.Live)
+	secured.Get("/dashboard/stream", a.DashboardHandler.Stream)
+	secured.Get("/platforms/directory", a.AppHandler.Directory)
 	secured.Get("/dashboard/history", a.DashboardHandler.History)
 	secured.Get("/profile", a.AuthHandler.ProfilePage)
 	secured.Post("/profile", a.AuthHandler.ProfileUpdate)

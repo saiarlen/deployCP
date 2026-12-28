@@ -34,13 +34,13 @@ func (h *ServiceHandler) Create(c *fiber.Ctx) error {
 	}
 	created, err := h.service.Create(input, currentUserID(c), c.IP())
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=services")
 	}
 	if created {
-		h.base.Sessions.SetFlash(c, fmt.Sprintf("service %s added", input.Name))
+		h.base.Sessions.Success(c, fmt.Sprintf("service %s added", input.Name))
 	} else {
-		h.base.Sessions.SetFlash(c, fmt.Sprintf("service %s updated from catalog", input.Name))
+		h.base.Sessions.Success(c, fmt.Sprintf("service %s updated from catalog", input.Name))
 	}
 	return c.Redirect("/settings?tab=services")
 }
@@ -61,10 +61,10 @@ func (h *ServiceHandler) Update(c *fiber.Ctx) error {
 		Enabled:      boolFromForm(c, "enabled"),
 	}
 	if err := h.service.Update(uint(id), input, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=services")
 	}
-	h.base.Sessions.SetFlash(c, fmt.Sprintf("service %s updated", input.Name))
+	h.base.Sessions.Success(c, fmt.Sprintf("service %s updated", input.Name))
 	return c.Redirect("/settings?tab=services")
 }
 
@@ -75,10 +75,10 @@ func (h *ServiceHandler) Delete(c *fiber.Ctx) error {
 		return c.Redirect("/settings?tab=services")
 	}
 	if err := h.service.Delete(uint(id), currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=services")
 	}
-	h.base.Sessions.SetFlash(c, "service removed")
+	h.base.Sessions.Success(c, "service removed")
 	return c.Redirect("/settings?tab=services")
 }
 
@@ -86,10 +86,10 @@ func (h *ServiceHandler) Action(c *fiber.Ctx) error {
 	ref := strings.TrimSpace(c.Params("ref"))
 	action := strings.TrimSpace(c.Params("action"))
 	if err := h.service.ActionByRef(c.Context(), ref, action, currentUserID(c), c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=services")
 	}
-	h.base.Sessions.SetFlash(c, fmt.Sprintf("service action applied: %s", action))
+	h.base.Sessions.Success(c, fmt.Sprintf("service action applied: %s", action))
 	return c.Redirect("/settings?tab=services")
 }
 
@@ -101,7 +101,7 @@ func (h *ServiceHandler) Logs(c *fiber.Ctx) error {
 	}
 	name, logs, err := h.service.LogsByRef(c.Context(), ref, lines)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=services")
 	}
 	return h.base.Render(c, "services_logs", fiber.Map{

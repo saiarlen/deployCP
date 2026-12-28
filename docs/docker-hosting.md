@@ -1,4 +1,4 @@
-# Docker hosting in DeployCP v1.3.2
+# Docker hosting in DeployCP v1.4.0
 
 Docker is optional on new and upgraded managed Linux installations. It is intended for a single server running applications you trust. All managed projects share one rootless Docker engine and its build cache. Use separate hosts for mutually untrusted workloads. Treat a Dockerfile, Compose commands, base images and build dependencies as code.
 

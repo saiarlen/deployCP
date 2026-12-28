@@ -56,7 +56,12 @@ host_check() {
   local stage=host
   case "$*" in 'install-linux standard'|'install-linux full'|profile-dashboard-linux) stage=php ;; esac
   start_trial "$stage" pkg "$limit"
-  docker exec -w /lab "$trial" bash "tests/$1.sh" "${@:2}"
+  if [[ $1 == upgrade-linux && -n ${DEPLOYCP_PRIOR_SOURCE:-} && -f $DEPLOYCP_PRIOR_SOURCE/frontend/assets/vendor/packages.json ]]; then
+    docker cp "$DEPLOYCP_PRIOR_SOURCE/frontend" "$trial":/lab/prior-frontend
+  fi
+  local env=(-e DEPLOYCP_DISPOSABLE_TEST=1)
+  if [[ $1 == install-linux ]]; then env=(-e DEPLOYCP_VERSION=v1.4.0); fi
+  docker exec "${env[@]}" -w /lab "$trial" bash "tests/$1.sh" "${@:2}"
   finish_trial
 }
 
@@ -66,7 +71,7 @@ docker exec -w /lab "$trial" bash -ec '
   go build -o /tmp/channel ./cmd/release-channel
   go build -ldflags="-s -w" -o /tmp/deploycp .
   CGO_ENABLED=0 go build -ldflags="-s -w" -o /tmp/deploycp-ingress ./cmd/ingress
-  [[ $(/tmp/deploycp --version) == "v1.3.2" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
+  [[ $(/tmp/deploycp --version) == "v1.4.0" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
   /tmp/deploycp --self-test
   /tmp/deploycp-ingress --self-test
 '

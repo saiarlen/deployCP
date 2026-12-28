@@ -553,7 +553,7 @@ async function check(browser, width) {
       assert.deepEqual(edits,['\ufeffchanged','\ufeffchanged','\ufeff!changed']);
       await page.click('#fm-editor-close');
       assert(await status.isHidden());
-      await page.locator('.notyf__toast').last().waitFor({state:'hidden',timeout:5000});
+      await page.locator('.notice.success').last().waitFor({state:'hidden',timeout:5000});
       const input = page.locator('.fm-rename-input');
       const startRename = async () => {
         await page.click('.fm-action-rename');
@@ -565,20 +565,20 @@ async function check(browser, width) {
       await startRename();
       await input.press('Enter');
       await page.locator('.fm-file-name').click();
-      const collision = page.locator('.notyf__message').filter({hasText:'already in use'});
+      const collision = page.locator('.notice-message').filter({hasText:'already in use'});
       await collision.first().waitFor({timeout:3000});
-      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
       assert.equal(fileRequests.filter(cmd => cmd === 'rename').length, 1);
       assert.equal(await page.innerText('.fm-file-name span'), 'draft.txt');
       await page.screenshot({path:path.join(fixtures,'rename'+width+'.png'),animations:'disabled'});
       await startRename();
       await input.blur();
-      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
       assert.equal(fileRequests.filter(cmd => cmd === 'rename').length, 2);
       await page.click('#fm-btn-newfile');
       await page.fill('#fm-create-name','draft.txt');
       await page.click('#fm-modal-confirm');
-      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
       assert(fileRequests.includes('mkfile'));
       assert.equal(await page.inputValue('#fm-create-name'),'draft.txt');
       assert(await page.locator('#fm-create-name').isVisible());
@@ -586,11 +586,11 @@ async function check(browser, width) {
       const opens = fileRequests.filter(cmd => cmd === 'open').length;
       await page.click('.fm-action-delete');
       await page.click('#fm-modal-confirm');
-      await page.locator('.notyf__message').filter({hasText:'Deletion stopped'}).waitFor({timeout:3000});
-      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      await page.locator('.notice-message').filter({hasText:'Deletion stopped'}).waitFor({timeout:3000});
+      await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
       assert.equal(fileRequests.filter(cmd => cmd === 'open').length,opens+1);
       assert.equal(await page.innerText('.fm-file-name span'),'draft.txt');
-      assert.equal(await page.locator('.notyf__message').filter({hasText:'Item deleted'}).count(),0);
+      assert.equal(await page.locator('.notice-message').filter({hasText:'Item deleted'}).count(),0);
 
       // Deliberately return the earlier folder after the new one.
       testFolders = true;
@@ -603,7 +603,7 @@ async function check(browser, width) {
       await row('fast').dblclick();
       await row(quoted).waitFor({timeout:3000});
       await slowFolder.fulfill({json:{cwd:{hash:'slow'},options:{path:'/slow'},files:[]}});
-      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
       assert.equal(await page.innerText('.fm-file-name span'),quoted);
       // A failed replacement must stop the busy state and ask again on retry.
       await queue(800000);
@@ -622,7 +622,7 @@ async function check(browser, width) {
       }
       await page.locator('#fm-upload-start').waitFor({state:'hidden',timeout:4000});
       assert.deepEqual(replacements.slice(4),[[0,false],[0,true],[786432,true],[0,false]]);
-      await page.waitForFunction(() => !window.jQuery.active, null, {timeout:3000});
+      await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
       const menu = async action => {
         if (action === 'Compress') {
           const {width, height} = page.viewportSize();
@@ -641,10 +641,10 @@ async function check(browser, width) {
       assert.equal(await page.inputValue('#fm-archive-name'),quoted+'.zip');
       await page.click('#fm-modal-cancel');
       await menu('Copy');
-      await page.locator('.notyf__message').filter({hasText:'Copied '+quoted}).waitFor({timeout:3000});
+      await page.locator('.notice-message').filter({hasText:'Copied '+quoted}).waitFor({timeout:3000});
       await menu('Change Permissions');
       await page.click('#fm-modal-confirm');
-      await page.locator('.notyf__message').filter({hasText:'Could not verify'}).waitFor({timeout:3000});
+      await page.locator('.notice-message').filter({hasText:'Could not verify'}).waitFor({timeout:3000});
       assert(await page.locator('#fm-perm-mode').isVisible());
       await page.click('#fm-modal-cancel');
     }
@@ -660,7 +660,7 @@ async function check(browser, width) {
       assert.equal(await page.getByText("Sign out", {exact:true}).evaluate(el => el.form.getAttribute("action")), "/logout");
       assert.equal(await page.getByText("Set up authenticator", {exact:true}).evaluate(el => el.form.getAttribute("action")), "/profile/factor/start");
     } else {
-      assert(await page.evaluate(() => !!window.jQuery && !!document.querySelector("svg")));
+      assert(await page.evaluate(() => !!window.panel && !!document.querySelector("#dc-shell svg")));
     }
     assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
     if (view === "create") {
@@ -866,7 +866,7 @@ async function check(browser, width) {
       assert.equal(attempts, 2);
     }
     if (view === "profile") {
-      const notice = page.locator(".notyf__message");
+      const notice = page.locator(".notice-message");
       await notice.waitFor({timeout: 5000});
       assert.equal(await notice.textContent(), "Example <b>label</b> & text");
       assert.equal(await notice.locator("b").count(), 0);

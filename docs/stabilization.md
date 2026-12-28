@@ -79,6 +79,7 @@ bash tools/frontend/build.sh
 export DEPLOYCP_RENDER_FIXTURES="$(mktemp -d)"
 go test -count=1 -run '^TestOfflineHostingViews$' ./internal/bootstrap
 node tests/offline-ui.cjs
+node tests/panel-ui.cjs
 ```
 
 ## Before production use

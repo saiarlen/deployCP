@@ -1,8 +1,7 @@
 <div>
-  <div class="surface p-5 sm:p-6 mb-5">
+  <div class="mb-5">
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 class="text-xl font-semibold">Panel Settings</h1>
         <p class="text-sm opacity-70 mt-1">Manage users, events, runtime catalogs, firewall rules, and panel access controls.</p>
       </div>
       <div class="flex flex-wrap gap-2">
@@ -27,6 +26,7 @@
   </div>
 
   <div id="panel-general" class="settings-panel {{ if ActiveTab == "general" }}settings-panel-active{{ end }}">
+    <div id="dc-appearance" class="mb-5"></div>
     <div class="space-y-5">
       <section class="surface p-5 sm:p-6">
         <div class="flex flex-wrap items-start justify-between gap-3">
@@ -1099,353 +1099,216 @@
 </div>
 
 <script>
-$(function () {
-  var activeTab = '{{ ActiveTab }}' || 'general';
-
-  function switchTab(tab) {
-    $('.settings-tab').removeClass('settings-tab-active');
-    $('.settings-tab[data-tab="' + tab + '"]').addClass('settings-tab-active');
-    $('.settings-panel').removeClass('settings-panel-active');
-    $('#panel-' + tab).addClass('settings-panel-active');
+document.addEventListener('DOMContentLoaded',function(){
+  const one=(s,root=document)=>root.querySelector(s);
+  const all=(s,root=document)=>Array.from(root.querySelectorAll(s));
+  const on=(event,selector,fn)=>document.addEventListener(event,e=>{
+    const el=e.target.closest(selector);
+    if(el)fn.call(el,e);
+  });
+  const initial='{{ ActiveTab }}'||'general';
+  function switchTab(tab){
+    for(const t of all('.settings-tab')){
+      t.classList.toggle('settings-tab-active',t.dataset.tab===tab);
+      t.setAttribute('aria-selected',String(t.dataset.tab===tab));
+    }
+    for(const p of all('.settings-panel'))p.classList.toggle('settings-panel-active',p.id==='panel-'+tab);
+    window.dispatchEvent(new Event('dc-page'));
   }
-
-  $('.settings-tab').on('click', function () {
-    var tab = $(this).data('tab');
-    var url = new URL(window.location.href);
-    url.searchParams.set('tab', tab);
-    if (((tab === 'ports' || tab === 'services') && activeTab !== tab) ||
-        (tab === 'firewall' && !$('#panel-firewall').hasClass('settings-panel-active'))) {
-      window.location.href = url.toString();
+  on('click','.settings-tab',function(){
+    const tab=this.dataset.tab,url=new URL(location.href);
+    url.searchParams.set('tab',tab);url.hash='';
+    if((['ports','services'].includes(tab)&&initial!==tab)||(tab==='firewall'&&!one('#panel-firewall.settings-panel-active'))){
+      location.assign(url);
       return;
     }
-    window.history.replaceState({}, '', url.toString());
+    history.replaceState({},'',url);
     switchTab(tab);
   });
-
-  switchTab(activeTab);
-  if (activeTab === 'firewall') {
-    var current = document.querySelector('.settings-tab[data-tab="firewall"]');
-    if (current) current.scrollIntoView({block:'nearest', inline:'nearest'});
-  }
-  $('#panel-firewall').on('click', '[data-fw-show],[data-fw-cancel]', function () {
-    var id = this.getAttribute('aria-controls') || this.closest('.fw-editor').id;
-    var editor = document.getElementById(id);
-    var open = editor.hidden;
-    $('#panel-firewall .fw-editor').prop('hidden',true);
-    $('#panel-firewall [data-fw-show]').attr('aria-expanded','false');
-    var trigger = document.querySelector('[data-fw-show][aria-controls="' + id + '"]');
-    if (open) {
-      editor.hidden = false;
-      trigger.setAttribute('aria-expanded','true');
-      editor.querySelector('[name=name]').focus();
-    } else {
-      editor.querySelector('form').reset();
-      $(editor).find('[aria-invalid=true]').each(function () { settingsSetError($(this), ''); });
+  switchTab(initial);
+  if(initial==='firewall')one('.settings-tab-active')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  on('click','#panel-firewall [data-fw-show],#panel-firewall [data-fw-cancel]',function(){
+    const id=this.getAttribute('aria-controls')||this.closest('.fw-editor').id;
+    const editor=document.getElementById(id),open=editor.hidden;
+    all('.fw-editor').forEach(el=>el.hidden=true);
+    all('[data-fw-show]').forEach(el=>el.setAttribute('aria-expanded','false'));
+    const trigger=one('[data-fw-show][aria-controls="'+id+'"]');
+    if(open){
+      editor.hidden=false;trigger.setAttribute('aria-expanded','true');
+      one('[name=name]',editor).focus();
+    }else{
+      one('form',editor).reset();
+      all('[aria-invalid=true]',editor).forEach(el=>settingsSetError(el,''));
       trigger.focus();
     }
   });
-
-  $('.event-detail-toggle').on('click', function () {
-    var target = $(this).data('target');
-    var $row = $('#' + target);
-    var shown = $row.is(':visible');
-    $row.toggle(!shown);
-    $(this).text(shown ? 'View Details' : 'Hide Details');
+  on('click','.event-detail-toggle',function(){
+    const row=document.getElementById(this.dataset.target);
+    const shown=!!row.getClientRects().length;
+    row.style.display=shown?'none':'table-row';
+    this.textContent=shown?'View Details':'Hide Details';
   });
-
-  $('#service-search').on('input', function () {
-    var term = ($(this).val() || '').toLowerCase().trim();
-    var matches = 0;
-    $('#service-control-list .service-item').each(function () {
-      var $item = $(this);
-      var hay = [
-        $item.data('serviceName'),
-        $item.data('serviceType'),
-        $item.data('serviceTags'),
-        $item.find('.service-item-head').text()
-      ].join(' ').toLowerCase();
-      var show = !term || hay.indexOf(term) >= 0;
-      if (show) matches++;
-      $item.toggle(show);
-    });
-    document.getElementById('service-no-results').hidden = !term || matches > 0;
-  });
-
-  var portInfoPage = 1;
-  var portInfoPageSize = 10;
-  function updatePortInfoTable() {
-    var $rows = $('.port-info-row');
-    var term = ($('#port-info-search').val() || '').toLowerCase().trim();
-    var $matches = $rows.filter(function () {
-      var hay = String($(this).data('portInfo') || '').toLowerCase();
-      return !term || hay.indexOf(term) >= 0;
-    });
-    var total = $matches.length;
-    var totalPages = Math.max(1, Math.ceil(total / portInfoPageSize));
-    if (portInfoPage > totalPages) portInfoPage = totalPages;
-    if (portInfoPage < 1) portInfoPage = 1;
-    var start = (portInfoPage - 1) * portInfoPageSize;
-    var end = start + portInfoPageSize;
-
-    $rows.addClass('hidden');
-    $matches.slice(start, end).removeClass('hidden');
-    $('#port-info-empty-filter').toggleClass('hidden', !$rows.length || total !== 0);
-    $('#port-info-pagination').toggle($rows.length > portInfoPageSize || term !== '');
-    $('#port-info-page-summary').text(total > 0 ? 'Showing ' + (start + 1) + '-' + Math.min(end, total) + ' of ' + total + ' platform runtimes' : 'No platform runtimes to show');
-    $('#port-info-page-count').text('Page ' + portInfoPage + ' of ' + totalPages);
-    $('#port-info-prev').prop('disabled', portInfoPage <= 1);
-    $('#port-info-next').prop('disabled', portInfoPage >= totalPages);
-  }
-  $('#port-info-search').on('input', function () {
-    portInfoPage = 1;
-    updatePortInfoTable();
-  });
-  $('#port-info-prev').on('click', function () {
-    portInfoPage -= 1;
-    updatePortInfoTable();
-  });
-  $('#port-info-next').on('click', function () {
-    portInfoPage += 1;
-    updatePortInfoTable();
-  });
-  updatePortInfoTable();
-
-  function settingsLabel($field) {
-    var fallback = ($field.attr('name') || 'This field').replace(/_/g, ' ');
-    var $label = $field.closest('label');
-    if (!$label.length) return fallback;
-    var txt = $.trim($label.clone().children().remove().end().text().replace(/\*/g, ''));
-    return txt || fallback;
-  }
-
-  function settingsErrorEl($field) {
-    var $label = $field.closest('label');
-    if ($label.length) {
-      var $labelErr = $label.children('.settings-field-error');
-      if (!$labelErr.length) {
-        $labelErr = $('<span class="pw-error settings-field-error" aria-live="polite"></span>');
-        $label.append($labelErr);
-      }
-      return $labelErr.first();
+  on('input','#service-search',function(){
+    const term=this.value.toLowerCase().trim();
+    let count=0;
+    for(const item of all('#service-control-list .service-item')){
+      const d=item.dataset;
+      const show=[d.serviceName,d.serviceType,d.serviceTags,one('.service-item-head',item)?.textContent].join(' ').toLowerCase().includes(term);
+      item.style.display=show?'':'none';
+      if(show)count++;
     }
-    var $nextErr = $field.next('.settings-field-error');
-    if ($nextErr.length) return $nextErr.first();
-    var $newErr = $('<span class="pw-error settings-field-error" aria-live="polite"></span>');
-    $field.after($newErr);
-    return $newErr;
+    one('#service-no-results').hidden=!term||count>0;
+  });
+  let page=1;
+  function pages(){
+    if(!one('#port-info-search'))return;
+    const rows=all('.port-info-row'),term=one('#port-info-search').value.toLowerCase().trim();
+    const matches=rows.filter(el=>(el.dataset.portInfo||'').toLowerCase().includes(term));
+    const count=matches.length,total=Math.max(1,Math.ceil(count/10));
+    page=Math.min(total,Math.max(page,1));
+    const start=(page-1)*10;
+    rows.forEach(row=>row.classList.add('hidden'));
+    matches.slice(start,start+10).forEach(row=>row.classList.remove('hidden'));
+    one('#port-info-empty-filter')?.classList.toggle('hidden',!rows.length||!!count);
+    const pager=one('#port-info-pagination');
+    if(!pager)return;
+    pager.style.display=rows.length>10||term?'':'none';
+    one('#port-info-page-summary').textContent=count?'Showing '+(start+1)+'-'+Math.min(start+10,count)+' of '+count+' platform runtimes':'No platform runtimes to show';
+    one('#port-info-page-count').textContent='Page '+page+' of '+total;
+    one('#port-info-prev').disabled=page<=1;
+    one('#port-info-next').disabled=page>=total;
   }
-
-  function settingsSetError($field, msg) {
-    if (msg) {
-      $field.addClass('pw-input-error').attr('aria-invalid', 'true');
-    } else {
-      $field.removeClass('pw-input-error').removeAttr('aria-invalid');
+  on('input','#port-info-search',()=>{page=1;pages()});
+  on('click','#port-info-prev',()=>{page--;pages()});
+  on('click','#port-info-next',()=>{page++;pages()});
+  pages();
+  function settingsLabel(field){
+    const label=field.closest('label');
+    return (label?Array.from(label.childNodes).filter(n=>n.nodeType===3).map(n=>n.textContent).join('').replaceAll('*','').trim():'')||(field.name||'This field').replaceAll('_',' ');
+  }
+  function settingsSetError(field,msg){
+    const label=field.closest('label');
+    let error=label?one(':scope > .settings-field-error',label):field.nextElementSibling;
+    if(!error?.classList.contains('settings-field-error')){
+      if(!msg)return;
+      error=document.createElement('span');error.className='pw-error settings-field-error';
+      error.setAttribute('aria-live','polite');
+      if(label)label.append(error);else field.after(error);
     }
-    settingsErrorEl($field).text(msg || '');
+    field.classList.toggle('pw-input-error',!!msg);
+    if(msg)field.setAttribute('aria-invalid','true');else field.removeAttribute('aria-invalid');
+    error.textContent=msg||'';
   }
-
-  function settingsValidateField($field) {
-    if (!$field.length || $field.prop('disabled')) return true;
-    var type = ($field.attr('type') || '').toLowerCase();
+  function settingsValidateField(field) {
+    if (!field || field.disabled) return true;
+    var type = (field.type || '').toLowerCase();
     if (type === 'hidden' || type === 'checkbox' || type === 'radio') return true;
 
-    var label = settingsLabel($field);
-    var isMulti = $field.is('select[multiple]');
-    var rawVal = $field.val();
+    var label = settingsLabel(field);
+    var isMulti = field.matches('select[multiple]');
+    var rawVal = field.value;
     var hasValue = false;
     if (isMulti) {
-      hasValue = $.isArray(rawVal) ? rawVal.length > 0 : !!String(rawVal || '').trim();
+      hasValue = field.selectedOptions.length>0;
     } else {
       hasValue = !!String(rawVal || '').trim();
     }
 
-    if ($field.prop('required') && !hasValue) {
-      settingsSetError($field, label + ' is required.');
+    if (field.required && !hasValue) {
+      settingsSetError(field, label + ' is required.');
       return false;
     }
 
-    if ($field.is('#panel-firewall [name=port][type=number]') && hasValue &&
-        (!$field[0].validity.valid || !/^[1-9][0-9]*$/.test(rawVal) || Number(rawVal) === 2024)) {
-      settingsSetError($field, 'Use one port from 1024 to 65535, excluding 2024.');
+    if (field.matches('#panel-firewall [name=port][type=number]') && hasValue &&
+        (!field.validity.valid || !/^[1-9][0-9]*$/.test(rawVal) || Number(rawVal) === 2024)) {
+      settingsSetError(field, 'Use one port from 1024 to 65535, excluding 2024.');
       return false;
     }
-    if ($field.is('#panel-firewall [name=port][type=number]') && hasValue &&
-        String($('.fw-panel').attr('data-ssh-ports') || '').split(/,\s*/).includes(String(rawVal))) {
-      settingsSetError($field, 'This port is protected for SSH.');
+    if (field.matches('#panel-firewall [name=port][type=number]') && hasValue &&
+        String(one('.fw-panel')?.dataset.sshPorts || '').split(/,\s*/).includes(String(rawVal))) {
+      settingsSetError(field, 'This port is protected for SSH.');
       return false;
     }
-    if ($field.is('#panel-basic-auth-username') && String(rawVal).includes(':')) {
-      settingsSetError($field, 'Use a username without a colon.');
+    if (field.matches('#panel-basic-auth-username') && String(rawVal).includes(':')) {
+      settingsSetError(field, 'Use a username without a colon.');
       return false;
     }
-    if (hasValue && type === 'email' && $field[0].validity.typeMismatch) {
-      settingsSetError($field, 'Enter a valid email address.');
+    if (hasValue && type === 'email' && field.validity.typeMismatch) {
+      settingsSetError(field, 'Enter a valid email address.');
       return false;
     }
 
-    settingsSetError($field, '');
+    settingsSetError(field, '');
     return true;
   }
 
-  function syncSecurityConditionalRules() {
-    var basicEnabled = $('input[name="panel_basic_auth_enabled"]').is(':checked');
-    $('#panel-basic-auth-username').prop('required', basicEnabled);
+  function security(){
+    const user=one('#panel-basic-auth-username');
+    if(user)user.required=!!one('input[name=panel_basic_auth_enabled]:checked');
   }
-
-  function updatePlatformPickerSummary($wrap) {
-    if (!$wrap || !$wrap.length) return;
-    var $checks = $wrap.find('[data-msd-check]');
-    var count = $checks.filter(':checked').length;
-    var $toggle = $wrap.find('[data-msd-toggle]');
-    if ($toggle.length) {
-      $toggle.text(count > 0 ? count + (count > 1 ? ' platforms selected' : ' platform selected') : 'Choose Platforms');
-      $toggle.attr('aria-label', 'Allowed Platforms, ' + $toggle.text());
+  function closePicker(){
+    for(const toggle of all('[data-msd-toggle][aria-expanded=true]')){
+      toggle.setAttribute('aria-expanded','false');
+      one('[data-msd-menu]',toggle.closest('[data-msd]')).classList.add('hidden');
     }
   }
-
-  function validatePlatformPicker($form, withFocus) {
-    var $role = $form.find('[data-role-select]').first();
-    var role = String($role.val() || '').toLowerCase();
-    var $wrap = $form.find('.settings-user-platforms-wrap').first();
-    if (!$wrap.length || role !== 'user') {
-      return true;
+  function updatePicker(form,validate=false){
+    const wrap=one('.settings-user-platforms-wrap',form);
+    if(!wrap)return true;
+    const visible=one('[data-role-select]',form)?.value==='user';
+    wrap.classList.toggle('hidden',!visible);
+    for(const box of all('[data-msd-check]',wrap))box.disabled=!visible;
+    const count=all('[data-msd-check]:enabled:checked',wrap).length;
+    const toggle=one('[data-msd-toggle]',wrap);
+    if(toggle){
+      toggle.textContent=count?count+(count>1?' platforms selected':' platform selected'):'Choose Platforms';
+      toggle.setAttribute('aria-label','Allowed Platforms, '+toggle.textContent);
     }
-    var $checks = $wrap.find('[data-msd-check]:enabled');
-    var checked = $checks.filter(':checked').length;
-    var $err = $wrap.find('.settings-platform-error').first();
-    if (checked === 0) {
-      $err.text('Allowed Platforms is required.');
-      $wrap.addClass('pw-group-error');
-      if (withFocus) {
-        var $toggle = $wrap.find('[data-msd-toggle]').first();
-        if ($toggle.length) $toggle.trigger('focus');
-      }
-      return false;
+    const invalid=validate&&visible&&!count;
+    wrap.classList.toggle('pw-group-error',invalid);
+    const error=one('.settings-platform-error',wrap);
+    if(error)error.textContent=invalid?'Allowed Platforms is required.':'';
+    return !invalid;
+  }
+  for(const wrap of all('[data-msd][data-selected]')){
+    if(wrap.dataset.selected){
+      const ids=wrap.dataset.selected.split(',').map(s=>s.trim());
+      all('[data-msd-check]',wrap).forEach(box=>box.checked=ids.includes(box.value));
     }
-    $err.text('');
-    $wrap.removeClass('pw-group-error');
-    return true;
+    wrap.removeAttribute('data-selected');
   }
-
-  function setupPlatformPicker($wrap) {
-    if (!$wrap.length) return;
-    var selectedAttr = String($wrap.attr('data-selected') || '');
-    if (selectedAttr) {
-      var selected = selectedAttr.split(',').map(function (v) { return $.trim(v); }).filter(Boolean);
-      $wrap.find('[data-msd-check]').each(function () {
-        var $c = $(this);
-        $c.prop('checked', selected.indexOf(String($c.val())) >= 0);
-      });
-      $wrap.removeAttr('data-selected');
-    }
-    updatePlatformPickerSummary($wrap);
-  }
-
-  function closePlatformPicker() {
-    $('[data-msd-toggle][aria-expanded="true"]').attr('aria-expanded', 'false')
-      .closest('[data-msd]').find('[data-msd-menu]').addClass('hidden');
-  }
-
-  function syncUserRolePlatforms($scope) {
-    var $role = $scope.find('[data-role-select]').first();
-    if (!$role.length) return;
-    var role = String($role.val() || '').toLowerCase();
-    var $wrap = $scope.find('.settings-user-platforms-wrap').first();
-    var $checks = $wrap.find('[data-msd-check]');
-    var show = role === 'user';
-    $wrap.toggleClass('hidden', !show);
-    if ($checks.length) {
-      $checks.prop('disabled', !show);
-      if (!show) {
-        $wrap.removeClass('pw-group-error');
-        $wrap.find('.settings-platform-error').text('');
-      }
-    }
-    updatePlatformPickerSummary($wrap);
-  }
-
-  $('.settings-panel form').attr('novalidate', 'novalidate');
-  syncSecurityConditionalRules();
-  $('.settings-user-platforms-wrap[data-msd]').each(function () { setupPlatformPicker($(this)); });
-  $('[data-user-form]').each(function () { syncUserRolePlatforms($(this)); });
-
-  $(document).on('change', 'input[name="panel_basic_auth_enabled"]', syncSecurityConditionalRules);
-  $(document).on('change', '[data-role-select]', function () {
-    closePlatformPicker();
-    syncUserRolePlatforms($(this).closest('form'));
-  });
-  $(document).on('click', '[data-msd-toggle]', function (e) {
+  all('.settings-panel form').forEach(form=>{form.noValidate=true;updatePicker(form)});
+  security();
+  on('change','input[name=panel_basic_auth_enabled]',security);
+  on('change','[data-role-select]',function(){closePicker();updatePicker(this.form)});
+  on('click','[data-msd-toggle]',function(e){
     e.preventDefault();
-    var $wrap = $(this).closest('[data-msd]');
-    if ($wrap.hasClass('hidden')) return;
-    var wasOpen = $(this).attr('aria-expanded') === 'true';
-    closePlatformPicker();
-    if (wasOpen) return;
-    $(this).attr('aria-expanded', 'true');
-    $wrap.find('[data-msd-menu]').removeClass('hidden');
-    $wrap.find('[data-msd-search]').val('').trigger('input').trigger('focus');
+    const wrap=this.closest('[data-msd]'),open=this.getAttribute('aria-expanded')==='true';
+    closePicker();
+    if(open||wrap.classList.contains('hidden'))return;
+    this.setAttribute('aria-expanded','true');
+    one('[data-msd-menu]',wrap).classList.remove('hidden');
+    const search=one('[data-msd-search]',wrap);
+    search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));search.focus();
   });
-  $(document).on('keydown', '[data-msd-menu]', function (e) {
-    if (e.originalEvent && e.originalEvent.isComposing) return;
-    // Enter in the filter must never submit the account form.
-    if (e.key === 'Enter') e.preventDefault();
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      closePlatformPicker();
-      $(this).closest('[data-msd]').find('[data-msd-toggle]').trigger('focus');
-    }
+  on('keydown','[data-msd-menu]',function(e){
+    if(e.isComposing)return;
+    if(e.key==='Enter')e.preventDefault();
+    if(e.key==='Escape'){e.preventDefault();closePicker();one('[data-msd-toggle]',this.closest('[data-msd]')).focus()}
   });
-  $(document).on('input', '[data-msd-search]', function () {
-    var term = String($(this).val() || '').toLowerCase().trim();
-    $(this).closest('[data-msd-menu]').find('[data-msd-label]').each(function () {
-      var label = String($(this).attr('data-msd-label') || '').toLowerCase();
-      $(this).toggle(!term || label.indexOf(term) >= 0);
-    });
+  on('input','[data-msd-search]',function(){
+    const term=this.value.trim().toLowerCase();
+    all('[data-msd-label]',this.closest('[data-msd-menu]')).forEach(el=>el.style.display=el.dataset.msdLabel.toLowerCase().includes(term)?'':'none');
   });
-  $(document).on('change', '[data-msd-check]', function () {
-    var $wrap = $(this).closest('[data-msd]');
-    updatePlatformPickerSummary($wrap);
-    validatePlatformPicker($(this).closest('form'), false);
-  });
-  $(document).on('click', function (e) {
-    if (!$(e.target).closest('[data-msd]').length) {
-      closePlatformPicker();
-    }
-  });
-
-  $(document).on('input change', '.settings-panel form input, .settings-panel form select, .settings-panel form textarea', function () {
-    settingsValidateField($(this));
-  });
-
-  $(document).on('submit', '.settings-panel form', function (e) {
-    var $form = $(this);
-    var firstInvalid = null;
-    var valid = true;
-    $form.find('input, select, textarea').each(function () {
-      var $field = $(this);
-      var type = ($field.attr('type') || '').toLowerCase();
-      var shouldValidate = $field.prop('required') || type === 'email';
-      if (!shouldValidate) return;
-      if (!settingsValidateField($field)) {
-        valid = false;
-        if (!firstInvalid) firstInvalid = $field;
-      }
-    });
-    if (!validatePlatformPicker($form, !firstInvalid)) {
-      valid = false;
-      if (!firstInvalid) {
-        firstInvalid = $form.find('.settings-user-platforms-wrap [data-msd-toggle]').first();
-      }
-    }
-    if (!valid) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (firstInvalid && firstInvalid.length) {
-        firstInvalid.trigger('focus');
-        if (firstInvalid.get(0) && firstInvalid.get(0).scrollIntoView) {
-          firstInvalid.get(0).scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-      }
+  on('change','[data-msd-check]',function(){updatePicker(this.form,true)});
+  document.addEventListener('click',e=>{if(!e.target.closest('[data-msd]'))closePicker()});
+  for(const event of ['input','change'])on(event,'.settings-panel form :is(input,select,textarea)',function(){settingsValidateField(this)});
+  on('submit','.settings-panel form',function(e){
+    const invalid=all('input,select,textarea',this).filter(f=>(f.required||f.type==='email')&&!settingsValidateField(f));
+    if(!updatePicker(this,true))invalid.push(one('[data-msd-toggle]',this));
+    if(invalid.length){
+      e.preventDefault();e.stopImmediatePropagation();
+      invalid[0]?.focus();invalid[0]?.scrollIntoView({block:'center'});
     }
   });
 
@@ -1497,9 +1360,7 @@ $(function () {
     var previous = '';
     var deadline = Date.now() + 66 * 60 * 1000;
     while (Date.now() < deadline) {
-      var response = await fetch('/settings/jobs', {credentials: 'same-origin', cache: 'no-store'});
-      if (!response.ok || response.redirected) throw new Error('Job status unavailable.');
-      var recent = await response.json();
+      var recent = await window.panel.request('/settings/jobs');
       var job = recent.find(function (row) { return row.id === payload.job && row.kind === 'runtime.install'; });
       if (!job) throw new Error('Job is no longer in the recent history.');
       if (job.state === 'complete') return {ok: true, message: 'Runtime installed.'};
@@ -1525,7 +1386,7 @@ $(function () {
       if (submit && !submit.querySelector('.app-update-check-spinner')) submit.disabled = select.disabled || !select.value;
     });
   }
-  $(document).on('change', '.runtime-controls select, #installation select', syncVersionActions);
+  on('change', '.runtime-controls select, #installation select', syncVersionActions);
   function filterRuntimeChoices() {
     var toggle = document.getElementById('runtime-show-older-toggle');
     if (toggle) {
@@ -1536,7 +1397,7 @@ $(function () {
     }
     syncVersionActions();
   }
-  $('#runtime-show-older-toggle').on('change', filterRuntimeChoices);
+  on('change','#runtime-show-older-toggle',filterRuntimeChoices);
   window.addEventListener('pageshow', filterRuntimeChoices);
   filterRuntimeChoices();
 
@@ -1545,15 +1406,14 @@ $(function () {
     runtimeTerminalProgressText.textContent = text || 'Running runtime operation...';
   }
 
-  $(document).on('click', '#runtime-terminal-close, [data-runtime-terminal-close]', function () {
+  on('click', '#runtime-terminal-close, [data-runtime-terminal-close]', function () {
     if (!runtimeTerminalClose || runtimeTerminalClose.disabled) return;
     runtimeCloseModal();
   });
 
-  $(document).on('submit', '.runtime-version-action-form', function (e) {
-    if (e.isDefaultPrevented && e.isDefaultPrevented()) return;
-    var $form = $(this);
-    if ($form.is('[data-confirm],[data-confirm-message]') && $form.data('confirmBypassed') !== 'true') return;
+  on('submit', '.runtime-version-action-form', function (e) {
+    if (e.defaultPrevented) return;
+    if (this.matches('[data-confirm],[data-confirm-message]') && this.dataset.confirmBypassed !== 'true') return;
     e.preventDefault();
     var form = this;
     var action = String(form.getAttribute('data-runtime-action') || 'install').toLowerCase();
@@ -1563,8 +1423,8 @@ $(function () {
     var version = versionInput ? String(versionInput.value || '').trim() : String(form.getAttribute('data-runtime-version') || '').trim();
     if (action !== 'refresh-repo' && !version) {
       if (versionInput) {
-        $(versionInput).trigger('focus');
-        settingsSetError($(versionInput), 'Version is required.');
+        versionInput.focus();
+        settingsSetError(versionInput, 'Version is required.');
       }
       return;
     }
@@ -1588,15 +1448,14 @@ $(function () {
       submitButton.innerHTML = '<span class="app-update-check-spinner" style="display:inline-block;margin-right:8px" aria-hidden="true"></span><span>Working...</span>';
     }
 
-    fetch(form.action, {
+    window.panel.request(form.action, {
       method: (form.method || 'POST').toUpperCase(),
       body: new FormData(form),
       headers: headers,
       credentials: 'same-origin'
-    }).then(function (resp) {
-      return resp.json().catch(function () {
-        return { ok: false, error: 'invalid response from server', redirect: '/settings?tab=services' };
-      });
+    }).catch(function(err) {
+      if (!err.notice) throw err;
+      return {ok:false,error:err.message,stdout:err.details?.stdout,stderr:err.details?.stderr};
     }).then(followRuntimeJob).then(function (payload) {
       if (payload && payload.stdout) runtimeLine(payload.stdout);
       if (payload && payload.stderr) runtimeLine(payload.stderr);

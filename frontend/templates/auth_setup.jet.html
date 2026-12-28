@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ Title }} - {{ AppName }}</title>
   <link rel="stylesheet" href="/assets/vendor/utilities.css">
-<link rel="stylesheet" href="/assets/vendor/notyf.min.css">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
-  <script src="/assets/vendor/jquery.min.js"></script>
-  <script src="/assets/vendor/notyf.min.js"></script>
+
   <script src="/assets/vendor/lucide.min.js"></script>
+  <link rel="stylesheet" href="/assets/vendor/panel.css?v={{ AssetVersion }}">
+  <script type="module" src="/assets/vendor/panel.js?v={{ AssetVersion }}"></script>
 </head>
 <body class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}">
   <div class="auth-shell">
@@ -25,7 +25,7 @@
         <p class="auth-subtitle">Set up your initial administrator account to get started.</p>
 
         {{ if Flash != "" }}
-        <div id="app-flash" class="flash-banner auth-flash" data-flash="{{ Flash }}">{{ Flash }}</div>
+        <div id="app-flash" class="flash-banner auth-flash" {{ if isset(Notice) }}data-kind="{{ Notice.Kind }}" data-code="{{ Notice.Code }}" data-reference="{{ Notice.Reference }}" data-hint="{{ Notice.Hint }}"{{ end }} data-flash="{{ Flash }}">{{ Flash }}</div>
         {{ end }}
 
         <form action="/setup" method="post" class="auth-form" novalidate>
@@ -57,19 +57,6 @@
       </div>
     </div>
   </div>
-  <script>
-    $(function () {
-      if (typeof lucide !== 'undefined') lucide.createIcons();
-      var $flash = $('#app-flash');
-      if ($flash.length) {
-        var msg = String($flash.attr('data-flash') || '').trim();
-        if (msg && typeof Notyf === 'function') {
-          var notyf = new Notyf({ duration: 6000, dismissible: true, position: { x: 'center', y: 'top' }, ripple: false });
-          var isErr = /(error|failed|invalid|required|unable|cannot|can't|denied|blocked|already|exists|duplicate|conflict|unavailable|expired|unsupported|missing|in\s+use|not\s+found|unauthorized)/i.test(msg);
-          notyf.open({ type: isErr ? 'error' : 'success', message: $('<span>').text(msg).html() });
-        }
-      }
-    });
-  </script>
+<div id="dc-feedback"></div>
 </body>
 </html>

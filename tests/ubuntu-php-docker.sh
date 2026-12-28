@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Run from the checkout with a locally built native Linux archive.
 set -euo pipefail
-archive=${1:?pass the trusted v1.3.2 Linux archive for the Docker host architecture}
+archive=${1:?pass the trusted v1.4.0 Linux archive for the Docker host architecture}
 [[ -f $archive ]]
 case "$(docker info --format '{{.Architecture}}')" in
   arm64|aarch64) arch=arm64 ;;
   amd64|x86_64) arch=amd64 ;;
   *) exit 2 ;;
 esac
-[[ $(basename "$archive") == "deploycp-v1.3.2-linux-$arch.tar.gz" ]]
+[[ $(basename "$archive") == "deploycp-v1.4.0-linux-$arch.tar.gz" ]]
 image="deploycp-ubuntu-php:lab-$$-$RANDOM"
 trial=
 cleanup() {

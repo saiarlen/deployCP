@@ -271,7 +271,11 @@ if grep -qx 'allow 2024/tcp' /tmp/firewall-requests; then exit 1; fi
 echo 'PASS loopback panel port excluded from public firewall rules'
 [[ $(stat -c %a "$DATA_DIR/backups") == 700 ]]
 curl -fsS http://127.0.0.1:2024/setup >/dev/null
-for asset in utilities.css jquery.min.js lucide.min.js notyf.min.{js,css} chart.umd.min.js \
+panel_assets=(panel.js panel.css)
+if [[ -d "$release/candidate-frontend" ]] && [[ ! -e "$release/frontend/assets/vendor/panel.js" ]]; then
+  panel_assets=(jquery.min.js notyf.min.js chart.umd.min.js)
+fi
+for asset in utilities.css lucide.min.js "${panel_assets[@]}" \
              vs/{loader.js,editor/editor.main.js,editor/editor.main.css,base/worker/workerMain.js}; do
   curl -fsS "http://127.0.0.1:2024/assets/vendor/$asset" | cmp - "$release/frontend/assets/vendor/$asset"
 done

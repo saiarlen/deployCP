@@ -2,6 +2,30 @@
 
 See the [v1.2 systemd and recovery report](v1.2-systemd-readiness.md) for the fresh systemd installation. Earlier phases and measurements below are historical v1 results.
 
+## v1.4.0 local systemd checks
+
+The lab booted ARM64 distribution kernels with systemd as PID 1 in Apple Virtualization. It used local builds of v1.3.2 (`8dbce3e`) and the v1.4.0 working tree. The guests had offline package mirrors and disposable identities. A separate network namespace supplied a second client inside each guest.
+
+| Guest | Installation profile | Fresh | From v1.3.2 | Reboot |
+| --- | --- | --- | --- | --- |
+| Ubuntu 26.04.1, kernel 7.0.0-56-generic, systemd 259 | Custom with PHP 8.5, MariaDB, PostgreSQL, Redis, FTPS and Varnish | Pass | Pass | Both disks passed |
+| AlmaLinux 9.9, kernel 5.14.0-741.38.1.el9_9, systemd 252 | Standard with PHP 8.0 and MariaDB | Pass | Pass | Both disks passed |
+
+- The upgrade preserved the active panel session, existing website, contents, IP block and firewall rules. The guests accepted new SSH logins while existing connections on TCP 7722 remained usable. Tests checked the effective Fail2ban port, repaired a stale jail, exercised protected ports and checked UFW rule changes on Ubuntu and firewalld state on AlmaLinux.
+- A restricted site user reached MariaDB through an approved SSH destination. An unrelated destination remained unavailable. Revocation and database deletion blocked subsequent connections. The lab verified server backup archives and restored changed site files while preserving the allowlist.
+- Separate runtime fixtures on both distributions ran Go, Node.js, Python and binary HTTP apps bound to `0.0.0.0`. Before and after reboot, Nginx served all four while the isolated client could not connect directly over IPv4 or IPv6. Reachable control listeners verified both routes. The fixtures exercised a custom port variable, port edits, rollback on a mismatched port and rejection of a listener owned by a different systemd unit. These tests used preloaded executables and did not download runtimes from the guest.
+- Ubuntu's Full profile recovered from an interrupted installation and a forced AppArmor certificate denial with the same certificate, private key, configuration and setup token. The reboot check exercised FTPS, plaintext rejection, mandatory authenticator enrollment, recovery codes and the dashboard through a locally trusted HTTPS proxy. A separate Full upgrade from v1.3.2 also preserved the FTPS keys, session and firewall.
+- Each extended run checked SQLite integrity, systemd service failures, a 256-request site burst and relay socket retention after worker failure. The relay test used a test worker. It did not deploy a Docker stack.
+- The first live dashboard test exposed an access logger that buffered the entire event stream. The logger now uses the reported length for streams. A separate disconnect regression caught the ingress waiting for the next event after a browser closed. The proxy now closes that controller connection on cancellation.
+- An Ubuntu guest accepted eight concurrent dashboard streams, returned HTTP 503 for a ninth and continued serving Settings and fallback metrics. All seven disconnected clients could be replaced before the first stream expired. That stream delivered 12 samples and a renewal event.
+- The [guest UI test](../tests/vm/panel-ui.sh) checks authenticated routes, packaged assets, appearance preferences, CSRF rejection and incremental events. Separate offline Chrome tests covered 66 mobile and desktop cases. A fixture comparison with v1.3.2 matched 474 forms and 1,930 controls across 22 pages. This comparison checks the submitted form structure. It cannot establish every validation outcome.
+
+The Go race suite, release preflight, Vue type check and separate Debian container suite passed. The container suite used a simulated service manager. It covered all four install profiles, interrupted updates and rollback, signing and recovery-key rotation with fixtures, scheduled SQL backups into independent databases, and restore checks for PostgreSQL, MariaDB and Redis.
+
+The first AlmaLinux boot panicked before systemd because the temporary initramfs used an unsupported `switch_root` option and PID 1 exited. A separate lab run started host-key generation concurrently with the distro service. Removing the unsupported argument and letting systemd generate the keys resolved these harness failures.
+
+**The [earlier release hold](#v130-docker-hosting-checks) remains open.** No kernel faults were detected in the eight completed installation, upgrade and reboot runs. These guests used the same virtualization platform, and AlmaLinux lacked an enforcing SELinux policy. The lab did not exercise a live Docker engine inside these guests, bare-metal disaster recovery, multi-hour traffic, public ACME or the signed production distribution channel. No production server or customer SSH configuration was changed.
+
 ## v1.3.2 local systemd checks
 
 Isolated ARM64 guests booted distribution kernels under Apple Virtualization. Each guest used local source builds, including v1.3.1 at `314734b` for the upgrade baseline. The checks covered fresh installation, an in-place upgrade with an existing site and a second boot of both installed disks.
@@ -96,18 +120,18 @@ Adding PHP to a Minimal installation through **Settings → Services** uses the 
 
 On Ubuntu 26.04, verify that `php8.5-fpm` and `mariadb-server` have APT candidates. The PHP packages require the Ubuntu Universe repository. Check a fresh Standard install with `sudo systemctl is-active php8.5-fpm mariadb nginx deploycp deploycp-ingress` and `sudo deploycp verify-host`. In **Create Platform**, confirm PHP 8.5 is selectable. A PHP or WordPress platform still needs its own site content and database setup.
 
-To repeat the Ubuntu Docker check, build a trusted v1.3.2 archive for the Docker host architecture. For ARM64, run the following from the source root.
+To repeat the Ubuntu Docker check, build a trusted v1.4.0 archive for the Docker host architecture. For ARM64, run the following from the source root.
 
 ```bash
-VERSION=v1.3.2 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
-bash tests/ubuntu-php-docker.sh dist/deploycp-v1.3.2-linux-arm64.tar.gz
+VERSION=v1.4.0 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+bash tests/ubuntu-php-docker.sh dist/deploycp-v1.4.0-linux-arm64.tar.gz
 ```
 
 The image preparation downloads Ubuntu packages and WordPress. The fresh container has no network or host mounts and starts without PHP or MariaDB. APT uses the cached Ubuntu indexes and archives, so offline index refresh warnings are expected. Service management, socket activation and firewall commands are simulated. Nginx, PHP-FPM, MariaDB, WordPress and both panel processes run as real processes. This check does not validate boot under systemd or public HTTPS.
 
 The v1.2.4 trial checks PHP dropdown recovery, automatic library installation, background Go installation, managed Python, default switching, active default protection and removal. It also checks damaged archives, missing bundled npm, recovery of a broken default link and preservation of an independent system command with the same version. Ubuntu 26.04 ARM64 exercised PHP 8.5.4, Go 1.26.12 and 1.27.5, Python 3.14.4 and Node.js 22.24.0, 24.24.0 and 26.15.1 with bundled npm.
 
-Run `go mod download` then `bash tests/runtime-rpm-docker.sh` for the AlmaLinux 9 runtime catalog, signed DNF transactions, parallel Python and FPM socket checks. To also run the fresh custom PHP installation and exercise runtime management via the authenticated panel, run `bash tests/alma-php-docker.sh dist/deploycp-v1.3.2-linux-arm64.tar.gz` with the native architecture archive. This lab enables EPEL for Certbot and Fail2ban in its image. It verifies a new PHP site over HTTP through Nginx. The runtime Docker tests download pinned Node.js and Go archives and, for the extended SSH checks, the Python 3.13.18 archive during preparation unless `DEPLOYCP_RUNTIME_ARCHIVES` points to a directory containing the verified files. The simulations use real runtimes and a service manager stub. Verify systemd and enforcement policies separately on target VMs.
+Run `go mod download` then `bash tests/runtime-rpm-docker.sh` for the AlmaLinux 9 runtime catalog, signed DNF transactions, parallel Python and FPM socket checks. To also run the fresh custom PHP installation and exercise runtime management via the authenticated panel, run `bash tests/alma-php-docker.sh dist/deploycp-v1.4.0-linux-arm64.tar.gz` with the native architecture archive. This lab enables EPEL for Certbot and Fail2ban in its image. It verifies a new PHP site over HTTP through Nginx. The runtime Docker tests download pinned Node.js and Go archives and, for the extended SSH checks, the Python 3.13.18 archive during preparation unless `DEPLOYCP_RUNTIME_ARCHIVES` points to a directory containing the verified files. The simulations use real runtimes and a service manager stub. Verify systemd and enforcement policies separately on target VMs.
 
 The v1.2.1 and v1.2.2 ARM64 Docker runs on Ubuntu 26.04 selected PHP 8.5.4 and MariaDB 11.8.6. The panel provisioned a WordPress platform, and the test loaded Ubuntu's WordPress package into its document root. Nginx and the per-site FPM pool handled installation and a second request. Both requests returned the value stored in MariaDB, and a request for `wp-config.php` returned 403. A separate Minimal install added PHP 8.5 through the dashboard.
 

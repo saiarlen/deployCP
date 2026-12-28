@@ -12,17 +12,19 @@
 
 ---
 
-DeployCP v1.3 manages Linux sites, applications and services through a non-root web controller, a separate ingress executable and a socket-activated host worker. Each site has its own operating system account. Removing a platform retires its home directory for recovery.
+DeployCP v1.4 manages Linux sites, applications and services through a non-root web controller, a separate ingress executable and a socket-activated host worker. Each site has its own operating system account. Removing a platform retires its home directory for recovery.
+
+The [v1.4 panel guide](docs/panel-ui.md) covers search, appearance, operation feedback and upgrade checks.
 
 ## Quick Start
 
 New installations require a fresh Linux server with systemd. Managed v1.2 installations can upgrade through the signed release channel. For development builds use a disposable guest.
 
-1. Choose a published v1.3 tag that includes `deploycp-install.sh`. Use a new private directory and the trusted official release source. The installer includes the public key and verifies the archive before extraction. See the [installation guide](docs/install.html) and [trust and recovery instructions](docs/upgrade-recovery.md#release-verification).
+1. Choose a published v1.4 tag that includes `deploycp-install.sh`. Use a new private directory and the trusted official release source. The installer includes the public key and verifies the archive before extraction. See the [installation guide](docs/install.html) and [trust and recovery instructions](docs/upgrade-recovery.md#release-verification).
 2. Replace the example tag below with the intended release. Omit `--profile minimal` for Standard, which adds PHP and MariaDB. [Full and Custom](docs/production-readiness.md#installation-profiles) are also available.
 
    ```bash
-   tag=v1.3.2
+   tag=v1.4.0
    curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/saiarlen/deployCP/releases/download/$tag/deploycp-install.sh" -o deploycp-install.sh &&
    sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal
    sudo deploycp verify-host
@@ -64,11 +66,11 @@ The [Debian 12 ARM64 lab report](docs/v1.2-systemd-readiness.md) covers fresh in
 | **Port Info** | Admin-only managed runtime port availability plus per-service CPU, RAM, and disk visibility |
 | **Host Hardening** | Automatic firewall bootstrap, fail2ban, logrotate, backup cron, SSH-safe install flow |
 
-### Docker hosting in v1.3.2
+### Docker hosting in v1.4.0
 
 Fresh Full installations set up rootless Docker automatically. Select `docker` in Custom or use **Install Docker** in Settings → Services or the Docker creation form. Minimal, Standard and panel upgrades leave Docker unchanged. Create a Docker platform, upload a Compose project or Dockerfile, or select a public image. Under **Docker → Source and configuration**, select the project directory inside `htdocs`. DeployCP detects Compose files and Dockerfiles in subfolders. Review the validated snapshot before deployment. Configure per-service overrides and shared Compose variables under **Environment and storage**. The **Containers** list provides private PostgreSQL, MySQL and MariaDB tools and Redis diagnostics for supported images. The [Docker hosting guide](docs/docker-hosting.md) covers limits, health, project actions, backups and disaster recovery. Run trusted applications only.
 
-### SSH tunnels in v1.3.2
+### SSH tunnels in v1.4.0
 
 Administrators can enable [TCP forwarding for a single site login](docs/separated-panel.md#ssh-forwarding-permissions) in **SSH/FTP**. Forwarding is off by default. For private Docker access, choose [Localhost only](docs/docker-hosting.md#localhost-only-with-ssh) when adding a relay, then allow that destination for the site user. Existing public relays keep their access rules.
 
@@ -443,7 +445,7 @@ Run `bash tests/isolated-linux.sh` from the checkout with a local Docker engine 
 | ORM | [GORM](https://gorm.io) |
 | Database | SQLite |
 | Templates | [Jet](https://github.com/CloudyKit/jet) |
-| Frontend | Local Tailwind CSS, Lucide, Notyf, Chart.js, jQuery and lazy-loaded Monaco |
+| Frontend | Go/Jet forms, Vue 3, TypeScript, Vite, Tailwind CSS, Lucide, ECharts and Monaco, all served locally |
 
 Run `bash tools/frontend/build.sh` after template or dependency changes. It installs the versions pinned in `tools/frontend/package-lock.json` and regenerates `frontend/assets/vendor/`. Commit the manifests, build script and source files. Git ignores the generated directory.
 
@@ -462,7 +464,7 @@ Local builds require Go, Node.js with npm, Python 3 and the target C compiler. U
 
 ```bash
 # Build only Linux ARM64
-VERSION=v1.3.2 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+VERSION=v1.4.0 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
 
 # Build all three targets
 bash scripts/linux/build-release.sh

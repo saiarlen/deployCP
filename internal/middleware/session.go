@@ -48,6 +48,8 @@ func (m *SessionManager) SetUserID(c *fiber.Ctx, userID uint) error {
 	if err := sess.Regenerate(); err != nil {
 		return err
 	}
+	sess.Delete("issued_credential")
+	sess.Delete(SessionKeyFlash)
 	sess.Set(SessionKeyUserID, fmt.Sprintf("%d", userID))
 	if m.Registry == nil {
 		return sess.Save()
@@ -101,27 +103,4 @@ func (m *SessionManager) Clear(c *fiber.Ctx) error {
 		}
 	}
 	return sess.Destroy()
-}
-
-func (m *SessionManager) SetFlash(c *fiber.Ctx, message string) {
-	sess, err := m.Store.Get(c)
-	if err != nil {
-		return
-	}
-	sess.Set(SessionKeyFlash, message)
-	_ = sess.Save()
-}
-
-func (m *SessionManager) PullFlash(c *fiber.Ctx) string {
-	sess, err := m.Store.Get(c)
-	if err != nil {
-		return ""
-	}
-	v := fmt.Sprintf("%v", sess.Get(SessionKeyFlash))
-	if v == "<nil>" {
-		v = ""
-	}
-	sess.Delete(SessionKeyFlash)
-	_ = sess.Save()
-	return v
 }

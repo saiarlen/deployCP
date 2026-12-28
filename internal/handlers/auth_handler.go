@@ -45,11 +45,13 @@ func (h *AuthHandler) SetupPage(c *fiber.Ctx) error {
 	if theme == "" {
 		theme = "light"
 	}
+	notice, _ := h.base.Sessions.PullNotice(c)
 	return c.Render("auth_setup", fiber.Map{
+		"Notice":        notice,
 		"Title":         "Create Admin Account",
 		"TokenRequired": h.base.Config.Security.SetupTokenRequired,
 		"AppName":       h.base.Config.App.Name,
-		"Flash":         h.base.Sessions.PullFlash(c),
+		"Flash":         notice.Title,
 		"CSRFToken":     csrfTokenFromContext(c),
 		"Theme":         theme,
 		"AssetVersion":  assetVersion(),
@@ -65,10 +67,10 @@ func (h *AuthHandler) SetupCreate(c *fiber.Ctx) error {
 	username := strings.TrimSpace(c.FormValue("username"))
 	password := c.FormValue("password")
 	if err := h.auth.CreateInitialAdmin(name, email, username, password, c.FormValue("setup_token")); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/setup")
 	}
-	h.base.Sessions.SetFlash(c, "Admin account created. Sign in to continue.")
+	h.base.Sessions.Success(c, "Admin account created. Sign in to continue.")
 	return c.Redirect("/login")
 }
 
@@ -81,10 +83,12 @@ func (h *AuthHandler) LoginPage(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(503, "Cannot create the login challenge. Please try again.")
 	}
+	notice, _ := h.base.Sessions.PullNotice(c)
 	return c.Render("auth_login", fiber.Map{
+		"Notice":            notice,
 		"Title":             "Sign In",
 		"AppName":           h.base.Config.App.Name,
-		"Flash":             h.base.Sessions.PullFlash(c),
+		"Flash":             notice.Title,
 		"CSRFToken":         csrfTokenFromContext(c),
 		"Theme":             theme,
 		"AssetVersion":      assetVersion(),
@@ -145,7 +149,7 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 	u, err := h.auth.Authenticate(username, password, c.FormValue("verification_code"))
 	if err != nil {
 		h.auth.RecordLogin(nil, c.IP())
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/login")
 	}
 	if err := h.base.Sessions.SetUserID(c, u.ID); err != nil {
@@ -222,7 +226,7 @@ func (h *AuthHandler) RevokeSession(c *fiber.Ctx) error {
 	if err := h.auth.RevokeSessions(*uid, current, target, c.IP()); err != nil {
 		h.base.Sessions.SetFlash(c, "Could not revoke the selected session. Refresh and try again.")
 	} else {
-		h.base.Sessions.SetFlash(c, "Session access revoked")
+		h.base.Sessions.Success(c, "Session access revoked")
 	}
 	return c.Redirect("/profile")
 }
@@ -235,10 +239,10 @@ func (h *AuthHandler) ProfileUpdate(c *fiber.Ctx) error {
 	name := strings.TrimSpace(c.FormValue("name"))
 	email := strings.TrimSpace(c.FormValue("email"))
 	if err := h.auth.UpdateProfile(*uid, name, email); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/profile")
 	}
-	h.base.Sessions.SetFlash(c, "profile updated successfully")
+	h.base.Sessions.Success(c, "profile updated successfully")
 	return c.Redirect("/profile")
 }
 
@@ -259,7 +263,7 @@ func (h *AuthHandler) PasswordUpdate(c *fiber.Ctx) error {
 		return c.Redirect("/profile")
 	}
 	if err := h.auth.ChangePassword(*uid, current, next); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/profile")
 	}
 	_ = h.base.Sessions.Clear(c)
@@ -272,21 +276,36 @@ func (h *AuthHandler) ThemeUpdate(c *fiber.Ctx) error {
 		return c.Redirect("/login")
 	}
 	theme := strings.TrimSpace(c.FormValue("theme"))
-	if err := h.settings.SetUserTheme(*uid, theme, uid, c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, err.Error())
-		return c.Redirect(c.Get("Referer", "/"))
+	accent := strings.TrimSpace(c.FormValue("accent"))
+	var err error
+	if accent != "" {
+		err = h.settings.SetAccent(*uid, accent)
+	} else {
+		err = h.settings.SetUserTheme(*uid, theme, uid, c.IP())
 	}
-	h.setThemeCookie(c, theme)
-	return c.Redirect(c.Get("Referer", "/"))
+	if strings.Contains(c.Get("Accept"), "application/json") {
+		if err != nil {
+			return fiber.NewError(400, "Your appearance preference could not be saved.")
+		}
+		if accent == "" {
+			h.setThemeCookie(c, theme)
+		}
+		return c.JSON(fiber.Map{"ok": true})
+	}
+	if err != nil {
+		h.base.Sessions.Failure(c, err)
+	} else if accent == "" {
+		h.setThemeCookie(c, theme)
+	}
+	return c.Redirect("/profile")
 }
-
 func (h *AuthHandler) ThemeSwitch(c *fiber.Ctx) error {
 	theme := normalizeTheme(strings.TrimSpace(c.FormValue("theme")))
 	if theme == "" {
-		return c.Redirect(c.Get("Referer", "/login"))
+		return c.Redirect("/login")
 	}
 	h.setThemeCookie(c, theme)
-	return c.Redirect(c.Get("Referer", "/login"))
+	return c.Redirect("/login")
 }
 
 func (h *AuthHandler) setThemeCookie(c *fiber.Ctx, theme string) {

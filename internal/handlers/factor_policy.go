@@ -8,9 +8,10 @@ import (
 func (h *SettingsHandler) UpdateFactorPolicy(c *fiber.Ctx) error {
 	message := "Two-factor policy saved"
 	if err := h.service.SaveFactorPolicy(c.FormValue("policy"), currentUserID(c), c.IP()); err != nil {
-		message = err.Error()
+		h.base.Sessions.Failure(c, err)
+	} else {
+		h.base.Sessions.Success(c, message)
 	}
-	h.base.Sessions.SetFlash(c, message)
 	return c.Redirect("/settings?tab=security#sign-in-policy")
 }
 

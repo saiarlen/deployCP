@@ -35,7 +35,7 @@ if [[ $mode != ubuntu-reboot ]]; then
   (while sleep 15; do tail -1 /tmp/dcp-log |grep -viE 'token|secret|password' || true; done) &
   reporter=$!
   echo '# Existing operator setting' >>"$override"
-  export DEPLOYCP_VERSION=v1.3.2 DEPLOYCP_PROFILE=full
+  export DEPLOYCP_VERSION=v1.4.0 DEPLOYCP_PROFILE=full
   if [[ $mode == ubuntu-resume ]]; then
     # Simulate a failed profile load. The on-disk override must roll back.
     mkdir /lab/inject
@@ -64,12 +64,15 @@ if [[ $mode != ubuntu-reboot ]]; then
     cmp /tmp/original /var/lib/deploycp/db/setup-token
     echo 'PASS resumed Full install with original keys, settings and token'
   elif [[ $mode == ubuntu-upgrade ]]; then
-    # Real-world v1.2.1 workaround. The update must retain these lines
-    # without duplicates or changes to the existing certificate pair.
-    printf '%s\n' '/etc/deploycp/ftps/server.crt r,' '/etc/deploycp/ftps/server.key r,' >>"$override"
-    apparmor_parser -Tr /etc/apparmor.d/proftpd
-    (cd /lab/previous && DEPLOYCP_VERSION=v1.2.1 bash scripts/linux/install.sh) >/tmp/dcp-log 2>&1
-    [[ $(deploycp --version) == v1.2.1 ]]
+    prior=$(/lab/previous/deploycp --version)
+    [[ $prior == v1.3.2 || $prior == v1.2.1 ]]
+    if [[ $prior == v1.2.1 ]]; then
+      # Only the legacy installer needs the manual FTPS workaround.
+      printf '%s\n' '/etc/deploycp/ftps/server.crt r,' '/etc/deploycp/ftps/server.key r,' >>"$override"
+      apparmor_parser -Tr /etc/apparmor.d/proftpd
+    fi
+    (cd /lab/previous && DEPLOYCP_VERSION=$prior bash scripts/linux/install.sh) >/tmp/dcp-log 2>&1
+    [[ $(deploycp --version) == "$prior" ]]
     sha256sum /etc/deploycp/ftps/server.* >/tmp/preserve
     auth
     # Match the existing host's custom firewall before upgrading.
@@ -80,7 +83,8 @@ if [[ $mode != ubuntu-reboot ]]; then
     sha256sum -c /tmp/preserve
     page /profile
     ufw status | cmp - /tmp/prior-fw
-    echo 'PASS v1.2.1 upgrade with existing AppArmor workaround and login session'
+    echo "PASS $prior upgrade with existing FTPS keys, firewall and login session"
+    source /lab/vm/panel-ui.sh
   else
     bash scripts/linux/install.sh >/tmp/dcp-log 2>&1
   fi
@@ -108,7 +112,7 @@ if [[ $mode != ubuntu-reboot ]]; then
   echo 'PASS Fail2ban TCP 7722, uninterrupted SSH session and new login'
   kill "$reporter"
 fi
-[[ ! -e $pending && $(deploycp --version) == v1.3.2 ]]
+[[ ! -e $pending && $(deploycp --version) == v1.4.0 ]]
 grep -Fxq '# Existing operator setting' "$override"
 for file in /etc/deploycp/ftps/server.{crt,key} /var/lib/deploycp/registry/ftp.passwd; do
   [[ $(grep -Fxc "$file r," "$override") == 1 ]]
@@ -197,6 +201,7 @@ PY
   page /settings
   page /platforms
   echo 'PASS required HTTPS authenticator enrollment, recovery codes and restored panel navigation'
+  source /lab/vm/panel-ui.sh
   unlink /etc/nginx/conf.d/panel-test.conf
   systemctl reload nginx
 fi

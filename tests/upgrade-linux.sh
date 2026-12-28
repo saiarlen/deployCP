@@ -3,15 +3,21 @@
 # updater writes host paths. The service controller simulates systemd only.
 set -euo pipefail
 [[ -f /.dockerenv && "${DEPLOYCP_DISPOSABLE_TEST:-}" == 1 && $EUID == 0 && ! -e /usr/local/bin/deploycp ]] || exit 2
-# Start from a real v1.2 install. The harness provides isolated service
+# Use the supplied controller and its compiled UI when available. The harness provides service
 # identities and the test-only restart failure injection points.
+export DEPLOYCP_VERSION=v1.2.3
 if [[ -x ./prior-controller ]]; then
   if cmp -s ./prior-controller ./deploycp; then exit 1; fi
   prior_build=true
   mv ./deploycp ./candidate
   mv ./prior-controller ./deploycp
+  DEPLOYCP_VERSION=$(./deploycp --version)
+  if [[ -d prior-frontend ]]; then
+    mv frontend candidate-frontend
+    mv prior-frontend frontend
+    echo "Testing previous UI and controller $DEPLOYCP_VERSION"
+  fi
 fi
-export DEPLOYCP_VERSION=v1.2.3
 source tests/install-linux.sh minimal
 # The older host has neither of the new policies. Install them only on commit.
 mv /etc/cron.d/deploycp-catalog /tmp/fresh-catalog-schedule
@@ -19,9 +25,13 @@ mv /etc/logrotate.d/deploycp-site-logs /tmp/fresh-site-log-policy
 cp /etc/logrotate.d/deploycp /tmp/original-log-policy
 if [[ -x "$release/candidate" ]]; then
   mv "$release/candidate" "$release/deploycp"
+  if [[ -d "$release/candidate-frontend" ]]; then
+    mv "$release/frontend" /tmp/previous-frontend
+    mv "$release/candidate-frontend" "$release/frontend"
+  fi
   echo "Testing upgrade between different controller builds"
 fi
-export DEPLOYCP_VERSION=v1.3.2
+export DEPLOYCP_VERSION=v1.4.0
 sqlite3() { command sqlite3 -cmd '.timeout 10000' "$@"; }
 scratch=$(mktemp -d)
 old_tree=$(stat -c '%d:%i' "$CORE_DIR")
@@ -171,7 +181,12 @@ else
   page /profile
 fi
 cmp "$CORE_DIR/bin/deploycp" /usr/local/libexec/deploycp-transfer
-grep -qx APP_VERSION=v1.3.2 "$ENV_FILE"
+grep -qx APP_VERSION=v1.4.0 "$ENV_FILE"
+for file in vendor/panel.js vendor/panel.css platform.js files.js logs.js; do
+  curl -fsS "http://127.0.0.1:2024/assets/$file" | cmp - "$release/frontend/assets/$file"
+done
+[[ ! -e "$CORE_DIR/frontend/assets/vendor/jquery.min.js" ]]
+echo 'PASS updated panel assets, old jQuery bundle absent'
 for action in prepare-update bootstrap-host verify-host; do
   if "$release/deploycp" "$action" >/tmp/unpacked-maintenance 2>&1; then exit 1; fi
   grep -Fq 'use the installed /opt/deploycp/bin/deploycp' /tmp/unpacked-maintenance
