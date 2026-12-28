@@ -2,6 +2,29 @@
 
 See the [v1.2 systemd and recovery report](v1.2-systemd-readiness.md) for the fresh systemd installation. Earlier phases and measurements below are historical v1 results.
 
+## v1.3.2 local systemd checks
+
+Isolated ARM64 guests booted distribution kernels under Apple Virtualization. Each guest used local source builds, including v1.3.1 at `314734b` for the upgrade baseline. The checks covered fresh installation, an in-place upgrade with an existing site and a second boot of both installed disks.
+
+| Guest | Installed components | Fresh | Upgrade | Second boot |
+| --- | --- | --- | --- | --- |
+| Ubuntu 26.04.1, kernel 7.0.0-56-generic, systemd 259 | Custom with PHP 8.5, MariaDB, PostgreSQL, Redis, FTP and Varnish | Pass | Pass | Both passed |
+| AlmaLinux 9.9, kernel 5.14.0-741.38.1.el9_9, systemd 252 | Standard with PHP 8.0 and MariaDB | Pass | Pass | Both passed |
+
+- Existing admin SSH sessions and new logins on port 7722 worked during installation and upgrade. A separate client on a private network repeated these checks through the firewall during each extended upgrade run. Both guests accepted new logins after reboot.
+- Ubuntu exercised UFW rule creation, editing, disabling, enabling, removal and protected ports. AlmaLinux retained its firewalld SSH opening. The panel's rule editor requires UFW. Repairing a deliberately stale Fail2ban SSH jail restored the effective port to 7722 on both guests.
+- The upgrade retained the panel session, site files, firewall configuration and existing IP block. Both guests switched the site to allowlist mode. Migration 9 adds the previously missing column on v1.3.1 databases.
+- A restricted site user could query MariaDB through an explicitly allowed SSH tunnel. Unlisted destinations stayed blocked. Revoking the grant or deleting the database prevented new connections. Database administration used the local MariaDB socket on each distribution.
+- Both extended upgrades created and verified server backup archives. File restoration preserved the site access policy. Each guest served a 256-request HTTP burst and retained a relay listener across a worker failure under systemd.
+
+A subsequent runtime check used the Linux controller and host helpers in separate Ubuntu 26.04 and AlmaLinux 9.9 guests with real systemd and Nginx. Go, Node.js, Python and Binary / Other responded through Nginx with direct access blocked from an isolated IPv4 and IPv6 client before and after reboot. A separate listener confirmed both client routes worked. The tests covered a custom port variable, port edits, rollback on mismatch, rejection of a different service under the same UID, outbound HTTP and refusal to start when the guard targeted the wrong cgroup. The first AlmaLinux test initramfs omitted coreutils and failed before systemd started. Rebuilding the test initramfs resolved that boot error.
+
+A restart regression test on Ubuntu reproduced an app being reported as active on port 4545 when the assigned port was 3009. With the startup check in place, both distributions rejected the mismatch and recovered on the correct port. Each passed 40 guarded Python restarts with the failure counter reset between iterations, automatic recovery after a simulated crash and protection of port 7722 before the pending SSH change took effect. On the subsequent boot, an established SSH connection on port 7722 stayed usable through the induced app failures, and a new login worked afterward. The Go suite included a loopback HTTP redirect test.
+
+The separate offline Debian container suite passed all four installation profiles, Nginx IP policy and rollback checks, interrupted updates, signature and key rotation tests, encrypted recovery, scheduled SQL backup and restore into independent databases, and Redis recovery. The source release checks also passed.
+
+These checks did not reproduce the earlier kernel faults. The hold below remains open. The guests used direct kernel boot, AlmaLinux lacked enforcing SELinux, and the VM runs did not exercise a live Docker engine, full server restoration, public ACME or sustained load. Repeat the affected workloads on representative hosts before clearing the hold.
+
 ## v1.3.0 Docker hosting checks
 
 **Release hold.** ARM64 Linux guests on Apple Virtualization experienced kernel faults during server backup and reboot checks. Ubuntu 26.04 (7.0.0-56-generic) reported a paging fault during a backup and a separate panic involving systemd during a post-boot setup retry. AlmaLinux 9.9 (5.14.0-741.38.1.el9_9) panicked in the SELinux kernel code during Docker startup. The affected AlmaLinux disk subsequently reported ext4 inode checksum errors and was retired. These observations do not establish a cause. A successful retry is insufficient to clear this risk.
@@ -73,18 +96,18 @@ Adding PHP to a Minimal installation through **Settings → Services** uses the 
 
 On Ubuntu 26.04, verify that `php8.5-fpm` and `mariadb-server` have APT candidates. The PHP packages require the Ubuntu Universe repository. Check a fresh Standard install with `sudo systemctl is-active php8.5-fpm mariadb nginx deploycp deploycp-ingress` and `sudo deploycp verify-host`. In **Create Platform**, confirm PHP 8.5 is selectable. A PHP or WordPress platform still needs its own site content and database setup.
 
-To repeat the Ubuntu Docker check, build a trusted v1.3.1 archive for the Docker host architecture. For ARM64, run the following from the source root.
+To repeat the Ubuntu Docker check, build a trusted v1.3.2 archive for the Docker host architecture. For ARM64, run the following from the source root.
 
 ```bash
-VERSION=v1.3.1 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
-bash tests/ubuntu-php-docker.sh dist/deploycp-v1.3.1-linux-arm64.tar.gz
+VERSION=v1.3.2 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+bash tests/ubuntu-php-docker.sh dist/deploycp-v1.3.2-linux-arm64.tar.gz
 ```
 
 The image preparation downloads Ubuntu packages and WordPress. The fresh container has no network or host mounts and starts without PHP or MariaDB. APT uses the cached Ubuntu indexes and archives, so offline index refresh warnings are expected. Service management, socket activation and firewall commands are simulated. Nginx, PHP-FPM, MariaDB, WordPress and both panel processes run as real processes. This check does not validate boot under systemd or public HTTPS.
 
 The v1.2.4 trial checks PHP dropdown recovery, automatic library installation, background Go installation, managed Python, default switching, active default protection and removal. It also checks damaged archives, missing bundled npm, recovery of a broken default link and preservation of an independent system command with the same version. Ubuntu 26.04 ARM64 exercised PHP 8.5.4, Go 1.26.12 and 1.27.5, Python 3.14.4 and Node.js 22.24.0, 24.24.0 and 26.15.1 with bundled npm.
 
-Run `go mod download` then `bash tests/runtime-rpm-docker.sh` for the AlmaLinux 9 runtime catalog, signed DNF transactions, parallel Python and FPM socket checks. To also run the fresh custom PHP installation and exercise runtime management via the authenticated panel, run `bash tests/alma-php-docker.sh dist/deploycp-v1.3.1-linux-arm64.tar.gz` with the native architecture archive. This lab enables EPEL for Certbot and Fail2ban in its image. It verifies a new PHP site over HTTP through Nginx. The runtime Docker tests download pinned Node.js and Go archives and, for the extended SSH checks, the Python 3.13.18 archive during preparation unless `DEPLOYCP_RUNTIME_ARCHIVES` points to a directory containing the verified files. The simulations use real runtimes and a service manager stub. Verify systemd and enforcement policies separately on target VMs.
+Run `go mod download` then `bash tests/runtime-rpm-docker.sh` for the AlmaLinux 9 runtime catalog, signed DNF transactions, parallel Python and FPM socket checks. To also run the fresh custom PHP installation and exercise runtime management via the authenticated panel, run `bash tests/alma-php-docker.sh dist/deploycp-v1.3.2-linux-arm64.tar.gz` with the native architecture archive. This lab enables EPEL for Certbot and Fail2ban in its image. It verifies a new PHP site over HTTP through Nginx. The runtime Docker tests download pinned Node.js and Go archives and, for the extended SSH checks, the Python 3.13.18 archive during preparation unless `DEPLOYCP_RUNTIME_ARCHIVES` points to a directory containing the verified files. The simulations use real runtimes and a service manager stub. Verify systemd and enforcement policies separately on target VMs.
 
 The v1.2.1 and v1.2.2 ARM64 Docker runs on Ubuntu 26.04 selected PHP 8.5.4 and MariaDB 11.8.6. The panel provisioned a WordPress platform, and the test loaded Ubuntu's WordPress package into its document root. Nginx and the per-site FPM pool handled installation and a second request. Both requests returned the value stored in MariaDB, and a request for `wp-config.php` returned 403. A separate Minimal install added PHP 8.5 through the dashboard.
 

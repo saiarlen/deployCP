@@ -938,6 +938,14 @@ func cpuQuotaFromForm(c *fiber.Ctx) (*int, error) {
 	return &n, nil
 }
 
+func runtimePortVariable(c *fiber.Ctx) *string {
+	if !submittedField(c, "port_env") {
+		return nil
+	}
+	name := strings.TrimSpace(c.FormValue("port_env"))
+	return &name
+}
+
 func (h *AppHandler) ManageUpdateRuntime(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
@@ -1005,7 +1013,7 @@ func (h *AppHandler) ManageUpdateRuntime(c *fiber.Ctx) error {
 			execMode = app.ExecMode
 		}
 	}
-	if err := h.service.UpdateRuntimeSettings(c.Context(), id, processManager, workers, workerClass, maxMemory, quota, timeout, execMode, restartPolicy, healthPath, port, runtimeVersion, runtimeApply, currentUserID(c), c.IP()); err != nil {
+	if err := h.service.UpdateRuntimeSettings(c.Context(), id, processManager, workers, workerClass, maxMemory, quota, timeout, execMode, restartPolicy, healthPath, port, runtimeVersion, runtimeApply, runtimePortVariable(c), currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 	} else if runtimeApply == "reset" {
 		h.base.Sessions.SetFlash(c, "Runtime reset with latest settings")

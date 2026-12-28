@@ -120,3 +120,18 @@ func TestAddSSHDPorts(t *testing.T) {
 		}
 	}
 }
+
+func TestSingleHostFirewallUpgrade(t *testing.T) {
+	old := models.PanelFirewallRule{Protocol: "tcp", Port: "18443", Source: "192.0.2.1/32", Action: "allow", Enabled: true}
+	next := old
+	next.Source = "192.0.2.1"
+	if !sameFirewallHostEffect(&old, &next) || workerRule(old) != workerRule(next) || managedRuleError(old) != nil {
+		t.Fatal("legacy single-host rule did not match UFW")
+	}
+	for _, invalid := range []string{"192.0.2.1/24", "::ffff:192.0.2.1/32", "192.0.2.1/32/32"} {
+		old.Source = invalid
+		if managedRuleError(old) == nil || sameFirewallHostEffect(&old, &next) {
+			t.Fatal("invalid equivalent source", invalid)
+		}
+	}
+}

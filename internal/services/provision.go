@@ -92,11 +92,13 @@ func (s *WebsiteService) runProvision(ctx context.Context, in WebsiteInput, user
 	return site, generated, nil
 }
 
-func (s *AppService) attach(ctx context.Context, app *models.GoApp, env map[string]string, actor *uint, ip string) (*models.GoApp, error) {
-	return jobs.Value(ctx, "app.attach", func(ctx context.Context) (*models.GoApp, error) { return s.runAttach(ctx, app, env, actor, ip) })
+func (s *AppService) attach(ctx context.Context, app *models.GoApp, env map[string]string, portEnv *string, actor *uint, ip string) (*models.GoApp, error) {
+	return jobs.Value(ctx, "app.attach", func(ctx context.Context) (*models.GoApp, error) {
+		return s.runAttach(ctx, app, env, portEnv, actor, ip)
+	})
 }
 
-func (s *AppService) runAttach(ctx context.Context, app *models.GoApp, env map[string]string, actor *uint, ip string) (*models.GoApp, error) {
+func (s *AppService) runAttach(ctx context.Context, app *models.GoApp, env map[string]string, portEnv *string, actor *uint, ip string) (*models.GoApp, error) {
 	if app.WebsiteID == nil || app.Host != "127.0.0.1" || !app.Enabled {
 		return nil, fmt.Errorf("use a linked systemd runtime on loopback")
 	}
@@ -117,7 +119,7 @@ func (s *AppService) runAttach(ctx context.Context, app *models.GoApp, env map[s
 		entry = app.BinaryPath
 	}
 	entry = strings.TrimPrefix(entry, app.WorkingDirectory+"/")
-	op := &hostops.Runtime{WorkDir: suffix, SiteRef: ref, Kind: app.Runtime, Version: site.ShellRuntimeVersion, Entry: entry, Args: app.StartArgs, Port: app.Port, CPU: app.CPUQuota, Memory: app.MaxMemory, Restart: app.RestartPolicy, Vars: runtimeVariables(env)}
+	op := &hostops.Runtime{PortEnv: portEnv, WorkDir: suffix, SiteRef: ref, Kind: app.Runtime, Version: site.ShellRuntimeVersion, Entry: entry, Args: app.StartArgs, Port: app.Port, CPU: app.CPUQuota, Memory: app.MaxMemory, Restart: app.RestartPolicy, Vars: runtimeVariables(env)}
 	if err = prepareManagedRuntime(ctx, app, op); err != nil {
 		return nil, err
 	}
@@ -129,8 +131,7 @@ func (s *AppService) runAttach(ctx context.Context, app *models.GoApp, env map[s
 	env["RUNTIME_VERSION"] = site.ShellRuntimeVersion
 	env["HOST"], env["PORT"] = app.Host, fmt.Sprint(app.Port)
 	err = s.repo.AttachAt(site, app, env, func() error {
-		_, err := hostops.Call(ctx, hostops.Request{Operation: "site-runtime", Runtime: op}, nil)
-		return err
+		return applyManagedRuntime(ctx, "site-runtime", op)
 	})
 	if err != nil {
 		return nil, err
@@ -150,11 +151,22 @@ func runtimeSubdir(root, work string) (string, error) {
 	return rel, nil
 }
 
+func applyManagedRuntime(ctx context.Context, operation string, op *hostops.Runtime) error {
+	message, err := hostops.Call(ctx, hostops.Request{Operation: operation, Runtime: op}, nil)
+	if err != nil && message != "" {
+		return fmt.Errorf("%s", message)
+	}
+	return err
+}
+
 func validRuntimePort(port int) bool { return port >= 1024 && port <= 65535 }
 
 // Both create and edit derive the command from the registry's interpreter and
 // the selected manager. Never forward environment secrets to package installers.
 func prepareManagedRuntime(ctx context.Context, app *models.GoApp, op *hostops.Runtime) error {
+	if !op.ValidEnvironment() {
+		return fmt.Errorf("Check runtime variables. The optional port variable must be a unique environment name such as APP_PORT.")
+	}
 	if !validRuntimePort(op.Port) {
 		return fmt.Errorf("use a runtime port from 1024 to 65535")
 	}

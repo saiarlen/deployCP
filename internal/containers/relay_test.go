@@ -99,7 +99,7 @@ func TestRelayLoopback(t *testing.T) {
 		ln := listen()
 		relay := Relay{Sources: []string{"192.0.2.10"}}
 		if allowed {
-			relay.Sources = []string{"127.0.0.1"}
+			relay = Relay{Local: true}
 		}
 		go serveRelay(ln, relay, func() (net.Conn, error) {
 			calls.Add(1)

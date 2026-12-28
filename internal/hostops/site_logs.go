@@ -212,6 +212,7 @@ func siteLogTail(f io.ReaderAt, size int64, lines int) (string, error) {
 
 // RuntimeInfo deliberately omits environment variables, arguments and credentials.
 type RuntimeInfo struct {
+	PortEnv                                          string
 	UnitVerified, TLS                                bool
 	PendingTLS, TLSNames                             []string
 	Kind, Version, Manager, PythonEnv, WorkDir, Mode string
@@ -231,6 +232,7 @@ func (s siteRecord) runtimeInfo() (RuntimeInfo, error) {
 		if a.SiteRef != s.SiteRef || a.validate("site-runtime") != nil {
 			return RuntimeInfo{}, denied
 		}
+		info.PortEnv = a.portEnv()
 		info.PythonEnv = s.pythonEnvironment()
 		info.WorkDir = a.workPath()
 		info.Manager = a.Manager

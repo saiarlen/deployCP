@@ -50,6 +50,11 @@ func (r Retire) apply(ctx context.Context, op string) response {
 		if op == "runtime-detach" && s.Runtime == nil {
 			return denied
 		}
+		if err := revokeForwards(ctx, func(g ForwardRequest, t ForwardTarget) bool {
+			return g.SiteRef == s.SiteRef && (op == "site-delete" || t.Kind == "runtime")
+		}); err != nil {
+			return err
+		}
 		if s.Kind == "docker" && op == "site-delete" {
 			if err := changeSiteRelays(ctx, s.SiteRef, true, ""); err != nil {
 				return err

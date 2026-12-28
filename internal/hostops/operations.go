@@ -61,6 +61,9 @@ type Request struct {
 	Profile    string
 	Components string
 	Cron       *CronJob `json:",omitempty"`
+
+	PreviousFirewall *FirewallRule   `json:",omitempty"`
+	Forward          *ForwardRequest `json:",omitempty"`
 }
 
 var service = regexp.MustCompile("^(nginx|mariadb|mysql|mysqld|postgresql|redis-server|redis|(deploycp-)?php[0-9]{1,2}[.][0-9]{1,2}-fpm|php-fpm|varnish|proftpd|fail2ban|cron|crond)$")
@@ -168,6 +171,12 @@ func (r Request) validate() error {
 		}
 		return r.Rule.validate(r.Operation)
 	}
+	if r.Forward != nil {
+		if r != (Request{Operation: r.Operation, Forward: r.Forward}) {
+			return denied
+		}
+		return r.Forward.validate(r.Operation)
+	}
 	if r.SSH != nil {
 		if r != (Request{Operation: r.Operation, SSH: r.SSH}) {
 			return denied
@@ -263,6 +272,14 @@ func (r Request) validate() error {
 			return denied
 		}
 		return r.Redis.validate(r.Operation)
+	}
+	if r.PreviousFirewall != nil || r.Operation == "ufw-replace" {
+		if r.Operation != "ufw-replace" || r.Firewall == nil || r.PreviousFirewall == nil ||
+			r != (Request{Operation: r.Operation, Firewall: r.Firewall, PreviousFirewall: r.PreviousFirewall}) ||
+			r.PreviousFirewall.validate("ufw-delete") != nil || *r.PreviousFirewall == *r.Firewall {
+			return denied
+		}
+		return r.Firewall.validate("ufw-add")
 	}
 	if r.Firewall != nil {
 		if r != (Request{Operation: r.Operation, Firewall: r.Firewall}) {
@@ -416,6 +433,9 @@ func execute(r Request, lock *os.File) response {
 		return response{Failed: r.DB.apply(ctx, r.Operation) != nil}
 	}
 	if r.Firewall != nil {
+		if r.Operation == "ufw-replace" {
+			return r.Firewall.change(ctx, r.Operation, r.PreviousFirewall)
+		}
 		return r.Firewall.apply(ctx, r.Operation)
 	}
 	if r.Redis != nil {
@@ -478,6 +498,9 @@ func execute(r Request, lock *os.File) response {
 	}
 	if r.SSH != nil {
 		return r.SSH.apply(ctx, r.Operation)
+	}
+	if r.Forward != nil {
+		return r.Forward.apply(ctx, r.Operation)
 	}
 	if r.Rule != nil {
 		return r.Rule.apply(ctx, r.Operation)

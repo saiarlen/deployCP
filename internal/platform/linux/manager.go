@@ -559,6 +559,9 @@ func (u *userManager) ensureSSHPasswordAccess(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := hostops.VerifyForwardingFiles(); err != nil {
+		return fmt.Errorf("check managed SSH accounts and files in /etc/ssh/deploycp-forwarding.d before reloading SSH: %w", err)
+	}
 	mainConfig, err := os.ReadFile(sshdMainConfig)
 	if err != nil {
 		return err
@@ -652,7 +655,8 @@ func managedSSHDConfig(shellPath string) (string, error) {
 	if !filepath.IsAbs(cleanShellPath) || strings.ContainsAny(cleanShellPath, " \t\r\n") {
 		return "", fmt.Errorf("restricted shell path must be an absolute path without whitespace: %s", shellPath)
 	}
-	return fmt.Sprintf(`Match Group %s
+	return fmt.Sprintf(`Include /etc/ssh/deploycp-forwarding.d/*.conf
+Match Group %s
 	PasswordAuthentication yes
 	KbdInteractiveAuthentication yes
 	DisableForwarding yes

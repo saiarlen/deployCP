@@ -66,7 +66,7 @@ Use a separate empty LAB directory, Apple Silicon, Docker, Swift, Python 3, zstd
 ```sh
 export LAB=$(mktemp -d /private/tmp/deploycp-ubuntu.XXXXXXXX)
 bash tests/vm/prepare.sh ubuntu
-bash tests/vm/bundle.sh dist/deploycp-v1.3.1-linux-arm64.tar.gz
+bash tests/vm/bundle.sh dist/deploycp-v1.3.2-linux-arm64.tar.gz
 bash tests/vm/run.sh fresh ubuntu-full 4
 bash tests/vm/run.sh interrupted ubuntu-resume 4
 REBOOT_FROM=interrupted bash tests/vm/run.sh restarted ubuntu-reboot 4

@@ -69,7 +69,11 @@ func TestManagedSSHDConfigForcesEverySiteUserRequestThroughDispatcher(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.HasPrefix(config, "Include /etc/ssh/deploycp-forwarding.d/*.conf\nMatch Group deploycp-site-users\n") {
+		t.Fatal("per-user exceptions must precede the group defaults")
+	}
 	for _, want := range []string{
+		"DisableForwarding yes",
 		"Match Group deploycp-site-users",
 		"PasswordAuthentication yes",
 		"ForceCommand /usr/local/bin/deploycp-rshell",

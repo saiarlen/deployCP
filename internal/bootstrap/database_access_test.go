@@ -92,7 +92,7 @@ func testPanelSecurity(t *testing.T, initial, csrfEnabled bool) *Application {
 	return app
 }
 
-func panelRequests(t *testing.T, app *Application) (func(uint) *http.Cookie, func(*http.Cookie, string, string, string, int) string) {
+func panelRequests(t *testing.T, app *Application, clientIP ...string) (func(uint) *http.Cookie, func(*http.Cookie, string, string, string, int) string) {
 	t.Helper()
 	cfg := app.Config
 	// Use a separate in-process test app to issue fixture sessions through
@@ -120,6 +120,9 @@ func panelRequests(t *testing.T, app *Application) (func(uint) *http.Cookie, fun
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(form))
 		req.AddCookie(who)
+		if len(clientIP) > 0 {
+			req.Header.Set("X-Real-IP", clientIP[0])
+		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Accept", "application/json")
 		resp, err := app.Fiber.Test(req, 20000)
@@ -401,6 +404,11 @@ func TestManagedVhostAndJobHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	request(issue(2), "GET", "/settings/jobs", "", 403)
+	path := fmt.Sprintf("/websites/%d/manage/site-user/42/forwarding", site.ID)
+	for _, method := range []string{"GET", "POST"} {
+		request(issue(2), method, path, "", 403)
+		request(admin, method, path, "", 404)
+	}
 }
 
 func TestSaveAndDeployJob(t *testing.T) {
@@ -749,13 +757,22 @@ func TestSettingsFirewallEdits(t *testing.T) {
 		t.Fatal("missing draft", err)
 	}
 	path := fmt.Sprintf("/%d", rules[0].ID)
+	post("", draft)
+	post("", strings.Replace(strings.Replace(draft, "18443", "18445", 1), "notactive", "active", 1)+"&adopt=yes")
+	if rows, e := app.Repos.Firewalls.List(); e != nil || len(rows) != 1 {
+		t.Fatal("duplicate or failed adoption created an extra rule", e)
+	}
+	post(path, "toggle=enable")
+	post(path, "toggle=disable")
+	post(path, strings.Replace(draft, "changed", "stale", 1)+"&revision=1")
+	post(path+"/delete", "revision=1")
 	post(path, strings.Replace(draft, "notactive", "active", 1))
 	post(path, strings.Replace(draft, "changed", "18443%2Ftcp", 1)+"&description=Detected+from+host+UFW")
 	saved, err := app.Repos.Firewalls.Find(rules[0].ID)
 	if err != nil || saved.Enabled || saved.Name != "changed" {
 		t.Fatal("failed activation or reserved name changed draft", err)
 	}
-	post(path, strings.Replace(draft, "changed", "edited", 1))
+	post(path, strings.Replace(draft, "changed", "edited", 1)+fmt.Sprintf("&revision=%d", saved.UpdatedAt.UnixNano()))
 	saved, err = app.Repos.Firewalls.Find(rules[0].ID)
 	if err != nil || saved.Enabled || saved.Name != "edited" || saved.CreatedAt.IsZero() {
 		t.Fatal("draft edit failed", err)
@@ -819,8 +836,10 @@ func TestSettingsRollback(t *testing.T) {
 }
 
 func TestOfflineHostingViews(t *testing.T) {
+	// Fiber's in-memory transport uses 0.0.0.0 as the proxy peer.
+	t.Setenv("PANEL_TRUSTED_PROXIES", "0.0.0.0")
 	app := testPanelSecurity(t, false, true)
-	issue, request := panelRequests(t, app)
+	issue, request := panelRequests(t, app, "2001:db8:1234:5678:abcd:1234:5678:abcd")
 	cookie := issue(1)
 	app.Config.App.Separated = true
 	site := models.Website{Name: "studio.test", Type: "static", RootPath: "/home/deploycp-sites/studio.test/htdocs", Enabled: true, Domains: []models.WebsiteDomain{{Domain: "studio.test", Primary: true}, {Domain: "www.studio.test"}}}
@@ -838,6 +857,7 @@ func TestOfflineHostingViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, record := range []any{
+		&models.SiteUser{Username: "studio_dev", HomeDirectory: owner.HomeDirectory, Shell: "/usr/local/bin/deploycp-rshell", WebsiteID: &site.ID, RestrictedPolicy: "managed-ssh", SSHEnabled: true, IsActive: true},
 		&models.PlatformHealthCheck{WebsiteID: site.ID, Status: "warning", ServiceStatus: "unknown", SSLStatus: "unknown", DiskUsedPct: -1, Message: "HTTP check unavailable", CheckedAt: time.Now()},
 		&models.VarnishConfig{WebsiteID: site.ID, Enabled: true},
 		&models.SSLCertificate{Domain: site.Name, Issuer: "Imported", Status: "active"},
@@ -884,6 +904,9 @@ func TestOfflineHostingViews(t *testing.T) {
 			t.Fatal(err)
 		}
 		if kind == "node" {
+			if e := app.Repos.IPBlocks.Create(&models.IPBlock{WebsiteID: linked.ID, IP: "192.0.2.6"}); e != nil {
+				t.Fatal(e)
+			}
 			if e := app.Repos.DeployConfigs.ReplaceKey(linked.ID, "", "fixture-public", "fixture-encrypted"); e != nil {
 				t.Fatal(e)
 			}

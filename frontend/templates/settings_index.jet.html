@@ -11,7 +11,7 @@
         <span class="badge badge-ok">Running: {{ RunningCount }}</span>
         {{ end }}
         <span class="badge badge-neutral">Users: {{ len(Users) }}</span>
-        <span class="badge badge-neutral">Rules: {{ len(FirewallRules) }}</span>
+        <span class="badge badge-neutral">Saved rules: {{ len(FirewallRules) }}</span>
       </div>
     </div>
   </div>
@@ -894,182 +894,208 @@
   </div>
 
   <div id="panel-firewall" class="settings-panel {{ if ActiveTab == "firewall" }}settings-panel-active{{ end }}">
-    {{ if SSHProtectionAvailable }}
-    <section class="surface p-5 sm:p-6 mb-5 flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h2 class="text-lg font-semibold">SSH protection</h2>
-        <p class="text-sm opacity-70 mt-1">Sync Fail2ban after changing SSH ports on the server. SSH and firewall rules stay unchanged.</p>
-      </div>
-      <form method="post" action="/settings/firewall/ssh-protection">
-        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-        <button type="submit" class="btn"><i data-lucide="refresh-cw"></i> Sync SSH ports</button>
-      </form>
-    </section>
-    {{ end }}
-    <section class="surface p-5 sm:p-6 mb-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="text-lg font-semibold">Add Firewall Rule</h2>
-          <p class="text-sm opacity-70 mt-1">{{ if HostManaged }}Use one TCP or UDP port from 1024 to 65535 and a specific IPv4 address or network. SSH ports, port 2024 and active TCP listeners are protected.{{ else }}Manage Linux firewall rules directly from DeployCP.{{ end }}</p>
+    <section class="surface fw-panel" data-ssh-ports="{{ FirewallSSHPorts }}">
+      <div class="fw-toolbar">
+        <div class="fw-actions">
+          <h2 class="text-lg font-semibold">Firewall rules</h2>
+          {{ if FirewallUnavailable }}<span class="badge badge-danger" role="alert">Firewall status unavailable</span>
+          {{ else if FirewallBackend }}<span class="badge {{ if FirewallHostActive }}badge-ok{{ else }}badge-neutral{{ end }}">{{ FirewallBackend }} {{ if FirewallHostActive }}active{{ else }}inactive{{ end }}</span>{{ end }}
         </div>
-        <div class="flex flex-wrap gap-2">
-          {{ if FirewallUnavailable }}
-          <span class="badge badge-danger" role="alert">Firewall status unavailable</span>
-          {{ else }}
-          {{ if FirewallBackend }}
-          <span class="badge badge-neutral">{{ FirewallBackend }}</span>
-          {{ else }}
-          <span class="badge badge-neutral">no backend detected</span>
-          {{ end }}
-          <span class="badge {{ if FirewallHostActive }}badge-ok{{ else }}badge-danger{{ end }}">{{ if FirewallHostActive }}active{{ else }}inactive{{ end }}</span>
+        <div class="fw-actions">
+          <a class="btn" href="/settings?tab=firewall"><i data-lucide="refresh-cw"></i>Refresh</a>
+          {{ if !HostManaged || !FirewallUnavailable }}
+          <button type="button" class="btn btn-primary" data-fw-show aria-expanded="false" aria-controls="fw-create"><i data-lucide="plus"></i>Add rule</button>
           {{ end }}
         </div>
       </div>
+      {{ if SSHProtectionAvailable }}
+      <div class="fw-protection">
+        <div><i data-lucide="shield-check"></i><strong>SSH protection</strong>
+          {{ if FirewallSSHPorts }}TCP {{ FirewallSSHPorts }}{{ else }}Ports unverified{{ end }}
+        </div>
+        <form method="post" action="/settings/firewall/ssh-protection">
+          <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+          <span>Sync Fail2ban only</span>
+          <button type="submit" class="btn">Sync SSH ports</button>
+        </form>
+      </div>
+      {{ end }}
       {{ if HostManaged && FirewallUnavailable }}
-      <p class="text-sm mt-4" role="alert">DeployCP requires UFW to manage rules. Check that UFW is installed and accessible.</p>
-      {{ else }}
-      {{ if HostManaged && !FirewallHostActive }}<p class="text-sm mt-4">UFW is inactive. Saving a rule does not enable the firewall.</p>{{ end }}
-      <form action="/settings/firewall" method="post" class="grid gap-4 md:grid-cols-2 mt-4">
-        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-        <label class="block text-sm font-medium">Rule Name *
-          <input class="field mt-2" name="name" required>
-        </label>
-        <label class="block text-sm font-medium">Protocol *
-          <select class="field mt-2" name="protocol" required>
-            <option value="tcp">tcp</option>
-            <option value="udp">udp</option>
-            {{ if !HostManaged }}
-            <option value="icmp">icmp</option>
-            <option value="any">any</option>
-            {{ end }}
-          </select>
-        </label>
-        <label class="block text-sm font-medium">Port *
-          <input class="field mt-2" name="port" {{ if HostManaged }}type="number" min="1024" max="65535" placeholder="8443"{{ else }}placeholder="80 or 8000-8100 or any"{{ end }} required>
-        </label>
-        <label class="block text-sm font-medium">Source *
-          <input class="field mt-2" name="source" {{ if HostManaged }}placeholder="192.0.2.10 or 192.0.2.0/24"{{ else }}value="0.0.0.0/0"{{ end }} required>
-        </label>
-        <label class="block text-sm font-medium">Action *
-          <select class="field mt-2" name="action" required>
-            <option value="allow">allow</option>
-            <option value="deny">deny</option>
-          </select>
-        </label>
-        <label class="block text-sm font-medium">Status *
-          <select class="field mt-2" name="status" required>
-            <option value="active">Enabled</option>
-            <option value="notactive">Disabled</option>
-          </select>
-        </label>
-        <label class="block text-sm font-medium md:col-span-2">Description
-          <textarea class="field mt-2" name="description" rows="3"></textarea>
-        </label>
-        <div class="md:col-span-2 flex justify-end">
-          <button class="btn btn-primary" type="submit">Add Firewall Rule</button>
-        </div>
-      </form>
-      {{ end }}
-    </section>
-
-    {{ if RelayRulesUnavailable }}
-    <p class="text-sm mb-5" role="alert">Docker TCP relay reservations could not be loaded. Refresh before changing port rules.</p>
-    {{ end }}
-    {{ if RelayRules }}
-    <section class="surface p-5 sm:p-6 mb-5 docker-ui">
-      <h2 class="text-lg font-semibold">Docker TCP relays</h2>
-      <p class="settings-section-copy">Select the application to manage access. Disabled relays keep their ports reserved.</p>
-      {{ range _, relay := RelayRules }}
-      <div class="dc-row">
-        <div class="dc-bar"><a class="font-semibold" href="{{ relay.URL }}">{{ relay.Name }}</a><strong>{{ relay.Target }}</strong><span class="badge badge-neutral">{{ relay.Status }}</span></div>
-        <small>Configured sources · {{ relay.Sources }}</small>
+      <p class="fw-note">DeployCP could not read UFW. Check that UFW is installed and accessible. Saved rules may differ from the host.</p>
+      {{ else if HostManaged && !FirewallHostActive }}<p class="fw-note">UFW is inactive. Saving a rule does not enable the firewall.</p>{{ end }}
+      {{ if RelayRulesUnavailable }}<p class="fw-note" role="alert">Docker TCP relay reservations could not be loaded. Refresh before changing port rules.</p>{{ end }}
+      {{ if !HostManaged || !FirewallUnavailable }}
+      <div id="fw-create" class="fw-editor" hidden>
+        <h3 class="font-semibold">Add firewall rule</h3>
+        {{ if HostManaged }}<p class="text-sm mt-1">Use a specific IPv4 address or network and one port from 1024 to 65535. SSH, panel port 2024 and relay reservations are protected.</p>{{ end }}
+        <form action="/settings/firewall" method="post" data-confirm-message="Apply this firewall rule? Check the source and port before continuing." class="grid gap-4 md:grid-cols-2 mt-4">
+          <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+          <label class="block text-sm font-medium">Rule name *
+            <input class="field mt-2" name="name" required>
+          </label>
+          <label class="block text-sm font-medium">Protocol *
+            <select class="field mt-2" name="protocol" required>
+              <option value="tcp">tcp</option>
+              <option value="udp">udp</option>
+              {{ if !HostManaged }}
+              <option value="icmp">icmp</option>
+              <option value="any">any</option>
+              {{ end }}
+            </select>
+          </label>
+          <label class="block text-sm font-medium">Port *
+            <input class="field mt-2" name="port" {{ if HostManaged }}type="number" min="1024" max="65535" placeholder="8443"{{ else }}placeholder="80 or 8000-8100 or any"{{ end }} required>
+          </label>
+          <label class="block text-sm font-medium">Source *
+            <input class="field mt-2" name="source" {{ if HostManaged }}placeholder="192.0.2.10 or 192.0.2.0/24"{{ else }}value="0.0.0.0/0"{{ end }} required>
+          </label>
+          <label class="block text-sm font-medium">Action *
+            <select class="field mt-2" name="action" required>
+              <option value="allow">allow</option>
+              <option value="deny">deny</option>
+            </select>
+          </label>
+          <label class="block text-sm font-medium">Status *
+            <select class="field mt-2" name="status" required>
+              <option value="active">Enabled</option>
+              <option value="notactive">Disabled</option>
+            </select>
+          </label>
+          <label class="block text-sm font-medium md:col-span-2">Description
+            <textarea class="field mt-2" name="description" rows="2"></textarea>
+          </label>
+          <div class="md:col-span-2 flex gap-2 justify-end">
+            <button class="btn" type="button" data-fw-cancel>Cancel</button>
+            <button class="btn btn-primary" type="submit">Add rule</button>
+          </div>
+        </form>
       </div>
       {{ end }}
-    </section>
-    {{ end }}
-    {{ if FirewallReport }}
-    <section class="surface p-5 sm:p-6 mb-5">
-      <h2 class="text-lg font-semibold">Host firewall</h2>
-      <p class="text-sm opacity-70 mt-1">Live UFW status. Rules created outside DeployCP are read-only.</p>
-      <pre class="log mt-3 overflow-x-auto">{{ FirewallReport }}</pre>
-    </section>
-    {{ end }}
-    <section class="surface p-5 sm:p-6">
-      <h2 class="text-lg font-semibold">Manage Firewall Rules</h2>
-      {{ if len(FirewallRules) == 0 }}<p class="text-sm opacity-70 mt-3">No saved rules.</p>{{ end }}
-      <div class="space-y-3 mt-4">
-        {{ range _, r := FirewallRules }}
-        <details class="rounded-lg border border-[var(--border)] p-4">
-          <summary class="cursor-pointer flex flex-wrap items-center justify-between gap-2">
-            <span class="font-semibold">{{ r.Name }}</span>
-            <span class="flex flex-wrap gap-2">
-              <span class="badge badge-neutral">{{ r.Protocol }}</span>
-              <span class="badge badge-neutral">{{ r.Port }}</span>
-              {{ if LockedRules[r.ID] }}
-              <span class="badge badge-neutral">Unverified · read-only</span>
-              {{ else }}
-              <span class="badge {{ if r.Enabled }}badge-ok{{ else }}badge-neutral{{ end }}">{{ if !r.Enabled }}Disabled{{ else if HostManaged }}Configured{{ else }}Active{{ end }}</span>
-              {{ end }}
-              <span class="badge {{ if r.Action == "allow" }}badge-ok{{ else }}badge-danger{{ end }}">{{ r.Action }}</span>
-            </span>
-          </summary>
-          {{ if LockedRules[r.ID] }}
-          <p class="text-sm mt-3">Source {{ r.Source }}. DeployCP could not confirm this saved rule in UFW. Check the current host rules before making changes.</p>
-          {{ else }}
-          <form id="firewall-update-form-{{ r.ID }}" action="/settings/firewall/{{ r.ID }}" method="post" class="grid gap-4 md:grid-cols-2 mt-4">
+
+      <div class="fw-grid fw-head" aria-hidden="true">
+        <span>Port / rule</span><span>Source</span><span>Policy</span><span>Owner</span><span>Status</span><span>Actions</span>
+      </div>
+      {{ range _, r := FirewallRules }}
+      <div class="fw-grid fw-row">
+        <div><strong>{{ r.Port }}/{{ r.Protocol }}</strong><small>{{ r.Name }}</small></div>
+        <div class="fw-source">{{ r.Source }}</div>
+        <span class="fw-policy {{ if r.Action == "deny" }}fw-deny{{ end }}">{{ r.Action }}</span>
+        <span>Custom</span>
+        {{ if LockedRules[r.ID] }}
+        <span class="fw-locked">Unverified · read-only</span>
+        <span class="fw-actions fw-muted" title="DeployCP could not confirm ownership or verify SSH protection">Check UFW</span>
+        {{ else }}
+        <span class="fw-state {{ if r.Enabled && FirewallHostActive }}fw-live{{ end }}">{{ if !r.Enabled }}Disabled{{ else if FirewallHostActive }}Active{{ else }}Configured{{ end }}</span>
+        <div class="fw-actions">
+          <button type="button" class="btn" data-fw-show aria-controls="fw-edit-{{ r.ID }}" aria-expanded="false">Edit</button>
+          <form method="post" action="/settings/firewall/{{ r.ID }}" data-confirm-message="{{ if r.Enabled }}Disable{{ else }}Enable{{ end }} {{ r.Action }} rule for {{ r.Source }} on {{ r.Port }}/{{ r.Protocol }}?">
             <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-            <label class="block text-sm font-medium">Rule Name *
-              <input class="field mt-2" name="name" value="{{ r.Name }}" required>
-            </label>
-            <label class="block text-sm font-medium">Protocol *
-              <select class="field mt-2" name="protocol" required>
-                <option value="tcp" {{ if r.Protocol == "tcp" }}selected{{ end }}>tcp</option>
-                <option value="udp" {{ if r.Protocol == "udp" }}selected{{ end }}>udp</option>
-                {{ if !HostManaged }}
-                <option value="icmp" {{ if r.Protocol == "icmp" }}selected{{ end }}>icmp</option>
-                <option value="any" {{ if r.Protocol == "any" }}selected{{ end }}>any</option>
-                {{ end }}
-              </select>
-            </label>
-            <label class="block text-sm font-medium">Port *
-              <input class="field mt-2" name="port" {{ if HostManaged }}type="number" min="1024" max="65535"{{ end }} value="{{ r.Port }}" required>
-            </label>
-            <label class="block text-sm font-medium">Source *
-              <input class="field mt-2" name="source" value="{{ r.Source }}" required>
-            </label>
-            <label class="block text-sm font-medium">Action *
-              <select class="field mt-2" name="action" required>
-                <option value="allow" {{ if r.Action == "allow" }}selected{{ end }}>allow</option>
-                <option value="deny" {{ if r.Action == "deny" }}selected{{ end }}>deny</option>
-              </select>
-            </label>
-            <label class="block text-sm font-medium">Status *
-              <select class="field mt-2" name="status" required>
-                <option value="active" {{ if r.Enabled }}selected{{ end }}>Enabled</option>
-                <option value="notactive" {{ if !r.Enabled }}selected{{ end }}>Disabled</option>
-              </select>
-            </label>
-            <label class="block text-sm font-medium md:col-span-2">Description
-              <textarea class="field mt-2" name="description" rows="3">{{ r.Description }}</textarea>
-            </label>
+            <input type="hidden" name="revision" value="{{ r.UpdatedAt.UnixNano() }}">
+            <input type="hidden" name="toggle" value="{{ if r.Enabled }}disable{{ else }}enable{{ end }}">
+            <button class="btn" type="submit">{{ if r.Enabled }}Disable{{ else }}Enable{{ end }}</button>
           </form>
-          <div class="settings-split-actions mt-3">
-            <div class="settings-split-actions-start">
-              <form action="/settings/firewall/{{ r.ID }}/delete" method="post" data-confirm-message="Delete firewall rule {{ r.Name }}?" data-confirm-input-match="DELETE" data-confirm-input-label="Type DELETE to remove this firewall rule">
-                <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-                <button class="btn btn-danger" type="submit">Delete</button>
-              </form>
-            </div>
-            <div class="settings-split-actions-end">
-              <button class="btn btn-primary" type="submit" form="firewall-update-form-{{ r.ID }}">Update Rule</button>
-            </div>
-          </div>
-          {{ end }}
-        </details>
+          <form action="/settings/firewall/{{ r.ID }}/delete" method="post" data-confirm-message="Delete {{ r.Name }} for {{ r.Source }} on {{ r.Port }}/{{ r.Protocol }}?" data-confirm-input-match="DELETE" data-confirm-input-label="Type DELETE to remove this firewall rule">
+            <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+            <input type="hidden" name="revision" value="{{ r.UpdatedAt.UnixNano() }}">
+            <button class="btn btn-danger" type="submit">Delete</button>
+          </form>
+        </div>
         {{ end }}
       </div>
+      {{ if !LockedRules[r.ID] }}
+      <div class="fw-editor" id="fw-edit-{{ r.ID }}" hidden>
+        <h3 class="font-semibold">Edit rule</h3>
+        <form id="firewall-update-form-{{ r.ID }}" action="/settings/firewall/{{ r.ID }}" method="post" data-confirm-message="Apply this firewall rule? Check the source and port before continuing." class="grid gap-4 md:grid-cols-2 mt-4">
+          <input type="hidden" name="revision" value="{{ r.UpdatedAt.UnixNano() }}">
+          <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+          <label class="block text-sm font-medium">Rule name *
+            <input class="field mt-2" name="name" value="{{ r.Name }}" required>
+          </label>
+          <label class="block text-sm font-medium">Protocol *
+            <select class="field mt-2" name="protocol" required>
+              <option value="tcp" {{ if r.Protocol == "tcp" }}selected{{ end }}>tcp</option>
+              <option value="udp" {{ if r.Protocol == "udp" }}selected{{ end }}>udp</option>
+              {{ if !HostManaged }}
+              <option value="icmp" {{ if r.Protocol == "icmp" }}selected{{ end }}>icmp</option>
+              <option value="any" {{ if r.Protocol == "any" }}selected{{ end }}>any</option>
+              {{ end }}
+            </select>
+          </label>
+          <label class="block text-sm font-medium">Port *
+            <input class="field mt-2" name="port" {{ if HostManaged }}type="number" min="1024" max="65535"{{ end }} value="{{ r.Port }}" required>
+          </label>
+          <label class="block text-sm font-medium">Source *
+            <input class="field mt-2" name="source" value="{{ r.Source }}" required>
+          </label>
+          <label class="block text-sm font-medium">Action *
+            <select class="field mt-2" name="action" required>
+              <option value="allow" {{ if r.Action == "allow" }}selected{{ end }}>allow</option>
+              <option value="deny" {{ if r.Action == "deny" }}selected{{ end }}>deny</option>
+            </select>
+          </label>
+          <label class="block text-sm font-medium">Status *
+            <select class="field mt-2" name="status" required>
+              <option value="active" {{ if r.Enabled }}selected{{ end }}>Enabled</option>
+              <option value="notactive" {{ if !r.Enabled }}selected{{ end }}>Disabled</option>
+            </select>
+          </label>
+          <label class="block text-sm font-medium md:col-span-2">Description
+            <textarea class="field mt-2" name="description" rows="2">{{ r.Description }}</textarea>
+          </label>
+          <div class="md:col-span-2 flex gap-2 justify-end">
+            <button class="btn" type="button" data-fw-cancel>Cancel</button>
+            <button class="btn btn-primary" type="submit">Save changes</button>
+          </div>
+        </form>
+      </div>
+      {{ end }}
+      {{ end }}
+      {{ range _, relay := RelayRules }}
+      <div class="fw-grid fw-row">
+        <div><strong>{{ relay.Port }}/tcp</strong><small>{{ relay.Name }} · {{ relay.Target }}</small></div>
+        <div class="fw-source">{{ relay.Sources }}</div>
+        <span class="fw-policy">Allow</span><span>Docker</span><span class="fw-state {{ if relay.Status == "Active" }}fw-live{{ end }}">{{ relay.Status }}</span>
+        <div class="fw-actions"><a class="btn" href="{{ relay.URL }}">Manage relay<i data-lucide="arrow-up-right"></i></a></div>
+      </div>
+      {{ end }}
+      {{ range _, e := HostRules }}
+      <div class="fw-grid fw-row">
+        <div><strong>{{ e.Port }}{{ if e.Protocol != "any" }}/{{ e.Protocol }}{{ end }}</strong></div>
+        <div class="fw-source">{{ e.Source }}</div>
+        <span class="fw-policy {{ if e.Action == "deny" || e.Action == "reject" }}fw-deny{{ end }}">{{ e.Action }}</span>
+        <span>{{ e.Label }}</span>
+        <span class="fw-state {{ if FirewallHostActive }}fw-live{{ end }}">{{ if FirewallHostActive }}Active{{ else }}Configured{{ end }}</span>
+        <div class="fw-actions fw-muted">
+          {{ if e.Adoptable }}
+          <form action="/settings/firewall" method="post" data-confirm-message="Let DeployCP manage this {{ e.Action }} rule for {{ e.Source }} on {{ e.Port }}/{{ e.Protocol }}? Access stays unchanged. Later edits, deletion or managed teardown will affect UFW." data-confirm-input-match="ADOPT" data-confirm-input-label="Type ADOPT to confirm ownership">
+            <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+            <input type="hidden" name="adopt" value="yes">
+            <input type="hidden" name="name" value="Imported {{ e.Port }}/{{ e.Protocol }}">
+            <input type="hidden" name="action" value="{{ e.Action }}">
+            <input type="hidden" name="protocol" value="{{ e.Protocol }}">
+            <input type="hidden" name="source" value="{{ e.Source }}">
+            <input type="hidden" name="port" value="{{ e.Port }}">
+            <button type="submit" class="btn">Adopt rule</button>
+          </form>
+          {{ else if e.Label == "SSH" || e.Label == "Panel" || e.Label == "System" || e.Label == "Docker" }}
+          <i data-lucide="lock"></i>Protected
+          {{ else }}Read only{{ end }}
+        </div>
+      </div>
+      {{ end }}
+      {{ if len(FirewallRules) == 0 && len(HostRules) == 0 && len(RelayRules) == 0 }}
+      <p class="fw-note">{{ if FirewallUnavailable }}No saved rules to display.{{ else }}No firewall rules found.{{ end }}</p>
+      {{ end }}
+      {{ if FirewallReport }}
+      <details class="fw-report">
+        <summary>View UFW status</summary>
+        <p class="text-sm mt-3">Only verified rules can be changed here. External rules with comments, broad sources or complex conditions stay read only.</p>
+        <pre class="log mt-3 overflow-x-auto">{{ FirewallReport }}</pre>
+      </details>
+      {{ end }}
     </section>
   </div>
+
 </div>
 
 <script>
@@ -1087,7 +1113,8 @@ $(function () {
     var tab = $(this).data('tab');
     var url = new URL(window.location.href);
     url.searchParams.set('tab', tab);
-    if ((tab === 'ports' || tab === 'services') && activeTab !== tab) {
+    if (((tab === 'ports' || tab === 'services') && activeTab !== tab) ||
+        (tab === 'firewall' && !$('#panel-firewall').hasClass('settings-panel-active'))) {
       window.location.href = url.toString();
       return;
     }
@@ -1096,6 +1123,27 @@ $(function () {
   });
 
   switchTab(activeTab);
+  if (activeTab === 'firewall') {
+    var current = document.querySelector('.settings-tab[data-tab="firewall"]');
+    if (current) current.scrollIntoView({block:'nearest', inline:'nearest'});
+  }
+  $('#panel-firewall').on('click', '[data-fw-show],[data-fw-cancel]', function () {
+    var id = this.getAttribute('aria-controls') || this.closest('.fw-editor').id;
+    var editor = document.getElementById(id);
+    var open = editor.hidden;
+    $('#panel-firewall .fw-editor').prop('hidden',true);
+    $('#panel-firewall [data-fw-show]').attr('aria-expanded','false');
+    var trigger = document.querySelector('[data-fw-show][aria-controls="' + id + '"]');
+    if (open) {
+      editor.hidden = false;
+      trigger.setAttribute('aria-expanded','true');
+      editor.querySelector('[name=name]').focus();
+    } else {
+      editor.querySelector('form').reset();
+      $(editor).find('[aria-invalid=true]').each(function () { settingsSetError($(this), ''); });
+      trigger.focus();
+    }
+  });
 
   $('.event-detail-toggle').on('click', function () {
     var target = $(this).data('target');
@@ -1219,6 +1267,11 @@ $(function () {
     if ($field.is('#panel-firewall [name=port][type=number]') && hasValue &&
         (!$field[0].validity.valid || !/^[1-9][0-9]*$/.test(rawVal) || Number(rawVal) === 2024)) {
       settingsSetError($field, 'Use one port from 1024 to 65535, excluding 2024.');
+      return false;
+    }
+    if ($field.is('#panel-firewall [name=port][type=number]') && hasValue &&
+        String($('.fw-panel').attr('data-ssh-ports') || '').split(/,\s*/).includes(String(rawVal))) {
+      settingsSetError($field, 'This port is protected for SSH.');
       return false;
     }
     if ($field.is('#panel-basic-auth-username') && String(rawVal).includes(':')) {

@@ -25,8 +25,12 @@ type SSHAccount struct {
 
 const transferGroup = "deploycp-site-users"
 
+func (l Login) validName() bool {
+	return siteUserName.MatchString(l.User) && !strings.HasPrefix(l.User, "deploycp") && l.User != "root"
+}
+
 func (a SSHAccount) validate(op string) error {
-	if !a.valid() || !siteUserName.MatchString(a.User) || strings.HasPrefix(a.User, "deploycp") || a.User == "root" {
+	if !a.valid() || !a.validName() {
 		return denied
 	}
 	switch op {
@@ -105,6 +109,9 @@ func (a SSHAccount) apply(ctx context.Context, op string) response {
 		if op == "ssh-password" {
 			return (SitePassword{User: a.User, UID: a.UID, GID: a.GID, Home: s.Home(), Password: a.Password}).rotate(ctx)
 		}
+		if err := revokeForwards(ctx, func(g ForwardRequest, t ForwardTarget) bool { return g.SiteRef == s.SiteRef && g.Login == a.Login }); err != nil {
+			return err
+		}
 		next := s
 		next.Logins = slices.Delete(slices.Clone(s.Logins), i, i+1)
 		if err = replaceFile(s.record(), next.encode(), 0600); err != nil {
@@ -128,7 +135,7 @@ func (s siteRecord) addLogin(ctx context.Context, a SSHAccount) (login Login, er
 	if e != nil || grp.Gid != strconv.Itoa(s.GID) || !s.privateGroup() {
 		return login, denied
 	}
-	if _, e = user.Lookup(a.User); e == nil {
+	if _, e = user.Lookup(a.User); e == nil || !unusedForwardName(a.User) {
 		return login, denied
 	}
 	if _, ok := e.(user.UnknownUserError); !ok {

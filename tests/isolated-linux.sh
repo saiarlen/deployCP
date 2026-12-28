@@ -66,7 +66,7 @@ docker exec -w /lab "$trial" bash -ec '
   go build -o /tmp/channel ./cmd/release-channel
   go build -ldflags="-s -w" -o /tmp/deploycp .
   CGO_ENABLED=0 go build -ldflags="-s -w" -o /tmp/deploycp-ingress ./cmd/ingress
-  [[ $(/tmp/deploycp --version) == "v1.3.1" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
+  [[ $(/tmp/deploycp --version) == "v1.3.2" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
   /tmp/deploycp --self-test
   /tmp/deploycp-ingress --self-test
 '
@@ -79,8 +79,9 @@ for binary in deploycp deploycp-ingress channel check-channel; do
   docker cp "$trial:/tmp/$binary" "$scratch/pkg/"
 done
 docker exec -w /lab -e DEPLOYCP_DISPOSABLE_OWNER_TEST=1 "$trial" bash tests/site-process-linux.sh
-docker exec -w /lab -e DEPLOYCP_RENDER_FIXTURES=/tmp "$trial" go test -count=1 -run "^TestBypassAndWorkingDirectories$" ./internal/hostops
+docker exec -w /lab -e DEPLOYCP_RENDER_FIXTURES=/tmp "$trial" go test -count=1 -run "^(TestBypassAndWorkingDirectories|TestSiteIPAccess)$" ./internal/hostops
 docker cp "$trial:/tmp/maintenance.conf" "$scratch/pkg/"
+docker cp "$trial:/tmp/ip-access.conf" "$scratch/pkg/"
 finish_trial
 for item in scripts tests .env.example readme.md assets docs frontend; do
   cp -R "$scratch/src/$item" "$scratch/pkg/"
@@ -88,6 +89,8 @@ done
 host_check ssh-protection-linux
 for profile in minimal standard full custom; do host_check install-linux "$profile"; done
 host_check maintenance-linux
+host_check ip-access-linux
+host_check ip-access-panel-linux
 host_check profile-dashboard-linux
 host_check snapshot-linux
 host_check upgrade-linux

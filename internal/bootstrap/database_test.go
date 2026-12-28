@@ -144,7 +144,7 @@ func TestMaintenanceSchemaUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := db.Exec("CREATE TABLE deploycp_schema(version INTEGER PRIMARY KEY); INSERT INTO deploycp_schema VALUES (1),(2),(3),(4),(5); CREATE TABLE platforms(id INTEGER PRIMARY KEY, enabled INTEGER, maintenance_bypass_ips TEXT); INSERT INTO platforms VALUES (19,0,'192.0.2.1'); CREATE TABLE platform_deploy_configs(id INTEGER PRIMARY KEY,website_id INTEGER,branch TEXT,restart_after_deploy INTEGER); INSERT INTO platform_deploy_configs VALUES(2,19,'release',0)").Error; err != nil {
+	if err := db.Exec("CREATE TABLE deploycp_schema(version INTEGER PRIMARY KEY); INSERT INTO deploycp_schema VALUES (1),(2),(3),(4),(5); CREATE TABLE ip_blocks(id INTEGER PRIMARY KEY,website_id INTEGER,ip TEXT); CREATE TABLE platforms(id INTEGER PRIMARY KEY, enabled INTEGER, maintenance_bypass_ips TEXT); INSERT INTO platforms VALUES (19,0,'192.0.2.1'); CREATE TABLE platform_deploy_configs(id INTEGER PRIMARY KEY,website_id INTEGER,branch TEXT,restart_after_deploy INTEGER); INSERT INTO platform_deploy_configs VALUES(2,19,'release',0)").Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"", "Opening tomorrow"} {
@@ -193,5 +193,35 @@ func TestDockerMigrationFromManagedV129(t *testing.T) {
 		if err = db.First(&got, site.ID).Error; err != nil || got.Type != site.Type || got.RootPath != site.RootPath || got.PHPVersion != site.PHPVersion || !db.Migrator().HasTable(&models.DockerMetric{}) {
 			t.Fatalf("existing site changed or metrics missing: %v", err)
 		}
+	}
+}
+
+func TestSiteIPAccessMigrationFromV131(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "v131.sqlite")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = db.Exec(`CREATE TABLE deploycp_schema(version INTEGER PRIMARY KEY);
+ INSERT INTO deploycp_schema VALUES(1),(2),(3),(4),(5),(6),(7),(8);
+ CREATE TABLE ip_blocks(id INTEGER PRIMARY KEY, website_id INTEGER NOT NULL, ip TEXT NOT NULL, created_at DATETIME);
+ INSERT INTO ip_blocks(id,website_id,ip) VALUES(13,7,'192.0.2.4');`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = migrate(nil, db); err != nil {
+			t.Fatal(err)
+		}
+		var block models.IPBlock
+		if err = db.Select("id,website_id,ip,allow_only").First(&block, 13).Error; err != nil || block.AllowOnly || block.WebsiteID != 7 || block.IP != "192.0.2.4" {
+			t.Fatalf("lost prior block: %+v %v", block, err)
+		}
+	}
+	if err = db.Create(&models.IPBlock{WebsiteID: 8, IP: "2001:db8::/48", AllowOnly: true}).Error; err != nil {
+		t.Fatal(err)
 	}
 }

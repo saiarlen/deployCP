@@ -11,14 +11,15 @@ import (
 func TestUFWOwnership(t *testing.T) {
 	rule := FirewallRule{Action: "allow", Protocol: "tcp", Port: "18443", Source: "192.0.2.10"}
 	line := "ufw allow from 192.0.2.10 to any port 18443 proto tcp comment 'deploycp-tcp-18443'"
-	list := strings.Join([]string{"ufw allow 22/tcp", line, strings.Replace(line, "deploycp-tcp", "other", 1)}, "\n")
-	if len(managedFirewallRules(line+"\n"+line, func(FirewallRule) bool { return true })) != 0 {
-		t.Fatal("ambiguous marker")
+	if !rule.unique("ufw allow 22/tcp\n"+line, rule.legacyKey()) {
+		t.Fatal("legacy marker missing")
 	}
-	if found := managedFirewallRules(list, func(r FirewallRule) bool { return r == rule }); len(found) != 1 || found[0] != rule {
-		t.Fatal(found)
+	for _, bad := range []string{line + "\n" + line, line + "\n" + strings.Replace(line, "deploycp-tcp", "other", 1), strings.Replace(line, "deploycp-tcp", "other", 1)} {
+		if rule.unique(bad, rule.legacyKey()) {
+			t.Fatal("ambiguous or mismatched ownership", bad)
+		}
 	}
-	if len(managedFirewallRules(line, func(FirewallRule) bool { return false })) != 0 {
+	if len(firewallInventory("", line, "port 22").Managed) > 0 {
 		t.Fatal("matched unowned rule")
 	}
 }

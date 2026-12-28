@@ -35,13 +35,17 @@ type RelayRequest struct {
 	Service      string
 	Target, Port int
 	Sources      []string
+	Local        bool
 }
 
 func (q RelayRequest) config() RelayRecord {
-	return RelayRecord{Relay: containers.Relay{ID: q.ID, Service: q.Service, Port: q.Port, Target: q.Target, Sources: q.Sources}, Domain: q.Domain}
+	return RelayRecord{Relay: containers.Relay{ID: q.ID, Service: q.Service, Port: q.Port, Target: q.Target, Sources: q.Sources, Local: q.Local}, Domain: q.Domain}
 }
 
 func (q RelayRequest) validate(op string) error {
+	if q.Local && op != "relay-add" && op != "relay-edit" && op != "relay-check" {
+		return denied
+	}
 	switch op {
 	case "relay-add", "relay-enable", "relay-edit":
 		if len(q.Active) < 10 || len(q.Active) > 20 || strings.Trim(q.Active, "0123456789") != "" {
@@ -184,6 +188,9 @@ func VerifyRelay(value string) error {
 	if !r.ownsUnit(ctx) || checkRelayReservations(ctx, port) != nil {
 		return denied
 	}
+	if r.Local {
+		return nil
+	}
 	added, e := relayFirewall(ctx, true)
 	if e != nil {
 		return e
@@ -212,6 +219,13 @@ func (r RelayRecord) unitAbsent(ctx context.Context) bool {
 }
 
 func (r RelayRecord) stop(ctx context.Context, remove bool) error {
+	if r.Local {
+		if err := revokeForwards(ctx, func(g ForwardRequest, t ForwardTarget) bool {
+			return g.SiteRef == r.ref() && t.Kind == "relay" && t.Port == r.Port
+		}); err != nil {
+			return err
+		}
+	}
 	if !r.Enabled && !r.Pending {
 		// Disabled reservations own no rules or units. An operator may have
 		// added an unrelated rule since the relay was disabled.
@@ -294,7 +308,7 @@ func (r *RelayRecord) bindDeployment(result response, active string) error {
 }
 
 func (r RelayRecord) start(ctx context.Context, create bool) (err error) {
-	if err = checkRelayPort(ctx, r.Port); err != nil {
+	if err = checkRelayPort(ctx, r.Port, r.Local); err != nil {
 		return err
 	}
 	if !r.unitAbsent(ctx) {
@@ -322,7 +336,7 @@ func (r RelayRecord) start(ctx context.Context, create bool) (err error) {
 		if err != nil {
 			rollback(func(c context.Context) {
 				if r.stop(c, create) != nil {
-					err = errors.New("relay setup failed and cleanup is pending. Review UFW and retry removal")
+					err = errors.New("relay setup failed and cleanup is pending. Check service status and retry removal")
 				}
 			})
 		}
@@ -340,7 +354,7 @@ func (r RelayRecord) start(ctx context.Context, create bool) (err error) {
 	}
 	ln.Close()
 	if system(ctx, "enable", "--now", r.name()+".service") != nil || system(ctx, "is-active", "--quiet", r.name()) != nil {
-		return errors.New("could not start relay. Check the running service, TCP port, UFW and rootless Docker namespace")
+		return errors.New("could not start relay. Check the running service, TCP port and rootless Docker namespace")
 	}
 	return nil
 }
@@ -377,7 +391,7 @@ func (q RelayRequest) change(ctx context.Context, op string) error {
 			return errors.New("deploy and enable the Docker application first")
 		}
 		if op == "relay-check" {
-			if err := checkRelayPort(ctx, q.Port); err != nil {
+			if err := checkRelayPort(ctx, q.Port, q.Local); err != nil {
 				return err
 			}
 			ln, err := reserveRelayPort(q.Port)
@@ -411,11 +425,15 @@ func (q RelayRequest) change(ctx context.Context, op string) error {
 	if old.Pending {
 		return errors.New("finish removing the interrupted relay before changing it")
 	}
-	if op == "relay-edit" && old.Service != q.Service {
+	if op == "relay-edit" && (old.Service != q.Service || old.Local != q.Local) {
 		return denied
 	}
 	next := old
 	if op == "relay-edit" {
+		// An unchanged edit must preserve the revision, listener and SSH grants.
+		if old.Target == q.Target && slices.Equal(old.Sources, q.Sources) {
+			return nil
+		}
 		next.Target, next.Sources = q.Target, q.Sources
 		if !old.Enabled {
 			return next.save()
@@ -464,10 +482,14 @@ func (q RelayRequest) apply(ctx context.Context, op string) response {
 				status = "Cleanup pending"
 			} else if r.Enabled {
 				status = "Suspended"
-				if added == "" && policyErr == nil {
+				if !r.Local && added == "" && policyErr == nil {
 					added, policyErr = relayFirewall(ctx, true)
 				}
-				if _, err := r.ownedRules(added, true); err != nil || policyErr != nil {
+				var ruleErr error
+				if !r.Local {
+					_, ruleErr = r.ownedRules(added, true)
+				}
+				if !r.Local && (ruleErr != nil || policyErr != nil) {
 					status = "Check firewall"
 				} else if system(ctx, "is-active", "--quiet", r.name()) == nil {
 					status = "Active"

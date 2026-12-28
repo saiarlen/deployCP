@@ -119,6 +119,12 @@ func TestRelayNamespaceLayouts(t *testing.T) {
 // Stand in for systemd. The retained descriptor must still prevent another
 // process binding after the original worker closes its copy.
 func TestRelayListenerStorage(t *testing.T) {
+	for _, local := range []bool{true, false} {
+		t.Run(strconv.FormatBool(local), func(t *testing.T) { testRelayListenerStorage(t, Relay{Local: local}) })
+	}
+}
+
+func testRelayListenerStorage(t *testing.T, relay Relay) {
 	path := t.TempDir() + "/notify"
 	socket, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Net: "unixgram", Name: path})
 	if err != nil {
@@ -127,7 +133,7 @@ func TestRelayListenerStorage(t *testing.T) {
 	defer socket.Close()
 	t.Setenv("NOTIFY_SOCKET", path)
 	t.Setenv("LISTEN_FDS", "")
-	f, err := relayListener(0)
+	f, err := relay.listener()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +159,9 @@ func TestRelayListenerStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
+	if !ln.Addr().(*net.TCPAddr).IP.Equal(relay.bindIP()) {
+		t.Fatalf("wrong relay binding %v", ln.Addr())
+	}
 	if duplicate, e := net.Listen("tcp4", ln.Addr().String()); e == nil {
 		duplicate.Close()
 		t.Fatal("stored socket no longer reserves its port")
@@ -160,7 +169,7 @@ func TestRelayListenerStorage(t *testing.T) {
 	t.Setenv("LISTEN_FDS", "1")
 	t.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid()))
 	t.Setenv("LISTEN_FDNAMES", "other")
-	if _, err = relayListener(0); err == nil {
+	if _, err = relay.listener(); err == nil {
 		t.Fatal("accepted unrelated descriptor")
 	}
 }

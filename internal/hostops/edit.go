@@ -266,6 +266,11 @@ func (e SiteEdit) apply(ctx context.Context, op string) response {
 			}
 			next.PublicSubpath = e.PublicSubpath
 			next.Disabled = !e.Enabled
+			if next.Disabled {
+				if err := revokeForwards(ctx, func(g ForwardRequest, t ForwardTarget) bool { return g.SiteRef == s.SiteRef }); err != nil {
+					return err
+				}
+			}
 			if s.Kind == "docker" && next.Disabled {
 				if err := changeSiteRelays(ctx, s.SiteRef, false, ""); err != nil {
 					return err

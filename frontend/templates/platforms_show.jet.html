@@ -219,7 +219,7 @@
 
         <label class="block text-sm font-medium">Proxy Port
           <input class="field mt-2" type="number" name="port" min="{{ if ManagedRestore }}1024{{ else }}1{{ end }}" max="65535" value="{{ Status.App.Port }}" placeholder="e.g. 8080">
-          <span class="text-xs opacity-50 mt-1">Updates bind/proxy port and reloads runtime config.</span>
+          <span class="text-xs opacity-50 mt-1">Match your app’s listening port. Nginx connects over loopback.</span>
         </label>
 
         <label class="block text-sm font-medium">Health Path
@@ -1224,6 +1224,7 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
           <button class="btn btn-primary" type="submit">Update Password</button>
         </div>
       </label>
+      {{ if ManagedVhost }}<p class="text-xs opacity-70">Resetting the password also revokes this login’s TCP forwarding permissions.</p>{{ end }}
       <div class="text-xs opacity-60">After login you can use <span class="font-mono">cd htdocs</span> to work directly inside the site root.</div>
     </form>
     {{ else }}
@@ -1573,9 +1574,15 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 
         <label class="block text-sm font-medium">Proxy Port
           <input class="field mt-2" type="number" name="port" min="{{ if ManagedRestore }}1024{{ else }}1{{ end }}" max="65535" value="{{ LinkedApp.Port }}" placeholder="e.g. 8080">
-          <span class="text-xs opacity-50 mt-1">Updates bind/proxy port and reloads runtime config.</span>
+          <span class="text-xs opacity-50 mt-1">Match your app’s listening port. Nginx connects over loopback.</span>
         </label>
 
+        {{ if ManagedRestore && isset(ManagedRuntimeInfo) && ManagedRuntimeInfo != nil }}
+        <label class="block text-sm font-medium">Port variable <span class="text-xs opacity-60">(optional)</span>
+          <input class="field mt-2" type="text" name="port_env" maxlength="64" pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" autocomplete="off" spellcheck="false" placeholder="APP_PORT" value="{{ ManagedRuntimeInfo.PortEnv }}">
+          <span class="text-xs text-[var(--text-muted)] mt-1">Use this if your app reads a different name. PORT is always set.</span>
+        </label>
+        {{ end }}
         <label class="block text-sm font-medium">Health Path
           <input class="field mt-2" type="text" name="health_path" value="{{ LinkedApp.HealthPath }}" placeholder="Optional, e.g. /health">
           <span class="text-xs opacity-50 mt-1">Leave blank when the app has no dedicated health endpoint.</span>
@@ -1725,8 +1732,15 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 
         <label class="block text-sm font-medium">Port
           <input class="field mt-2" type="number" name="port" min="{{ if ManagedRestore }}1024{{ else }}1{{ end }}" max="65535" placeholder="8080" required>
-          <span class="text-xs opacity-50 mt-1">The managed process will bind to this local port.</span>
+          <span class="text-xs opacity-50 mt-1">Match your app’s listening port. Nginx connects over loopback.</span>
         </label>
+        {{ if ManagedRestore }}
+        <label class="block text-sm font-medium">Port variable <span class="text-xs opacity-60">(optional)</span>
+          <input class="field mt-2" type="text" name="port_env" maxlength="64" pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" autocomplete="off" spellcheck="false" placeholder="APP_PORT">
+          <span class="text-xs text-[var(--text-muted)] mt-1">Use this if your app reads a different name. PORT is always set.</span>
+        </label>
+        {{ end }}
+
 
         <label class="block text-sm font-medium">Health Path
           <input class="field mt-2" type="text" name="health_path" placeholder="Optional, e.g. /health">
@@ -2429,6 +2443,44 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
     </form>
   </div>
 
+  {{ if ManagedVhost }}
+  <form id="site-ip-access" class="surface p-5 mb-5" method="post" action="/websites/{{ Item.ID }}/manage/security/ip-access">
+    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+    <input type="hidden" name="ip_revision" value="{{ SiteIPRevision }}">
+    <h3 class="text-sm font-semibold">IP Access Control</h3>
+    <p class="text-sm opacity-70 mt-1">Applies to this site and its aliases. SSH, TCP relays and the panel are separate.</p>
+    <fieldset class="mt-4" {{ if CacheOn }}disabled{{ end }}>
+      <label class="block text-sm font-medium">Access mode
+        <select class="field mt-2" name="mode">
+          <option value="public" {{ if SiteIPMode == "public" }}selected{{ end }}>Public</option>
+          <option value="block" {{ if SiteIPMode == "block" }}selected{{ end }}>Block selected IPs</option>
+          <option value="allow" {{ if SiteIPMode == "allow" }}selected{{ end }}>Allow only selected IPs</option>
+        </select>
+      </label>
+      <div id="site-ip-entries" class="mt-4" {{ if SiteIPMode == "public" }}hidden{{ end }}>
+        {{ if CloudflareConfig && CloudflareConfig.Enabled }}<p class="text-sm mb-4">Bypass Cloudflare caching and purge cached pages before restricting access.</p>{{ end }}
+        <label class="block text-sm font-medium">IP addresses or CIDR networks
+          <textarea class="field mt-2 font-mono text-xs" rows="4" name="addresses" maxlength="8192" aria-describedby="site-ip-help" placeholder="203.0.113.10&#10;2001:db8::/48" {{ if SiteIPMode == "public" }}disabled{{ else }}required{{ end }}>{{ SiteIPList }}</textarea>
+        </label>
+        <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
+          <span class="text-xs opacity-70" id="site-ip-help">One IPv4 or IPv6 entry per line, up to 128.</span>
+          {{ if SiteClientIP != "" }}
+          <div id="site-ip-current" {{ if SiteIPMode != "allow" }}hidden{{ end }}>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono text-xs" style="overflow-wrap:anywhere">{{ SiteClientIP }}</span>
+              <button type="button" class="btn" id="site-ip-add" data-ip="{{ SiteClientIP }}">Add my IP</button>
+            </div>
+          </div>
+          {{ end }}
+        </div>
+      </div>
+      <p class="mt-3 text-sm" id="site-ip-note" role="status"></p>
+      <div class="flex justify-end mt-4">
+        <button class="btn btn-primary" type="submit">Save IP Access</button>
+      </div>
+    </fieldset>
+  </form>
+  {{ else }}
   <!-- IP Blocking -->
   <div class="surface p-5 mb-5">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -2469,6 +2521,8 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
       <button class="btn btn-primary" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Add IP</button>
     </form>
   </div>
+
+  {{ end }}
 
   <!-- Bots Blocking -->
   <div class="surface p-5 mb-5">
@@ -2602,10 +2656,28 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
             <div class="font-mono mt-1">{{ u.Shell }}</div>
           </div>
         </div>
+        {{ if IsAdmin && ManagedVhost && u.IsActive && u.SSHEnabled }}
+        <details data-forwarding class="mt-3 pt-3 border-t border-[var(--border)] text-xs">
+          <summary class="cursor-pointer font-semibold">TCP forwarding</summary>
+          <output class="block mt-3" aria-live="polite">Loading permissions…</output>
+          <form hidden class="mt-3 space-y-3" action="/websites/{{ Item.ID }}/manage/site-user/{{ u.ID }}/forwarding" method="post" data-ssh="{{ SSHCommands[u.Username] }}">
+            <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+            <input type="hidden" name="revision">
+            <label class="flex items-center gap-2 font-medium"><input type="checkbox" name="enabled"> Allow local TCP forwarding for {{ u.Username }}</label>
+            <fieldset class="space-y-2">
+              <legend class="font-medium mb-2">Allowed destinations</legend>
+            </fieldset>
+            <p class="opacity-70">Choose only services this user may reach. A shared database port reaches the whole server. Database credentials still apply.</p>
+            <p data-reconnect hidden>Changing permissions closes this login’s existing SSH sessions.</p>
+            <button type="submit" class="btn btn-primary">Save forwarding</button>
+          </form>
+        </details>
+        {{ end }}
         {{ if u.ID != PrimarySSHUserID && u.IsActive && u.SSHEnabled }}
         {{ if SSHCommands[u.Username] }}<div class="runtime-copy-row mt-2"><code>{{ SSHCommands[u.Username] }}</code><button type="button" class="platform-copy-action" data-copy-value="{{ SSHCommands[u.Username] }}">Copy SSH command</button></div>{{ end }}
         <details class="mt-3 pt-3 border-t border-[var(--border)]">
           <summary class="cursor-pointer text-xs font-semibold hover:underline select-none">Reset Password</summary>
+          {{ if ManagedVhost }}<p class="text-xs mt-2 opacity-70">Resetting the password also revokes this login’s TCP forwarding permissions.</p>{{ end }}
           <form action="/websites/{{ Item.ID }}/manage/site-user/{{ u.ID }}/password" method="post" class="mt-3 flex flex-wrap items-end gap-2">
             <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
             <label class="block flex-1 min-w-[200px] text-xs font-medium">New Password
@@ -3123,6 +3195,41 @@ if (typeof lucide !== 'undefined') lucide.createIcons();
 $(function () {
   var pageKey = 'deploycp_manage_tab_' + location.pathname;
 
+  const ipForm = document.getElementById('site-ip-access');
+  if (ipForm) {
+    const mode = ipForm.elements.mode, entries = ipForm.elements.addresses;
+    const add = document.getElementById('site-ip-add');
+    const initial = mode.value;
+    let previous = initial;
+    // Keep drafts separate so an existing deny list never becomes an allowlist.
+    const drafts = {public: '', block: '', allow: ''};
+    function updateAccess() {
+      drafts[previous] = entries.value;
+      previous = mode.value;
+      entries.value = drafts[mode.value];
+      entries.disabled = mode.value === 'public';
+      entries.required = !entries.disabled;
+      document.getElementById('site-ip-entries').hidden = entries.disabled;
+      if (add) document.getElementById('site-ip-current').hidden = mode.value !== 'allow';
+      const notes = {
+        public: initial === 'public' ? 'No IP restrictions. Other security rules still apply.' : 'Saving removes the current IP restrictions.',
+        block: 'Listed visitors receive 403 Forbidden. Other security rules still apply.',
+        allow: 'Everyone outside this list receives 403 Forbidden, including you if your IP is missing. Other security rules still apply.'
+      };
+      document.getElementById('site-ip-note').textContent = notes[mode.value];
+    }
+    if (add) {
+      add.addEventListener('click', function () {
+        const ip = add.dataset.ip;
+        const lines = entries.value.trim().split(/\s+/);
+        if (!lines.includes(ip)) entries.value = [entries.value.trim(), ip].filter(Boolean).join('\n');
+        entries.focus();
+      });
+    }
+    mode.addEventListener('change', updateAccess);
+    updateAccess();
+  }
+
   function pageEscape(text) {
     return $('<span>').text(text == null ? '' : String(text)).html();
   }
@@ -3214,7 +3321,67 @@ $(function () {
       copyNotify(false, 'Could not copy');
     });
   });
-  $('.platform-copy-action').on('click', function () {
+  document.querySelectorAll('[data-forwarding]').forEach(function (box) {
+    const form = box.querySelector('form'), status = box.querySelector('output');
+    const enabled = form.elements.enabled, list = form.querySelector('fieldset');
+    let version = 0;
+    box.addEventListener('toggle', async function () {
+      const current = ++version;
+      form.hidden = true;
+      list.replaceChildren(list.querySelector('legend'));
+      if (!box.open) return;
+      status.textContent = 'Loading permissions…';
+      try {
+        const response = await fetch(form.action, {headers: {Accept: 'application/json'}});
+        const data = await response.json();
+        if (current !== version) return;
+        if (!response.ok || !data.revision) throw new Error(data.error || 'Could not load forwarding permissions.');
+        status.textContent = data.choices.length ? '' : data.enabled
+          ? 'Destinations unavailable. You can still turn off forwarding.'
+          : 'No eligible destinations. Link a local service or enable a localhost Docker relay.';
+        if (data.unavailable?.length) {
+          status.textContent = 'DeployCP cannot verify existing access to ' + data.unavailable.map(port => '127.0.0.1:' + port).join(', ') + '. Saving removes this access.';
+        }
+        if (!data.enabled && !data.choices.length) return;
+        form.elements.revision.value = data.revision;
+        enabled.checked = data.enabled;
+        box.querySelector('[data-reconnect]').hidden = !data.enabled;
+        for (const choice of data.choices) {
+          const label = document.createElement('label'), input = document.createElement('input');
+          input.type = 'checkbox';
+          input.name = 'destination';
+          input.value = choice.Key;
+          input.checked = choice.Selected;
+          label.className = 'flex items-center gap-2';
+          label.append(input, choice.Label + ' · 127.0.0.1:' + choice.Port);
+          list.append(label);
+          if (choice.Selected && form.dataset.ssh) {
+            const row = document.createElement('div'), code = document.createElement('code'), copy = document.createElement('button');
+            row.className = 'runtime-copy-row';
+            code.textContent = form.dataset.ssh.replace(/^ssh /, 'ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:' + choice.Port + ':127.0.0.1:' + choice.Port + ' ');
+            copy.type = 'button';
+            copy.className = 'platform-copy-action';
+            copy.dataset.copyValue = code.textContent;
+            copy.textContent = 'Copy tunnel';
+            row.append(code, copy);
+            list.append(row);
+            input.onchange = () => { row.hidden = !input.checked; };
+          }
+        }
+        function syncForwarding() {
+          list.disabled = !enabled.checked;
+          list.hidden = !enabled.checked;
+          form.querySelector('button[type=submit]').disabled = enabled.checked && !list.querySelector('input:checked');
+        }
+        form.onchange = syncForwarding;
+        syncForwarding();
+        form.hidden = false;
+      } catch (err) {
+        if (current === version) status.textContent = err.message;
+      }
+    });
+  });
+  $(document).on('click', '.platform-copy-action', function () {
     var $btn = $(this);
     var value = $.trim(String($btn.data('copyValue') || ''));
     var successMessage = $.trim(String($btn.data('copySuccess') || 'Copied'));

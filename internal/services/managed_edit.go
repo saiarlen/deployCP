@@ -187,10 +187,10 @@ func (s *AppService) updateManaged(ctx context.Context, id uint, in AppInput, ac
 			env[ev.Key] = ev.Value
 		}
 	}
-	return s.saveManaged(ctx, app, env, actor, ip, false)
+	return s.saveManaged(ctx, app, env, nil, actor, ip, false)
 }
 
-func (s *AppService) saveManaged(ctx context.Context, app *models.GoApp, env map[string]string, actor *uint, ip string, reset bool) error {
+func (s *AppService) saveManaged(ctx context.Context, app *models.GoApp, env map[string]string, portEnv *string, actor *uint, ip string, reset bool) error {
 	site, err := s.websites.Find(app.ID)
 	if err != nil {
 		return err
@@ -246,15 +246,14 @@ func (s *AppService) saveManaged(ctx context.Context, app *models.GoApp, env map
 	if e != nil {
 		return e
 	}
-	op := &hostops.Runtime{WorkDir: suffix, SiteRef: ref, Kind: app.Runtime, Version: version, Entry: strings.TrimPrefix(entry, app.WorkingDirectory+"/"), Port: app.Port, CPU: app.CPUQuota, Memory: app.MaxMemory, Args: app.StartArgs, Restart: app.RestartPolicy, Vars: runtimeVariables(env)}
+	op := &hostops.Runtime{PortEnv: portEnv, WorkDir: suffix, SiteRef: ref, Kind: app.Runtime, Version: version, Entry: strings.TrimPrefix(entry, app.WorkingDirectory+"/"), Port: app.Port, CPU: app.CPUQuota, Memory: app.MaxMemory, Args: app.StartArgs, Restart: app.RestartPolicy, Vars: runtimeVariables(env)}
 	if err = prepareManagedRuntime(ctx, app, op); err != nil {
 		return err
 	}
 	app.ProxyTarget = "http://127.0.0.1:" + env["PORT"]
 	app.AppWorkingDirectory = app.WorkingDirectory
 	err = s.repo.EditManaged(app, env, func() error {
-		_, e := hostops.Call(ctx, hostops.Request{Operation: operation, Runtime: op}, nil)
-		return e
+		return applyManagedRuntime(ctx, operation, op)
 	})
 	if err != nil {
 		return err
@@ -378,5 +377,5 @@ func (s *AppService) UpdateLaunch(ctx context.Context, id uint, work, entry, arg
 	} else {
 		app.EntryPoint = entry
 	}
-	return s.saveManaged(ctx, app, env, actor, ip, false)
+	return s.saveManaged(ctx, app, env, nil, actor, ip, false)
 }

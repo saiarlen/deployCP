@@ -46,6 +46,18 @@ The Linux installer binds the panel to 127.0.0.1. For setup, run `ssh -N -L 2024
 
 With a working TLS endpoint, set `PANEL_REQUIRE_HTTPS=true` and restart the service. HTTP requests then receive 403 and cookies require HTTPS. A loopback GET to `/robots.txt` remains available for the installer probe. Verify access from a separate browser while keeping SSH open. If the proxy is misconfigured, restore the prior environment over SSH and restart the panel. No hosted application URL needs to change.
 
+## Site IP access
+
+Open **Platforms → select a site → Security → IP Access Control**. Each managed site has its own policy. Existing blocked IPs remain blocked after upgrade. New sites start public.
+
+- **Public** removes site IP restrictions. Basic Authentication and bot rules still apply.
+- **Block selected IPs** returns HTTP 403 to listed addresses and networks.
+- **Allow only selected IPs** returns HTTP 403 to everyone outside the list. Add the addresses used by your team, monitoring and webhooks. An allowed visitor still needs to pass other site checks. The dedicated certificate challenge path remains available for validation.
+
+Use one address or CIDR network per line. Check the address shown by **Add my IP** before saving, especially when using a proxy or VPN. This button uses the address the panel sees. It is hidden for loopback and known Cloudflare proxy addresses. Switch back to Public from the dashboard if you exclude yourself. These settings leave dashboard access, SSH, firewall rules and Docker TCP relays unchanged.
+
+Disable the managed Varnish policy before editing. For proxied Cloudflare sites, enable real visitor IP restoration. Bypass caching and purge stored responses on any external CDN or reverse proxy before restricting access. A cache can serve a response without contacting Nginx. Keep backend ports private. Verify the domain and aliases from allowed and unlisted networks after saving. A denied external health check can show an access warning.
+
 ## Process and file boundaries
 
 The [controller and ingress](separated-panel.md) use separate non-login accounts. A socket-activated root helper handles privileged operations. The installer refuses to repurpose a pre-existing controller account. Restrict write access to the release, system units, configuration and backup hooks.

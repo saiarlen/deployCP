@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"deploycp/internal/hostops"
 	"deploycp/internal/jobs"
 
 	"encoding/json"
@@ -251,7 +252,8 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		firewallRules = []models.PanelFirewallRule{}
 	}
 
-	var firewallReport string
+	var firewallStatus hostops.FirewallStatus
+	relayPorts := map[string]bool{}
 	var relayRules []fiber.Map
 	var relayRulesUnavailable bool
 	if activeTab == "firewall" && h.base.Config.App.Separated {
@@ -259,7 +261,11 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		relayRulesUnavailable = err != nil
 		if err == nil {
 			for _, r := range rows {
-				relayRules = append(relayRules, fiber.Map{"URL": utils.PlatformShowURLWithAnchor("website", r.ID, "docker"), "Name": r.Domain, "Target": fmt.Sprintf("%d → %s:%d", r.Port, r.Service, r.Target), "Status": r.Status, "Sources": strings.Join(r.Sources, ", ")})
+				if r.Local {
+					continue
+				}
+				relayPorts[strconv.Itoa(r.Port)] = true
+				relayRules = append(relayRules, fiber.Map{"Port": r.Port, "URL": utils.PlatformShowURLWithAnchor("website", r.ID, "docker"), "Name": r.Domain, "Target": fmt.Sprintf("%s:%d", r.Service, r.Target), "Status": r.Status, "Sources": strings.Join(r.Sources, ", ")})
 			}
 		}
 	}
@@ -267,9 +273,16 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	if h.base.Config.App.Separated {
 		firewallRules = slices.DeleteFunc(firewallRules, services.ImportedFirewallRule)
 		firewallBackend = "UFW"
-		firewallReport, lockedRules, fwErr = h.firewallService.ReadOnlyRules(c.Context(), firewallRules)
-		firewallUnavailable = fwErr != nil
-		firewallHostActive = strings.HasPrefix(firewallReport, "Status: active")
+		if activeTab == "firewall" {
+			firewallStatus, lockedRules, fwErr = h.firewallService.ReadOnlyRules(c.Context(), firewallRules)
+			firewallUnavailable = fwErr != nil
+			firewallHostActive = strings.HasPrefix(firewallStatus.Report, "Status: active")
+			firewallStatus.Entries = slices.DeleteFunc(firewallStatus.Entries, func(e hostops.FirewallEntry) bool { return e.Relay && relayPorts[e.Port] })
+		} else {
+			for _, r := range firewallRules {
+				lockedRules[r.ID] = true
+			}
+		}
 	}
 
 	customDomain, _ := h.service.Get("panel_custom_domain")
@@ -347,7 +360,9 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		"PanelLogs":                h.panelLogsForView(),
 		"SSHProtectionAvailable":   h.base.Config.App.Separated,
 		"FirewallRules":            firewallRules,
-		"FirewallReport":           firewallReport,
+		"FirewallReport":           firewallStatus.Report,
+		"HostRules":                firewallStatus.Entries,
+		"FirewallSSHPorts":         strings.Join(firewallStatus.SSHPorts, ", "),
 		"RelayRules":               relayRules,
 		"RelayRulesUnavailable":    relayRulesUnavailable,
 		"LockedRules":              lockedRules,
@@ -906,6 +921,27 @@ func (h *SettingsHandler) FirewallCreate(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/settings?tab=firewall")
 	}
+	if c.FormValue("adopt") == "yes" {
+		if !h.base.Config.App.Separated || h.firewallService == nil || !rule.Enabled || services.ImportedFirewallRule(*rule) {
+			err = fmt.Errorf("This rule cannot be adopted")
+		} else if err = h.checkFirewallDuplicate(rule); err == nil {
+			// Never delete a host rule to roll back a failed import.
+			if err = h.firewalls.Create(rule); err == nil {
+				if err = h.firewallService.AdoptRule(c.Context(), rule); err != nil {
+					if h.firewalls.Delete(rule.ID) != nil {
+						err = fmt.Errorf("Adoption failed. Check the unverified saved rule and UFW")
+					}
+				}
+			}
+		}
+		if err != nil {
+			h.base.Sessions.SetFlash(c, err.Error())
+		} else {
+			h.audit.Record(currentUserID(c), "firewall_rule.adopt", "firewall_rule", fmt.Sprint(rule.ID), c.IP(), rule)
+			h.base.Sessions.SetFlash(c, "Firewall rule adopted")
+		}
+		return c.Redirect("/settings?tab=firewall")
+	}
 	if err := h.saveFirewallRule(c, nil, rule); err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/settings?tab=firewall")
@@ -926,7 +962,18 @@ func (h *SettingsHandler) FirewallUpdate(c *fiber.Ctx) error {
 		h.base.Sessions.SetFlash(c, "firewall rule not found")
 		return c.Redirect("/settings?tab=firewall")
 	}
-	rule, err := h.firewallInputFromForm(c, id)
+	var rule *models.PanelFirewallRule
+	if toggle := c.FormValue("toggle"); toggle != "" {
+		if toggle != "enable" && toggle != "disable" || (toggle == "enable") == existing.Enabled {
+			h.base.Sessions.SetFlash(c, "This rule has changed. Refresh and try again")
+			return c.Redirect("/settings?tab=firewall")
+		}
+		next := *existing
+		next.Enabled = toggle == "enable"
+		rule = &next
+	} else {
+		rule, err = h.firewallInputFromForm(c, id)
+	}
 	if err != nil {
 		h.base.Sessions.SetFlash(c, err.Error())
 		return c.Redirect("/settings?tab=firewall")
@@ -960,10 +1007,31 @@ func (h *SettingsHandler) FirewallDelete(c *fiber.Ctx) error {
 	return c.Redirect("/settings?tab=firewall")
 }
 
+func (h *SettingsHandler) checkFirewallDuplicate(rule *models.PanelFirewallRule) error {
+	rules, err := h.firewalls.List()
+	if err != nil {
+		return fmt.Errorf("Could not check existing firewall rules")
+	}
+	for _, r := range rules {
+		if r.ID != rule.ID && !services.ImportedFirewallRule(r) && r.Port == rule.Port && r.Protocol == rule.Protocol && services.FirewallSource(r.Source) == rule.Source && (r.Action == rule.Action || r.Enabled && rule.Enabled) {
+			return fmt.Errorf("A rule already exists for this source, protocol and port. Edit the existing rule")
+		}
+	}
+	return nil
+}
+
 // The host operation lock serializes these changes. Keep SQLite writes short
 // and reverse a managed host change if saving the matching row fails.
 func (h *SettingsHandler) saveFirewallRule(c *fiber.Ctx, before, after *models.PanelFirewallRule) error {
 	managed := h.base.Config.App.Separated
+	if rev := c.FormValue("revision"); before != nil && rev != "" && rev != strconv.FormatInt(before.UpdatedAt.UnixNano(), 10) {
+		return fmt.Errorf("This rule changed. Review the current rule and try again")
+	}
+	if managed && after != nil {
+		if err := h.checkFirewallDuplicate(after); err != nil {
+			return err
+		}
+	}
 	if managed && ((before != nil && services.ImportedFirewallRule(*before)) || (after != nil && services.ImportedFirewallRule(*after))) {
 		return fmt.Errorf("imported firewall rules are read-only")
 	}
@@ -1002,6 +1070,9 @@ func (h *SettingsHandler) firewallInputFromForm(c *fiber.Ctx, id uint) (*models.
 	protocol := strings.ToLower(strings.TrimSpace(c.FormValue("protocol")))
 	port := strings.TrimSpace(c.FormValue("port"))
 	source := strings.TrimSpace(c.FormValue("source"))
+	if h.base.Config.App.Separated {
+		source = services.FirewallSource(source)
+	}
 	action := strings.ToLower(strings.TrimSpace(c.FormValue("action")))
 	status := strings.ToLower(strings.TrimSpace(c.FormValue("status")))
 	description := strings.TrimSpace(c.FormValue("description"))

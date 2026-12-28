@@ -410,6 +410,7 @@ type VarnishConfig struct {
 }
 
 type IPBlock struct {
+	AllowOnly bool   `gorm:"not null;default:false"`
 	ID        uint   `gorm:"primaryKey"`
 	WebsiteID uint   `gorm:"index;not null"`
 	IP        string `gorm:"size:60;not null"`

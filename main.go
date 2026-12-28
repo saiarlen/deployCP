@@ -30,6 +30,21 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "runtime-ready" {
+		if err := hostops.RuntimeReady(os.Args[2], os.Args[3]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "runtime-guard" {
+		if err := hostops.GuardRuntime(os.Args[2], os.Args[3]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) >= 3 && os.Args[1] == "runtime-exec" {
+		log.Fatal(hostops.ExecRuntime(os.Args[2:]))
+	}
 	if len(os.Args) == 3 && os.Args[1] == "docker-relay-verify" {
 		if err := hostops.VerifyRelay(os.Args[2]); err != nil {
 			log.Fatal(err)

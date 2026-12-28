@@ -7,6 +7,7 @@ import (
 	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/utils"
+	"deploycp/internal/webpolicy"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -96,4 +97,33 @@ func (s *WebsiteService) PurgeCache(ctx context.Context, site *models.Website, p
 	}
 	s.audit.Record(actor, "site-cache-purge", "website", fmt.Sprint(site.ID), ip, path)
 	return nil
+}
+
+func (s *WebsiteService) SetIPAccess(ctx context.Context, id uint, mode, raw, revision string, actor *uint, ip string) error {
+	if !s.cfg.App.Separated {
+		return fmt.Errorf("managed platform required")
+	}
+	next, err := webpolicy.ParseIPAccess(mode, raw)
+	if err != nil {
+		return err
+	}
+	site, err := s.repo.Find(id)
+	if err != nil {
+		return err
+	}
+	ref, err := managedRef(site)
+	if err != nil {
+		return err
+	}
+	change := &hostops.RuleChange{SiteRef: ref, Access: &next, Revision: revision}
+	err = s.repo.ReplaceIPAccess(id, revision, next, func() error {
+		if _, e := hostops.Call(ctx, hostops.Request{Operation: "web-ip-access", Rule: change}, nil); e != nil {
+			return fmt.Errorf("IP access change refused. Check Varnish and the managed site configuration")
+		}
+		return nil
+	})
+	if err == nil {
+		s.audit.Record(actor, "web-ip-access", "website", fmt.Sprint(id), ip, map[string]any{"mode": mode, "entries": len(next.IPs)})
+	}
+	return err
 }

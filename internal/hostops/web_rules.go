@@ -16,12 +16,15 @@ import (
 )
 
 type WebRules struct {
+	AllowOnly         bool `json:",omitempty"`
 	IPs, Bots, Exempt []string
 	AuthFile          string
 	Cloudflare        bool
 }
 
 type RuleChange struct {
+	Access   *webpolicy.IPAccess `json:",omitempty"`
+	Revision string              `json:",omitempty"`
 	SiteRef
 	Value, Hash string
 	Enabled     bool
@@ -44,6 +47,15 @@ func validAddress(value string) bool {
 
 func (a RuleChange) validate(op string) error {
 	if !a.valid() {
+		return denied
+	}
+	if op == "web-ip-access" {
+		if a.Access == nil || !a.Access.Valid() || len(a.Revision) != 64 || a.Hash != "" || a.Value != "" || a.Enabled || len(a.Exempt) != 0 {
+			return denied
+		}
+		return nil
+	}
+	if a.Access != nil || a.Revision != "" {
 		return denied
 	}
 	if op == "web-auth" && a.Enabled {
@@ -88,6 +100,13 @@ func (a RuleChange) apply(ctx context.Context, op string) response {
 		}
 		next := s
 		switch op {
+		case "web-ip-access":
+			current := webpolicy.IPAccess{AllowOnly: s.Rules.AllowOnly, IPs: s.Rules.IPs}
+			if current.Revision() != a.Revision {
+				return denied
+			}
+			next.Rules.IPs = a.Access.IPs
+			next.Rules.AllowOnly = a.Access.AllowOnly
 		case "web-cloudflare":
 			next.Rules.Cloudflare = a.Enabled
 		case "web-auth":
@@ -121,6 +140,9 @@ func (a RuleChange) apply(ctx context.Context, op string) response {
 			list := &next.Rules.IPs
 			if strings.HasPrefix(op, "web-bot-") {
 				list = &next.Rules.Bots
+			} else if s.Rules.AllowOnly {
+				// Older block-only forms must never mutate an allowlist.
+				return denied
 			}
 			i := slices.Index(*list, a.Value)
 			if strings.HasSuffix(op, "-add") {
@@ -160,7 +182,16 @@ func (s siteRecord) securityConfig() (string, string) {
 		}
 		rules.WriteString("real_ip_header CF-Connecting-IP;\n real_ip_recursive on;\n ")
 	}
-	if len(s.Rules.IPs) > 0 {
+	if s.Rules.AllowOnly {
+		// Check before redirects, maintenance, auth exemptions and app routing.
+		// Only the static ACME token location remains available to other clients.
+		fmt.Fprintf(&before, "geo $dcp_private_%d { default 1;\n", s.ID)
+		for _, ip := range s.Rules.IPs {
+			fmt.Fprintf(&before, " %s 0;\n", ip)
+		}
+		fmt.Fprintf(&before, "}\nmap $uri $dcp_block_%d { default $dcp_private_%d; ~^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+$ 0; }\n", s.ID, s.ID)
+		fmt.Fprintf(&rules, "if ($dcp_block_%d) { return 403; }\n ", s.ID)
+	} else if len(s.Rules.IPs) > 0 {
 		fmt.Fprintf(&before, "geo $dcp_block_%d { default 0;\n", s.ID)
 		for _, ip := range s.Rules.IPs {
 			fmt.Fprintf(&before, " %s 1;\n", ip)

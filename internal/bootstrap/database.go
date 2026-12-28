@@ -74,7 +74,19 @@ func databaseLogger() logger.Interface {
 
 // v1.2 never adopts an unknown database. Append future changes to this list
 // and write their ledger entry in the same transaction as the schema change.
-var schemaMigrations = []func(*gorm.DB) error{createSchema, jobs.Migrate, backupAuthentication, publicSubpath, jobs.Migrate, maintenanceMessage, managedBuildSettings, func(db *gorm.DB) error { return db.AutoMigrate(&models.DockerMetric{}) }}
+var schemaMigrations = []func(*gorm.DB) error{
+	createSchema, jobs.Migrate, backupAuthentication, publicSubpath, jobs.Migrate,
+	maintenanceMessage, managedBuildSettings,
+	func(db *gorm.DB) error { return db.AutoMigrate(&models.DockerMetric{}) },
+	siteIPAccess,
+}
+
+func siteIPAccess(db *gorm.DB) error {
+	if db.Migrator().HasColumn(&models.IPBlock{}, "AllowOnly") {
+		return nil
+	}
+	return db.Migrator().AddColumn(&models.IPBlock{}, "AllowOnly")
+}
 
 func managedBuildSettings(db *gorm.DB) error {
 	for _, field := range []string{"BuildPreset", "BuildSubdir"} {

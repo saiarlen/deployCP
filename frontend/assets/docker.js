@@ -106,6 +106,13 @@ document.querySelectorAll('[data-docker]').forEach(root => {
     portCheck('');
     relayMessage('');
   }
+  function relayAccess(){
+    const {local,sources}=relayForm.elements;
+    const privateOnly=local.value==='on';
+    sources.disabled=privateOnly;
+    $('[data-public-access]').hidden=privateOnly;
+    $('[data-local-help]').hidden=!privateOnly;
+  }
   function editRelay(service,existing){
     closeRelay();
     const ports=relayRows.find(r=>r.Name===service)?.TCPPorts||[];
@@ -116,10 +123,13 @@ document.querySelectorAll('[data-docker]').forEach(root => {
     target.value=existing?.Target||(ports.length===1?ports[0]:'');
     port.readOnly=!!existing;
     port.value=existing?.Port||'';
-    sources.value=existing?.Sources.join('\n')||'';
+    relayForm.elements.local.value=existing && !existing.Local?'off':'on';
+    relayForm.elements.local.disabled=!!existing;
+    relayAccess();
+    sources.value=existing?.Sources?.join('\n')||'';
     relayForm.querySelector('[type=submit]').textContent=existing?'Save changes':'Enable relay';
     relayForm.hidden=false;
-    (existing?sources:target.value?port:target).focus();
+    (existing?(existing.Local?target:sources):target.value?port:target).focus();
   }
   function relayPost(action,fields){
     const body=new URLSearchParams(fields);
@@ -129,9 +139,14 @@ document.querySelectorAll('[data-docker]').forEach(root => {
   }
   async function saveRelay(action,fields){
     if(busy)return;
-    if(action==='remove' && !confirm('Remove the relay on port '+fields.port+'? This closes connections, removes its firewall rules and releases the port.'))return;
-    if(action==='disable' && !confirm('Close active connections and remove the relay firewall rules? Port '+fields.port+' stays reserved.'))return;
-    if(action==='edit' && editing.existing.Enabled && !confirm('Apply the new settings and reconnect the relay? Existing connections will close.'))return;
+    if(action==='edit' && editing.existing.Local && Number(fields.target)===editing.existing.Target){
+      closeRelay();
+      relayMessage('Destination unchanged. SSH permissions were preserved.');
+      return;
+    }
+    if(action==='remove' && !confirm('Remove the relay on port '+fields.port+'? This closes connections, revokes associated SSH access and firewall rules and releases the port.'))return;
+    if(action==='disable' && !confirm('Close active connections and revoke associated SSH access and firewall rules? Port '+fields.port+' stays reserved.'))return;
+    if(action==='edit' && editing.existing.Enabled && !confirm(editing.existing.Local?'Changing this destination revokes its SSH permissions and closes affected sessions. Continue?':'Apply the new settings and reconnect the relay? Existing connections will close.'))return;
     clearTimeout(portTimer);
     busy=true;
     relayVersion++;
@@ -148,18 +163,20 @@ document.querySelectorAll('[data-docker]').forEach(root => {
   }
   if(relayBox){
     $('[data-relay-cancel]').onclick=closeRelay;
+    relayForm.elements.local.onchange=()=>{relayAccess();relayForm.elements.port.oninput();};
     relayForm.elements.port.oninput=()=>{
       clearTimeout(portTimer);
       const input=relayForm.elements.port, port=input.value, state=editing;
       portCheck('');
       if(!input.validity.valid || input.readOnly)return;
+      const local=relayForm.elements.local.value;
       portTimer=setTimeout(()=>{
         checkingPort=checkingPort.then(async()=>{
-          const current=()=>!busy && editing===state && input.value===port;
+          const current=()=>!busy && editing===state && input.value===port && relayForm.elements.local.value===local;
           if(!current())return;
           portCheck('Checking port…');
           try{
-            await relayPost('check',{port});
+            await relayPost('check',{port,local});
             if(current())portCheck('Port '+port+' is available.');
           }catch(e){if(current())portCheck(e.message,true);}
         });
@@ -169,6 +186,7 @@ document.querySelectorAll('[data-docker]').forEach(root => {
       e.preventDefault();
       if(!editing)return;
       const fields=Object.fromEntries(new FormData(relayForm));
+      fields.local=relayForm.elements.local.value;
       fields.service=editing.service;
       fields.active=editing.active;
       if(editing.existing)fields.revision=editing.existing.Revision;
@@ -209,12 +227,12 @@ document.querySelectorAll('[data-docker]').forEach(root => {
       for(const r of relays){
         const block=node('div',null,'dc-row');
         const bar=node('div',null,'dc-bar');
-        bar.append(node('strong',location.hostname+':'+r.Port+' → '+r.Service+':'+r.Target),
+        bar.append(node('strong',(r.Local?'127.0.0.1':location.hostname)+':'+r.Port+' → '+r.Service+':'+r.Target),
           node('span',r.Status,'badge '+(r.Status==='Active'?'badge-ok':'badge-neutral')));
-        block.append(bar,node('small','Allowed from '+r.Sources.join(', ')));
-        if(r.Status==='Suspended')block.append(node('small','Check service health, the container port and UFW. DeployCP retries automatically.'));
+        block.append(bar,node('small',r.Local?'Localhost only · SSH forwarding is managed in SSH/FTP':'Allowed from '+r.Sources.join(', ')));
+        if(r.Status==='Suspended')block.append(node('small','Check service health, the container port and any firewall rules. DeployCP retries automatically.'));
         if(r.Status==='Check firewall')block.append(node('small','UFW or its saved rules differ from this relay. Check Firewall settings, then disable and re-enable the relay.'));
-        if(r.Pending)block.append(node('small','Check the relay unit and UFW before retrying removal.'));
+        if(r.Pending)block.append(node('small','Check the relay unit and any firewall rules before retrying removal.'));
         const actions=node('div',null,'dc-bar');
         if(!r.Pending){
           if(relayActive)actions.append(relayButton('Edit',()=>editRelay(r.Service,r)));
@@ -225,7 +243,7 @@ document.querySelectorAll('[data-docker]').forEach(root => {
         block.append(actions);
         list.append(block);
       }
-      if(relays.length)list.append(node('small','Use the server IP if the panel hostname is proxied. Check any provider firewall separately.'));
+      if(relays.some(r=>!r.Local))list.append(node('small','Use the server IP if the panel hostname is proxied. Check any provider firewall separately.'));
     }catch(e){
       if(version!==relayVersion)return;
       relayBox.hidden=false;

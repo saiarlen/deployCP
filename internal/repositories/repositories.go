@@ -1321,7 +1321,7 @@ type IPBlockRepository struct{ db *gorm.DB }
 
 func (r *IPBlockRepository) ListByWebsite(websiteID uint) ([]models.IPBlock, error) {
 	var items []models.IPBlock
-	err := r.db.Where("website_id = ?", websiteID).Order("id desc").Find(&items).Error
+	err := r.db.Where("website_id = ?", websiteID).Order("id asc").Find(&items).Error
 	return items, err
 }
 func (r *IPBlockRepository) Create(item *models.IPBlock) error { return r.db.Create(item).Error }

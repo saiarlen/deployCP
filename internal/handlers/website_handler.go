@@ -26,6 +26,7 @@ import (
 	"deploycp/internal/services"
 	"deploycp/internal/utils"
 	"deploycp/internal/validators"
+	"deploycp/internal/webpolicy"
 )
 
 var sshHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
@@ -225,7 +226,20 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 
 	cronJobs, _ := h.cronJobs.ListByWebsite(id)
 	varnishCfg, _ := h.varnish.FindByWebsite(id)
-	ipBlocks, _ := h.ipBlocks.ListByWebsite(id)
+	ipBlocks, err := h.ipBlocks.ListByWebsite(id)
+	if err != nil {
+		return fiber.NewError(500, "Cannot load site IP rules")
+	}
+	access, err := repositories.SiteIPAccess(ipBlocks)
+	if err != nil {
+		return fiber.NewError(500, "Cannot read site IP rules")
+	}
+	clientIP := ""
+	// A tunnel or an upstream proxy can report a shared address instead
+	// of the visitor. Do not offer that address as a one-click exemption.
+	if addr := net.ParseIP(c.IP()); addr != nil && addr.IsGlobalUnicast() && !panelIPMatchesList(addr.String(), strings.Join(webpolicy.CloudflareIPs(), "\n")) {
+		clientIP = addr.String()
+	}
 	botBlocks, _ := h.botBlocks.ListByWebsite(id)
 	basicAuth, _ := h.basicAuths.FindByWebsite(id)
 	cloudflareCfg, _ := h.cloudflareCfgs.FindByWebsite(id)
@@ -413,6 +427,10 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		"CacheBlocked":        h.base.Config.App.Separated && (!cacheReady || !item.Enabled || len(ipBlocks)+len(botBlocks) > 0 || basicAuth != nil && basicAuth.Enabled),
 		"VarnishCfg":          varnishCfg,
 		"IPBlocks":            ipBlocks,
+		"SiteIPMode":          access.Mode(),
+		"SiteIPList":          strings.Join(access.IPs, "\n"),
+		"SiteIPRevision":      access.Revision(),
+		"SiteClientIP":        clientIP,
 		"BotBlocks":           botBlocks,
 		"BasicAuth":           basicAuth,
 		"CloudflareConfig":    cloudflareCfg,
@@ -1587,7 +1605,24 @@ func (h *WebsiteHandler) ManageUpdateVarnish(c *fiber.Ctx) error {
 	return c.Redirect(platformURLWithTab("website", id, "varnish"))
 }
 
-// ── Security: IP Blocks ──
+// ── Security: IP access ──
+func (h *WebsiteHandler) ManageIPAccess(c *fiber.Ctx) error {
+	id, err := repositories.ParseID(c.Params("id"))
+	if err != nil {
+		return c.Status(400).SendString(err.Error())
+	}
+	err = h.service.SetIPAccess(c.Context(), id, c.FormValue("mode"), c.FormValue("addresses"), c.FormValue("ip_revision"), currentUserID(c), c.IP())
+	if err != nil {
+		h.base.Sessions.SetFlash(c, err.Error())
+	} else {
+		msg := "Site IP access saved"
+		if c.FormValue("mode") == "allow" && !panelIPMatchesList(c.IP(), c.FormValue("addresses")) {
+			msg = "Site IP access saved. Your current panel IP is outside this allowlist."
+		}
+		h.base.Sessions.SetFlash(c, msg)
+	}
+	return c.Redirect(platformURLWithTab("website", id, "security"))
+}
 
 func (h *WebsiteHandler) ManageAddIPBlock(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
@@ -1868,7 +1903,7 @@ func (h *WebsiteHandler) ManageUpdatePlatformRuntime(c *fiber.Ctx) error {
 		}
 	}
 	if linkedApp != nil {
-		if err := h.appService.UpdateRuntimeSettings(c.Context(), linkedApp.ID, linkedApp.ProcessManager, linkedApp.Workers, linkedApp.WorkerClass, linkedApp.MaxMemory, nil, linkedApp.Timeout, linkedApp.ExecMode, linkedApp.RestartPolicy, linkedApp.HealthPath, linkedApp.Port, version, "reconfigure", currentUserID(c), c.IP()); err != nil {
+		if err := h.appService.UpdateRuntimeSettings(c.Context(), linkedApp.ID, linkedApp.ProcessManager, linkedApp.Workers, linkedApp.WorkerClass, linkedApp.MaxMemory, nil, linkedApp.Timeout, linkedApp.ExecMode, linkedApp.RestartPolicy, linkedApp.HealthPath, linkedApp.Port, version, "reconfigure", nil, currentUserID(c), c.IP()); err != nil {
 			h.base.Sessions.SetFlash(c, err.Error())
 			return c.Redirect(platformURLWithTab("website", id, "settings"))
 		}
@@ -2713,6 +2748,7 @@ func (h *WebsiteHandler) ManageCreateLinkedApp(c *fiber.Ctx) error {
 		ExecMode:         strings.TrimSpace(c.FormValue("exec_mode")),
 		WebsiteID:        &site.ID,
 		Enabled:          true,
+		PortEnv:          runtimePortVariable(c),
 		Env:              map[string]string{"RUNTIME_VERSION": runtimeVersion, "PORT": strconv.Itoa(port), "HOST": "127.0.0.1"},
 	}, currentUserID(c), c.IP())
 	if err != nil {

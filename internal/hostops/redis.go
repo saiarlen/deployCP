@@ -104,7 +104,7 @@ func (r Redis) apply(ctx context.Context, op string) error {
 			return ctl("start", unit)
 		}
 		if op == "redis-create" {
-			if !os.IsNotExist(err) || ctl("cat", unit) == nil {
+			if !os.IsNotExist(err) || forwardPortReserved(r.Port) || otherServiceOwnsPort(r.Port, SiteRef{}, 0) || ctl("cat", unit) == nil {
 				return denied
 			}
 			for _, p := range []string{"/var/lib/" + name, "/var/lib/private/" + name, path, path + ".d"} {
@@ -138,6 +138,9 @@ func (r Redis) apply(ctx context.Context, op string) error {
 			return denied
 		}
 		if op == "redis-delete" {
+			if err := revokeForwards(ctx, func(g ForwardRequest, t ForwardTarget) bool { return t.Kind == "redis" && t.Resource == r.ID }); err != nil {
+				return err
+			}
 			if err = ctl("disable", "--now", unit); err != nil {
 				return err
 			}

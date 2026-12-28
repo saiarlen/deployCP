@@ -26,6 +26,7 @@ func TestManagedPlatformAccess(t *testing.T) {
 		app.Get(prefix+"/:id/manage/log-files", handler)
 		app.Get(prefix+"/:id/manage/log-content", handler)
 		app.Post(prefix+"/:id/manage/domain", handler)
+		app.Post(prefix+"/:id/manage/security/ip-access", handler)
 		app.Post(prefix+"/:id/manage/site-user", handler)
 	}
 	for method, tests := range map[string]map[string]int{
@@ -36,14 +37,16 @@ func TestManagedPlatformAccess(t *testing.T) {
 			"/websites/15/manage/log-files":                        403,
 		},
 		"POST": {
-			"/websites/12/manage/domain":    204,
-			"/apps/12/manage/site-user":     204,
-			"/apps/15/manage/domain":        403,
-			"/websites/15/manage/site-user": 403,
-			"/Apps/15/manage/site-user":     403,
-			"/Websites/15/manage/domain":    403,
-			"/apps/15x/manage/site-user":    400,
-			"/websites/12.1/manage/domain":  400,
+			"/websites/12/manage/domain":             204,
+			"/websites/12/manage/security/ip-access": 204,
+			"/websites/15/manage/security/ip-access": 403,
+			"/apps/12/manage/site-user":              204,
+			"/apps/15/manage/domain":                 403,
+			"/websites/15/manage/site-user":          403,
+			"/Apps/15/manage/site-user":              403,
+			"/Websites/15/manage/domain":             403,
+			"/apps/15x/manage/site-user":             400,
+			"/websites/12.1/manage/domain":           400,
 		},
 	} {
 		for path, want := range tests {

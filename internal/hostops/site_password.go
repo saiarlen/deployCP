@@ -73,6 +73,10 @@ func (s SitePassword) rotate(ctx context.Context) error {
 		if !passwordActive(ctx, u.Username) {
 			return denied
 		}
+		// A password reset can transfer access to a different person.
+		if err := revokeForwards(ctx, func(g ForwardRequest, _ ForwardTarget) bool { return g.User == s.User && g.UID == s.UID }); err != nil {
+			return err
+		}
 		cmd := command(ctx, "/usr/sbin/chpasswd")
 		cmd.Stdin = strings.NewReader(u.Username + ":" + s.Password + "\n")
 		return cmd.Run()

@@ -36,7 +36,7 @@ This document is written from the application code, not from assumptions about t
 | Redis | Managed Redis connections, credentials, info, password reset, delete | `database_service.go`, `reconcile_service.go` |
 | SSL | Let's Encrypt, import, self-signed, renew, delete | `ssl_service.go` |
 | Domains and proxy | Primary domain, aliases, linked app proxy, custom vhost | `website_service.go`, nginx config templates |
-| Security | IP block, bot block, Basic Auth, Cloudflare mode, panel security | `website_service.go`, `settings_handler.go` |
+| Security | IP allow and block lists, bot block, Basic Auth, Cloudflare mode, panel security | `website_service.go`, `settings_handler.go` |
 | FTP | ProFTPD config, FTP users, password reset, delete, reconcile | `ftp_service.go` |
 | File manager | Scoped elFinder connector for platform files | `elfinder_handler.go` |
 | Cron | Per-platform cron wrapper scripts and `/etc/cron.d` entries | `cron_service.go` |
@@ -816,11 +816,11 @@ The file manager connector supports:
 
 ## Security Controls
 
-### IP blocking
+### Site IP access
 
-- Adds platform-level IP block records.
-- Deletes IP block records.
-- Applies generated security config through platform routing.
+- Supports public, blocklist and allowlist modes on managed websites and linked apps.
+- Applies the selected policy to the site and its aliases through Nginx.
+- Validates the full list and rejects stale updates before switching policies.
 
 ### Bot blocking
 
@@ -1064,7 +1064,7 @@ The service catalog includes host services such as:
 | `SystemMetricSnapshot` | Historical dashboard metrics. |
 | `CronJob` | Platform cron jobs. |
 | `VarnishConfig` | Platform Varnish cache settings. |
-| `IPBlock` | Platform IP block rules. |
+| `IPBlock` | Platform IP rules with an allow-only flag. |
 | `BotBlock` | Platform bot block rules. |
 | `BasicAuth` | Platform Basic Auth configuration. |
 | `CloudflareConfig` | Platform Cloudflare configuration. |

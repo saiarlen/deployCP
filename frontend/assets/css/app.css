@@ -1882,6 +1882,10 @@ body.light-theme .settings-tab-active { color: var(--primary-dark); }
   gap: var(--space-3);
 }
 
+[data-forwarding] [hidden] {
+  display: none;
+}
+
 .runtime-copy-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1903,6 +1907,17 @@ body.light-theme .settings-tab-active { color: var(--primary-dark); }
   font-family: var(--mono);
   font-size: 0.78rem;
   color: var(--text);
+}
+
+[data-forwarding] .runtime-copy-row code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  [data-forwarding] .runtime-copy-row {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
 }
 
 .runtime-health-strip {
@@ -5858,3 +5873,47 @@ body.light-theme .pw-runtime-head h4 {
 .dc-db [data-tables] button{font-size:.83rem;white-space:normal;overflow-wrap:anywhere}
 .dc-db [data-results] pre{white-space:pre;max-height:55vh}
 .dc-db [data-tables]:empty{display:none}
+
+/* Firewall inventory keeps the source and policy visible during edits. */
+.fw-panel { overflow: hidden; font-size: .875rem; }
+.fw-toolbar, .fw-protection, .fw-actions, .fw-protection > * {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem;
+}
+.fw-toolbar, .fw-protection { justify-content: space-between; gap: .875rem; padding: 1.125rem 1.5rem; }
+.fw-protection { background: var(--bg-subtle); border-top: 1px solid var(--border); padding-block: .75rem; }
+.fw-protection svg { width: 17px; color: var(--primary-light); }
+.fw-grid {
+  display: grid; align-items: center; gap: .75rem;
+  grid-template-columns: 1.3fr 1.35fr .72fr .9fr 1fr minmax(230px, 1.45fr);
+  padding: .9rem 1.5rem; border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.fw-grid > * { min-width: 0; overflow-wrap: anywhere; }
+.fw-head, .fw-row small, .fw-protection form span, .fw-muted { color: var(--text-sec); font-size: .8125rem; }
+.fw-head { font-weight: 500; padding-block: .65rem; }
+.fw-head > :last-child { text-align: right; }
+.fw-row small { display: block; margin-top: .15rem; }
+.fw-row .fw-actions { justify-content: flex-end; gap: .375rem; }
+.fw-row .btn, .fw-protection .btn { min-height: 32px; padding: .4rem .7rem; font-size: .8125rem; }
+.fw-row .fw-actions > svg { width: 14px; }
+.fw-policy { text-transform: capitalize; font-weight: 500; }
+.fw-deny { color: var(--danger); }
+.fw-state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: .45rem; vertical-align: .1em; border-radius: 50%; background: var(--text-muted); }
+.fw-live::before { background: var(--success); }
+.fw-locked { font-size: .8125rem; }
+.fw-editor, .fw-report, .fw-note { padding: 1rem 1.5rem; border-top: 1px solid var(--border); }
+.fw-editor { background: var(--bg-subtle); }
+.fw-editor[hidden] { display: none; }
+.fw-report summary { cursor: pointer; font-weight: 500; }
+.fw-note { line-height: 1.55; }
+@media (max-width: 940px) {
+  .fw-head { display: none; }
+  .fw-toolbar, .fw-protection, .fw-editor, .fw-report, .fw-note, .fw-row { padding: 1rem; }
+  .fw-row { grid-template-columns: 1fr 1fr; gap: .6rem 1rem; }
+  .fw-source { grid-column: 1 / -1; grid-row: 2; }
+  .fw-source::before { content: "From "; color: var(--text-sec); }
+  .fw-row > :nth-child(4)::before { content: "Owner · "; color: var(--text-sec); }
+  .fw-row > :nth-child(5) { grid-column: 2; grid-row: 1; text-align: right; }
+  .fw-row .fw-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .fw-row .btn { min-height: 38px; }
+}

@@ -97,6 +97,9 @@ func (s *PortInfoService) View(ctx context.Context, portQuery string) PortInfoVi
 			}
 			for _, r := range rows {
 				row := PortInfoRow{Name: r.Domain, Runtime: "Docker", ProcessManager: "TCP relay", Host: "0.0.0.0", Port: r.Port, ServiceName: fmt.Sprintf("%s:%d", r.Service, r.Target), Status: r.Status, Running: r.Status == "Active", CPU: "—", Memory: "—", Disk: "—"}
+				if r.Local {
+					row.Host = "127.0.0.1"
+				}
 				switch r.Status {
 				case "Active":
 					view.RunningCount++

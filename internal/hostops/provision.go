@@ -249,6 +249,9 @@ func (ref SiteRef) ownedRecord() (siteRecord, error) {
 	if err != nil || json.Unmarshal(data, &s) != nil || s.SiteRef != ref || s.UID < 1000 || s.GID < 1000 {
 		return s, denied
 	}
+	if s.Rules.AllowOnly && !(webpolicy.IPAccess{AllowOnly: true, IPs: s.Rules.IPs}).Valid() {
+		return s, denied
+	}
 	if !ValidMaintenanceMessage(s.MaintenanceMessage) || !validMaintenanceList(s.MaintenanceIPs) || !webpolicy.ValidPublicSubpath(s.PublicSubpath) || s.PublicSubpath != "" && s.Kind != "static" && s.Kind != "php" {
 		return s, denied
 	}
@@ -345,7 +348,7 @@ func (s *siteRecord) create(ctx context.Context, password string) (err error) {
 	if ftp, err := os.ReadFile(ftpUsers); err == nil && strings.Contains("\n"+string(ftp), "\n"+s.User+":") || err != nil && !os.IsNotExist(err) {
 		return denied
 	}
-	if _, e := user.Lookup(s.User); e == nil {
+	if _, e := user.Lookup(s.User); e == nil || !unusedForwardName(s.User) {
 		return denied
 	}
 	shell := "/usr/sbin/nologin"

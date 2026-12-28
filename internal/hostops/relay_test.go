@@ -80,6 +80,15 @@ func TestRelayProtectsSSHListenAddresses(t *testing.T) {
 			t.Fatal("allowed SSH port", port)
 		}
 	}
+	combined := combineSSHPorts(ssh, "8000,18772")
+	if sshPortFree(combined, "18772") || sshPortFree(combined, "8000") || sshPortFree(combined, "7722") || !sshPortFree(combined, "13306") {
+		t.Fatal("socket and configured port protection")
+	}
+	for _, value := range []string{"", "broken", "22,", "22,0", "22,65536"} {
+		if sshPortFree(combineSSHPorts(ssh, value), "13306") {
+			t.Fatal("accepted invalid listener list", value)
+		}
+	}
 	if !sshPortFree(ssh, "13306") || sshPortFree("gatewayports no\n", "13306") {
 		t.Fatal("invalid SSH configuration decision")
 	}
@@ -93,10 +102,11 @@ func TestRelayFirewallOwnership(t *testing.T) {
 	if got, e := r.ownedRules(first+second+other, true); e != nil || len(got) != 2 {
 		t.Fatal(got, e)
 	}
-	if firewallPortMentioned(first+second, "3306") || !firewallPortMentioned(first+second, "13306") || !firewallPortMentioned(first+other, "3306") {
+	ordinary := FirewallRule{Protocol: "tcp", Port: "3306", Source: "192.0.2.5"}
+	if ordinary.conflict(first+second, "") || !r.rules()[0].conflict(first+second, "") || !ordinary.conflict(first+other, "") {
 		t.Fatal("relay and ordinary rule conflict checks overlapped")
 	}
-	if managed := managedFirewallRules(first+second, func(FirewallRule) bool { return true }); len(managed) != 0 {
+	if managed := firewallInventory("", first+second, "port 22").Managed; len(managed) != 0 {
 		t.Fatal("relay became editable as ordinary firewall rule")
 	}
 	for _, bad := range []string{first, first + second + second, first + second + "ufw allow 13306/tcp", first + second + "ufw allow 13300:13310/tcp", strings.Replace(first, "192.0.2.10", "192.0.2.11", 1) + second} {

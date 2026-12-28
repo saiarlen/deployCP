@@ -24,6 +24,7 @@ type Relay struct {
 	Service      string
 	Target, Port int
 	Sources      []string
+	Local        bool   `json:",omitempty"`
 	Project      string `json:",omitempty"`
 }
 
@@ -37,7 +38,13 @@ func (o Options) RelayProject() string {
 }
 
 func (r Relay) Valid() bool {
-	if r.ID == 0 || !serviceName.MatchString(r.Service) || r.Target < 1 || r.Target > 65535 || r.Port < 1024 || r.Port > 65535 || r.Port == 2024 || len(r.Sources) == 0 || len(r.Sources) > 16 {
+	if r.ID == 0 || !serviceName.MatchString(r.Service) || r.Target < 1 || r.Target > 65535 || r.Port < 1024 || r.Port > 65535 || r.Port == 2024 || len(r.Sources) > 16 {
+		return false
+	}
+	if r.Local {
+		return len(r.Sources) == 0
+	}
+	if len(r.Sources) == 0 {
 		return false
 	}
 	sources, err := RelaySources(r.Sources)
@@ -70,6 +77,9 @@ func RelaySources(values []string) ([]string, error) {
 }
 
 func (r Relay) permits(ip netip.Addr) bool {
+	if r.Local {
+		return ip == netip.AddrFrom4([4]byte{127, 0, 0, 1})
+	}
 	if !ip.Is4() {
 		return false
 	}
@@ -145,7 +155,7 @@ func StartRelay() error {
 		return invalid
 	}
 	r := config.Relay
-	f, e := relayListener(r.Port)
+	f, e := r.listener()
 	if e != nil {
 		return e
 	}
@@ -170,9 +180,16 @@ func StartRelay() error {
 	return cmd.Run()
 }
 
-// Have systemd retain the listener across automatic restarts. A stopped
-// container must not leave a vacant port behind its UFW allowlist.
-func relayListener(port int) (*os.File, error) {
+func (r Relay) bindIP() net.IP {
+	if r.Local {
+		return net.IPv4(127, 0, 0, 1)
+	}
+	return net.IPv4zero
+}
+
+// Have systemd retain the listener across automatic restarts so another
+// process cannot take over a destination with SSH or firewall access.
+func (r Relay) listener() (*os.File, error) {
 	if os.Getenv("LISTEN_FDS") != "" {
 		if os.Getenv("LISTEN_FDS") != "1" || os.Getenv("LISTEN_PID") != strconv.Itoa(os.Getpid()) || os.Getenv("LISTEN_FDNAMES") != "relay" {
 			return nil, invalid
@@ -184,7 +201,7 @@ func relayListener(port int) (*os.File, error) {
 		syscall.CloseOnExec(3)
 		return f, nil
 	}
-	ln, e := net.ListenTCP("tcp4", &net.TCPAddr{Port: port})
+	ln, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: r.bindIP(), Port: r.Port})
 	if e != nil {
 		return nil, e
 	}
@@ -282,7 +299,7 @@ func RelayConnector() error {
 	}
 	defer ln.Close()
 	addr, ok := ln.Addr().(*net.TCPAddr)
-	if !ok || !addr.IP.Equal(net.IPv4zero) || addr.Port != relay.Port {
+	if !ok || !addr.IP.Equal(relay.bindIP()) || addr.Port != relay.Port {
 		return invalid
 	}
 	name := fmt.Sprintf("dcp-%d", relay.ID)

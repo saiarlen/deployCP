@@ -32,6 +32,7 @@ const cases = [
   ["site", "cron-jobs", "Scheduled Jobs"],
   ["site", "logs", "#log-viewer"],
   ["node", "settings", "Tuning"],
+  ["node", "security", "IP Access Control"],
   ["node", "operations", "Git Deploy"],
   ["go", "operations", "Git Deploy"],
   ["php", "settings", "PHP Runtime"],
@@ -62,6 +63,10 @@ async function check(browser, width) {
     if (url.origin !== "http://deploycp.invalid") {
       failures.push("Unexpected remote origin " + url.origin);
       return route.abort();
+    }
+    if(url.pathname.endsWith('/forwarding')){
+      assert.equal(req.method(),'GET');
+      return route.fulfill({json:{enabled:true,revision:'reviewed',unavailable:[13307],choices:[{Key:"mariadb:3306:1:studio:",Label:"MariaDB",Port:3306,Selected:true},{Key:"redis:6381:1::",Label:"Redis",Port:6381,Selected:false}]}});
     }
     if (['/postgresdb','/redisdb'].includes(url.pathname) && req.method()==='POST'){
       const body=req.postDataBuffer().toString();
@@ -94,6 +99,12 @@ async function check(browser, width) {
             case 'relay-add':
               assert.equal(form.get('target'),'5432');
               assert.equal(form.get('service'),'worker');
+              if(form.get('local')==='on'){
+                assert(!form.has('sources'));
+                relays=[{Port:port,Service:'worker',Target:5432,Enabled:true,Local:true,Status:'Active',Sources:null}];
+                break;
+              }
+              assert.equal(form.get('local'),'off');
               assert.equal(form.get('sources'),'203.0.113.10, 192.168.1.0/24');
               relays=[{Port:port,Service:'worker',Target:5432,Enabled:true,Status:'Active',Sources:['203.0.113.10','192.168.1.0/24']}];
               break;
@@ -333,7 +344,24 @@ async function check(browser, width) {
       await box.locator('summary').click({timeout:4000});
       await box.locator('tr').filter({hasText:'worker'}).getByText('Add relay').click();
       assert.equal(await box.getByLabel('Container port').inputValue(),'5432');
-      const external=box.getByLabel('External port');
+      const external=box.getByLabel('Server port');
+      const mode=box.locator('select[name=local]');
+      assert.equal(await mode.inputValue(),'on');
+      assert(await box.locator('textarea').isDisabled());
+      await box.screenshot({path:path.join(fixtures,'local-relay'+width+'.png'),animations:'disabled'});
+      await external.fill('13306');
+      await box.getByText('Enable relay',{exact:true}).click();
+      await box.getByText('127.0.0.1:13306 → worker:5432').waitFor({timeout:4000});
+      await box.getByText('Edit',{exact:true}).click();
+      assert(await mode.isDisabled());
+      await box.getByText('Save changes',{exact:true}).click();
+      await box.getByText(/Destination unchanged/).waitFor({timeout:4000});
+      assert.equal(relayRevision,1);
+      page.once('dialog',d=>d.accept());
+      await box.getByText('Remove',{exact:true}).click();
+      await box.getByText('Port 13306 · Relay removed',{exact:true}).waitFor({timeout:4000});
+      await box.locator('tr').filter({hasText:'worker'}).getByText('Add relay').click();
+      await mode.selectOption('off');
       await external.fill('32100');
       await box.getByText(/Port 32100 belongs/).waitFor({timeout:4000});
       await external.fill('13306');
@@ -685,7 +713,17 @@ async function check(browser, width) {
       assert(await page.locator('[name=workers]').isEnabled());
       assert.equal(await page.locator('[name=workers]').getAttribute('max'), '256');
     }
-    if (view === 'pending') assert.deepEqual(await page.locator('#ca-pm option').allTextContents(), ['systemd','gunicorn','uwsgi']);
+    if (view === 'pending') {
+      assert.deepEqual(await page.locator('#ca-pm option').allTextContents(), ['systemd','gunicorn','uwsgi']);
+      const variable = page.locator('input[name=port_env]');
+      assert.equal(await variable.inputValue(), '');
+      await variable.fill('APP-PORT');
+      assert.equal(await variable.evaluate(el => el.checkValidity()), false);
+      await variable.fill('APP_PORT');
+      assert.equal(await variable.evaluate(el => el.checkValidity()), true);
+      await variable.evaluate(el => el.scrollIntoView({block:'center'}));
+      await page.screenshot({path:path.join(fixtures,'runtime-port'+width+'.png'),animations:'disabled'});
+    }
     if ((view === "node" || view === "go") && tab === "operations") {
       assert.equal(await page.locator('[name=restart_after_deploy]').isChecked(),false);
       assert(await page.locator('[name=build_subdir]').isDisabled());
@@ -792,6 +830,32 @@ async function check(browser, width) {
       assert.equal(await redis.locator('[name=port]').getAttribute('placeholder'), '6379');
     }
     if (tab === 'ssh') {
+      const forwarding=page.locator('[data-forwarding]');
+      assert.equal(await forwarding.count(),1);
+      await forwarding.locator('form').evaluate(f=>f.dataset.ssh='ssh -p 7722 studio_dev@192.0.2.1');
+      await forwarding.locator('summary').click();
+      await forwarding.getByText('Copy tunnel').waitFor({timeout:4000});
+      assert.match(await forwarding.locator('output').innerText(), /127.0.0.1:13307/);
+      assert.match(await forwarding.locator('code').innerText(),/-L 127.0.0.1:3306:127.0.0.1:3306 -p 7722 studio_dev@192.0.2.1/);
+      assert(await forwarding.locator('code').evaluate(code=>code.scrollWidth<=code.clientWidth+1));
+      await forwarding.screenshot({path:path.join(fixtures,'forward'+width+'.png'),animations:'disabled'});
+      await forwarding.getByLabel(/MariaDB/).uncheck();
+      assert(await forwarding.getByText('Copy tunnel').isHidden());
+      assert(await forwarding.getByText('Save forwarding').isDisabled());
+      await forwarding.getByLabel(/Redis/).check();
+      assert(await forwarding.getByText('Save forwarding').isEnabled());
+      await forwarding.getByLabel(/Allow local/).uncheck();
+      assert(await forwarding.locator('fieldset').isHidden());
+      assert.deepEqual(await forwarding.locator('form').evaluate(f=>[...new FormData(f).keys()]),['_csrf','revision']);
+      assert.equal(await forwarding.locator('[name=revision]').inputValue(),'reviewed');
+      await page.route('**/forwarding',route=>route.fulfill({json:{enabled:true,revision:'reviewed',choices:[]}}),{times:1});
+      await forwarding.locator('summary').click();
+      await forwarding.locator('summary').click();
+      await forwarding.getByText(/Destinations unavailable/).waitFor({timeout:4000});
+      assert.equal(await forwarding.locator('[name=destination]').count(),0);
+      assert(await forwarding.getByText('Save forwarding').isDisabled());
+      await forwarding.getByLabel(/Allow local/).uncheck();
+      assert(await forwarding.getByText('Save forwarding').isEnabled());
       const ftp = page.locator('[name=home_dir]');
       assert.equal(await ftp.inputValue(), '/home/deploycp-sites/studio.test/htdocs');
       assert(await ftp.evaluate(el => el.readOnly));
@@ -970,13 +1034,28 @@ async function check(browser, width) {
       assert.deepEqual(await draft.locator('[name=protocol] option').evaluateAll(opts=>opts.map(o=>o.value)),['tcp','udp']);
       assert.equal(await draft.locator('[name=status]').inputValue(),'notactive');
       const port = draft.locator('[name=port]');
-      await port.evaluate(el => el.closest('details').open = true);
+      const fw = page.locator('#panel-firewall');
+      assert(!await draft.isVisible());
+      const row = fw.locator('.fw-row').filter({hasText:'Runtime staging'});
+      assert(await row.getByText('192.0.2.1').isVisible());
+      for (const action of ['Delete','Enable']) {
+        await row.getByRole('button',{name:action,exact:true}).click();
+        await page.locator('#confirm-modal-message').waitFor({state:'visible',timeout:3000});
+        assert.match(await page.locator('#confirm-modal-message').textContent(), /18443/);
+        if(action==='Delete') assert(await page.locator('#confirm-modal-submit').isDisabled());
+        await page.locator('button[data-confirm-cancel]').click();
+      }
+      await row.getByRole('button',{name:'Edit'}).click();
+      assert(await draft.isVisible());
       await port.fill('2024');
       assert.equal(await port.getAttribute('aria-invalid'),'true');
       await port.fill('18443');
       assert.equal(await port.getAttribute('aria-invalid'), null);
       assert.equal(await page.locator('#panel-firewall').getByText('Unverified · read-only',{exact:true}).count(),1);
       assert.equal(await page.locator('#panel-firewall').getByText('22/tcp',{exact:true}).count(),0);
+      await draft.getByRole('button',{name:'Cancel'}).click();
+      assert(!await draft.isVisible());
+      assert.equal(await fw.locator('.fw-row').filter({hasText:'Unverified'}).locator('button').count(),0);
     }
     if (view === "security") {
       const basic = page.locator('#panel-basic-auth-username');
@@ -994,8 +1073,43 @@ async function check(browser, width) {
       ]);
       assert.equal(new URL(page.url()).searchParams.get("tab"), "services");
       await page.locator('[data-runtime-card="node"]').waitFor({state:"visible", timeout:5000});
+      current = "firewall";
+      await Promise.all([
+        page.waitForEvent("domcontentloaded", {timeout: 5000}),
+        page.locator('.settings-tab[data-tab="firewall"]').click()
+      ]);
+      assert.equal(new URL(page.url()).searchParams.get("tab"), "firewall");
+      await page.locator('#panel-firewall').getByText(/Docker TCP relay reservations/).waitFor({state:'visible',timeout:5000});
+    }
+    if (view === "node" && tab === "security") {
+      const form = page.locator("#site-ip-access");
+      const mode = form.locator("select"), entries = form.locator("textarea");
+      const add = form.locator("#site-ip-add");
+      assert.equal(await mode.inputValue(), "block");
+      assert.equal(await entries.inputValue(), "192.0.2.6");
+      assert(await add.isHidden());
+      await mode.selectOption("allow");
+      assert.equal(await entries.inputValue(), "");
+      assert.equal(await form.evaluate(f => f.checkValidity()), false);
+      assert(await add.evaluate(el => el.scrollHeight <= el.offsetHeight));
+      await entries.fill("2001:db8:9::/48");
+      await add.click();
+      await add.click();
+      const addresses = "2001:db8:9::/48\n" + await add.getAttribute("data-ip");
+      assert.equal(await entries.inputValue(), addresses);
+      assert.equal(await form.evaluate(f => f.checkValidity()), true);
+      await form.screenshot({path:path.join(fixtures,"ip-access"+width+".png"),animations:"disabled"});
+      await mode.selectOption("block");
+      assert.equal(await entries.inputValue(), "192.0.2.6");
+      await mode.selectOption("public");
+      assert(await entries.isHidden());
+      assert.equal(await form.evaluate(f => new FormData(f).has("addresses")), false);
+      await mode.selectOption("allow");
+      assert.equal(await entries.inputValue(), addresses);
+      assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
     }
     if (view === "site" && tab === "security") {
+      assert(await page.locator('#site-ip-access button[type=submit]').isDisabled());
       const message = page.getByLabel("Public maintenance message");
       assert.equal(await message.evaluate(el => new FormData(el.form).has("enabled")), false);
       await message.fill("Back at 9 <UTC> & $host");

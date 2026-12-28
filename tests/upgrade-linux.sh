@@ -21,7 +21,7 @@ if [[ -x "$release/candidate" ]]; then
   mv "$release/candidate" "$release/deploycp"
   echo "Testing upgrade between different controller builds"
 fi
-export DEPLOYCP_VERSION=v1.3.1
+export DEPLOYCP_VERSION=v1.3.2
 sqlite3() { command sqlite3 -cmd '.timeout 10000' "$@"; }
 scratch=$(mktemp -d)
 old_tree=$(stat -c '%d:%i' "$CORE_DIR")
@@ -155,7 +155,8 @@ cd "$CORE_DIR"
 check_data
 [[ $(stat -c '%d:%i' "$CORE_DIR") != "$old_tree" && ! -e /opt/.deploycp-update ]]
 diff <(grep -v '^APP_VERSION=' "$scratch/original") <(grep -v '^APP_VERSION=' "$ENV_FILE")
-[[ "$(sqlite3 "$db" 'SELECT MAX(version) FROM deploycp_schema')" -ge 7 ]]
+[[ "$(sqlite3 "$db" 'SELECT MAX(version) FROM deploycp_schema')" -ge 9 ]]
+sqlite3 "$db" 'SELECT allow_only FROM ip_blocks LIMIT 0'
 sqlite3 "$db" 'SELECT build_preset, build_subdir FROM platform_deploy_configs LIMIT 0'
 grep -q '<h1>Awaiting deployment</h1>' "$vhost"
 grep -q 'client_max_body_size 5M;' "$vhost"
@@ -170,7 +171,7 @@ else
   page /profile
 fi
 cmp "$CORE_DIR/bin/deploycp" /usr/local/libexec/deploycp-transfer
-grep -qx APP_VERSION=v1.3.1 "$ENV_FILE"
+grep -qx APP_VERSION=v1.3.2 "$ENV_FILE"
 for action in prepare-update bootstrap-host verify-host; do
   if "$release/deploycp" "$action" >/tmp/unpacked-maintenance 2>&1; then exit 1; fi
   grep -Fq 'use the installed /opt/deploycp/bin/deploycp' /tmp/unpacked-maintenance
@@ -222,7 +223,8 @@ echo 'PASS missing database refusal'
 # Prepare a failed snapshot without modifying the panel database.
 ln -s /bin/false "/tmp/install-tools/sqlite3"
 # Simulate a newer target so the release policy reaches the snapshot step.
-if DEPLOYCP_VERSION=v1.3.1 update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
+next_version="${DEPLOYCP_VERSION%.*}.$((${DEPLOYCP_VERSION##*.} + 1))"
+if DEPLOYCP_VERSION="$next_version" update >"$scratch/snapshot.log" 2>&1; then exit 1; fi
 grep -i snapshot "$scratch/snapshot.log"
 mv "/tmp/install-tools/sqlite3" "$scratch/failed-snapshot"
 check_data

@@ -53,7 +53,7 @@ func (s *WebsiteService) ChangeRelay(ctx context.Context, site *models.Website, 
 	q.SiteRef = ref
 	req := hostops.Request{Operation: op, Relay: &q}
 	if !validRuntimePort(q.Port) || q.Port == 2024 {
-		return errors.New("choose an external port from 1024 to 65535, excluding panel port 2024")
+		return errors.New("choose a server port from 1024 to 65535, excluding panel port 2024")
 	}
 	if req.Check() != nil {
 		return errors.New("check the service, container port and allowed sources")
@@ -61,7 +61,7 @@ func (s *WebsiteService) ChangeRelay(ctx context.Context, site *models.Website, 
 	if op != "relay-check" {
 		jobs.Resource(ctx, ref.ID)
 		defer func() {
-			s.audit.Record(actor, "docker."+op, "website", fmt.Sprint(ref.ID), ip, map[string]any{"service": q.Service, "port": q.Port, "target": q.Target, "sources": len(q.Sources), "success": err == nil})
+			s.audit.Record(actor, "docker."+op, "website", fmt.Sprint(ref.ID), ip, map[string]any{"service": q.Service, "port": q.Port, "target": q.Target, "sources": len(q.Sources), "local": q.Local, "success": err == nil})
 		}()
 	}
 	if op != "relay-remove" && op != "relay-disable" {

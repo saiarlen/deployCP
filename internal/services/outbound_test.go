@@ -2,7 +2,10 @@ package services
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 
@@ -20,5 +23,23 @@ func TestOutboundBoundary(t *testing.T) {
 	}
 	if _, err := probeRuntime(context.Background(), "other.test", 8080, "/"); err == nil {
 		t.Fatal("nonlocal runtime")
+	}
+}
+
+func TestRuntimeHealthDoesNotFollowRedirect(t *testing.T) {
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer app.Close()
+	port := app.Listener.Addr().(*net.TCPAddr).Port
+	code, err := probeRuntime(t.Context(), "127.0.0.1", port, "/health")
+	if err != nil || code != http.StatusFound || hits.Load() != 0 {
+		t.Fatalf("health probe returned %d, %v and made %d redirected requests", code, err, hits.Load())
 	}
 }

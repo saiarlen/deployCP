@@ -3,11 +3,14 @@ package hostops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	linuxscripts "deploycp/scripts/linux"
 )
@@ -18,7 +21,7 @@ func (r FirewallRule) validate(op string) error {
 	if (op == "ufw-status" || op == "ssh-protect" || op == "ssh-ports") && r == (FirewallRule{}) {
 		return nil
 	}
-	if op != "ufw-add" && op != "ufw-delete" && op != "ufw-repair" {
+	if op != "ufw-add" && op != "ufw-delete" && op != "ufw-repair" && op != "ufw-adopt" {
 		return denied
 	}
 	if (r.Protocol != "tcp" && r.Protocol != "udp") || (r.Action != "allow" && r.Action != "deny") {
@@ -31,7 +34,7 @@ func (r FirewallRule) validate(op string) error {
 	if addr, err := netip.ParseAddr(r.Source); err == nil && addr.Is4() {
 		return nil
 	}
-	if prefix, err := netip.ParsePrefix(r.Source); err == nil && prefix.Addr().Is4() && prefix.Bits() > 0 && prefix.Masked() == prefix {
+	if prefix, err := netip.ParsePrefix(r.Source); err == nil && prefix.Addr().Is4() && prefix.Bits() > 0 && prefix.Bits() < 32 && prefix.Masked() == prefix {
 		return nil
 	}
 	return denied
@@ -40,35 +43,14 @@ func (r FirewallRule) validate(op string) error {
 // Report is the read-only host listing. Managed includes only exact rules
 // that match both UFW's saved command and the worker's private record.
 type FirewallStatus struct {
-	Report  string
-	Managed []FirewallRule
+	Report   string
+	Managed  []FirewallRule
+	Entries  []FirewallEntry
+	SSHPorts []string
 }
 
 func (r FirewallRule) record() string {
 	return strings.Join([]string{r.Action, "from", r.Source, "to", "any", "port", r.Port, "proto", r.Protocol}, " ")
-}
-
-func (r FirewallRule) marker() string { return "deploycp-" + r.Protocol + "-" + r.Port }
-func (r FirewallRule) file() string   { return recordsDir + "/ufw-" + r.Protocol + "-" + r.Port }
-
-func (r FirewallRule) savedCommand() string {
-	return "ufw " + r.record() + " comment '" + r.marker() + "'"
-}
-
-func managedFirewallRules(added string, owns func(FirewallRule) bool) []FirewallRule {
-	var rules []FirewallRule
-	for line := range strings.Lines(added) {
-		fields := strings.Fields(line)
-		if len(fields) != 12 || fields[0] != "ufw" || fields[10] != "comment" {
-			continue
-		}
-		r := FirewallRule{Action: fields[1], Source: fields[3], Port: fields[7], Protocol: fields[9]}
-		if r.validate("ufw-add") == nil && strings.TrimSuffix(line, "\n") == r.savedCommand() &&
-			strings.Count(added, "'"+r.marker()+"'") == 1 && owns(r) {
-			rules = append(rules, r)
-		}
-	}
-	return rules
 }
 
 func firewallRun(ctx context.Context, bin string, args ...string) (string, error) {
@@ -79,22 +61,6 @@ func firewallRun(ctx context.Context, bin string, args ...string) (string, error
 	cmd.Stdout = &out
 	err := cmd.Run()
 	return out.buf.String(), err
-}
-
-// Preserve the conservative legacy rule check, but a relay marker or a
-// longer relay port (e.g. 13306) must not claim an unrelated port (3306).
-func firewallPortMentioned(added, port string) bool {
-	n, _ := strconv.Atoi(port)
-	for line := range strings.Lines(added) {
-		if strings.Contains(line, " comment 'deploycp-relay-") {
-			if mentionsTCPPort(line, n) {
-				return true
-			}
-		} else if strings.Contains(line, port) {
-			return true
-		}
-	}
-	return false
 }
 
 func (r FirewallRule) apply(ctx context.Context, op string) response {
@@ -120,75 +86,200 @@ func (r FirewallRule) apply(ctx context.Context, op string) response {
 		if err != nil || len(added) >= maxOutput {
 			return response{Failed: true}
 		}
-		status := FirewallStatus{Report: out, Managed: managedFirewallRules(added, func(rule FirewallRule) bool {
-			return matchesConfig(rule.file(), rule.record(), false)
-		})}
+		status := firewallInventory(out, added, protectedSSHPorts(ctx))
 		data, err := json.Marshal(status)
 		if err != nil || len(data) >= maxOutput {
 			return response{Failed: true}
 		}
 		return response{Output: string(data)}
 	}
+	return r.change(ctx, op, nil)
+}
+
+// Recheck the live socket and sshd configuration inside the registry lock.
+// Failure to discover either is a refusal, including for deletes.
+func (r FirewallRule) protect(ctx context.Context, ports []string, opening bool) error {
+	if len(ports) == 0 {
+		return errors.New("Could not verify SSH ports. No firewall changes were made")
+	}
+	if slices.Contains(ports, r.Port) {
+		return errors.New("This port is protected for SSH")
+	}
+	n, _ := strconv.Atoi(r.Port)
+	if r.Protocol == "tcp" && relayReserved(n) {
+		return errors.New("This port is reserved by a Docker relay")
+	}
+	flag := "-lntp"
+	if r.Protocol == "udp" {
+		flag = "-lnup"
+	}
+	out, err := firewallRun(ctx, "/usr/bin/ss", "-H", flag, "sport = :"+r.Port)
+	if err != nil || len(out) >= maxOutput {
+		return errors.New("Could not verify the port's listeners")
+	}
+	if strings.Contains(out, "sshd") || strings.Contains(out, "systemd") {
+		return errors.New("This listener is protected by SSH or systemd")
+	}
+	if opening && strings.TrimSpace(out) != "" {
+		return errors.New("This " + strings.ToUpper(r.Protocol) + " port already has a listener. Stop it before granting new access")
+	}
+	return nil
+}
+
+func (r FirewallRule) write(ctx context.Context, key string, remove bool) bool {
+	args := strings.Fields(r.record())
+	if remove {
+		args = append([]string{"--force", "delete"}, args...)
+	} else {
+		marker := ""
+		if key != "" {
+			marker = "deploycp-" + key
+		}
+		args = append(args, "comment", marker)
+	}
+	_, err := firewallRun(ctx, ufwPath, args...)
+	return err == nil
+}
+
+func (r FirewallRule) change(ctx context.Context, op string, previous *FirewallRule) response {
+	msg := "Firewall registry unavailable or busy. Refresh and try again"
 	err := withRegistry(func() error {
-		port, _ := strconv.Atoi(r.Port)
-		if r.Protocol == "tcp" && relayReserved(port) {
+		if e := r.changeLocked(ctx, op, previous); e != nil {
+			msg = e.Error()
 			return denied
-		}
-		added, err := firewallRun(ctx, ufw, "show", "added")
-		if err != nil || len(added) >= maxOutput {
-			return denied
-		}
-		file, marker, record := r.file(), r.marker(), r.record()
-		args := strings.Fields(record)
-		matches := strings.Count(added, "'"+marker+"'") == 1 && strings.Contains("\n"+added+"\n", "\n"+r.savedCommand()+"\n")
-		if op == "ufw-repair" {
-			if !matchesConfig(file, record, false) {
-				return denied
-			}
-			if strings.Contains(added, marker) {
-				if !matches {
-					return denied
-				}
-				return nil
-			}
-			if firewallPortMentioned(added, r.Port) {
-				return denied
-			}
-		}
-		// Never change a configured SSH port or any active TCP listener.
-		if !safeSSHPort(ctx, r.Port) {
-			return denied
-		}
-		active, err := firewallRun(ctx, "/usr/bin/ss", "-H", "-lnt", "sport = :"+r.Port)
-		if err != nil || strings.TrimSpace(active) != "" {
-			return denied
-		}
-		if op == "ufw-repair" {
-			_, err := firewallRun(ctx, ufw, append(args, "comment", marker)...)
-			return err
-		}
-		if op == "ufw-delete" {
-			if !matches || !matchesConfig(file, record, false) {
-				return denied
-			}
-			if _, err = firewallRun(ctx, ufw, append([]string{"--force", "delete"}, args...)...); err != nil {
-				return err
-			}
-			return os.Remove(file)
-		}
-		// Refuse to adopt or change an existing rule, including operator rules.
-		_, recordErr := os.Lstat(file)
-		if !os.IsNotExist(recordErr) || firewallPortMentioned(added, r.Port) {
-			return denied
-		}
-		if err = publish(file, record, 0600, 0); err != nil {
-			return err
-		}
-		if _, err = firewallRun(ctx, ufw, append(args, "comment", marker)...); err != nil {
-			_ = removeKnown(file)
-			return err
 		}
 		return nil
 	})
-	return response{Failed: err != nil}
+	if err != nil {
+		return response{Failed: true, Output: msg}
+	}
+	return response{}
+}
+
+func (r FirewallRule) changeLocked(ctx context.Context, op string, previous *FirewallRule) error {
+	added, err := relayFirewall(ctx, false)
+	if err != nil {
+		return errors.New("Could not read the saved UFW rules")
+	}
+	unverified := errors.New("The firewall rule changed or its ownership could not be verified. Refresh and check UFW")
+	var oldKey, skip string
+	key := r.key()
+	deleting, repair, adopting := op == "ufw-delete", op == "ufw-repair", op == "ufw-adopt"
+	if deleting {
+		previous = &r
+	}
+	if previous != nil {
+		oldKey = previous.ownedKey()
+		if oldKey == "" || !previous.unique(added, oldKey) {
+			return unverified
+		}
+		skip = previous.command(oldKey)
+	}
+	if repair {
+		key = r.ownedKey()
+		if key == "" {
+			return unverified
+		}
+		if r.unique(added, key) {
+			return nil
+		}
+	}
+	if adopting {
+		if !r.unique(added, "") || r.ownedKey() != "" {
+			return unverified
+		}
+		skip = r.command("")
+	}
+	ports := sshPortList(protectedSSHPorts(ctx))
+	if previous != nil {
+		if err := previous.protect(ctx, ports, false); err != nil {
+			return err
+		}
+	}
+	same := previous != nil && previous.Protocol == r.Protocol && previous.Port == r.Port && previous.Source == r.Source
+	if !deleting {
+		if err := r.protect(ctx, ports, r.Action == "allow" && !adopting); err != nil {
+			return err
+		}
+		if strings.Contains(added, "'deploycp-"+key+"'") || r.conflict(added, skip) {
+			return errors.New("An existing UFW rule covers this port, protocol and source. Check for duplicate or overlapping networks")
+		}
+		if !repair {
+			if _, e := os.Lstat(ruleFile(key)); !os.IsNotExist(e) {
+				return unverified
+			}
+		}
+		if !repair && publish(ruleFile(key), r.record(), 0600, 0) != nil {
+			return unverified
+		}
+	}
+
+	// Install and verify the new entry first. UFW changes the action of an
+	// identical selector in place, so deleting the previous selector would
+	// also remove the replacement.
+	ok := true
+	if !deleting {
+		ok = r.write(ctx, key, false)
+		current, e := relayFirewall(ctx, false)
+		ok = ok && e == nil && r.unique(current, key)
+		if previous != nil && !same {
+			ok = ok && previous.unique(current, oldKey)
+		}
+	}
+	if ok && previous != nil && (deleting || !same) {
+		ok = previous.write(ctx, oldKey, true)
+	}
+	if ok && previous != nil {
+		current, e := relayFirewall(ctx, false)
+		ok = e == nil && !strings.Contains(current, "'deploycp-"+oldKey+"'") &&
+			previous.commandCount(current) == 0 &&
+			(deleting || r.unique(current, key))
+		if ok {
+			ok = os.Remove(ruleFile(oldKey)) == nil
+		}
+	}
+	if ok {
+		return nil
+	}
+
+	// Only undo an exact command we wrote. Never delete an operator's rule
+	// or replace a concurrent edit. Verify the original state before reporting.
+	undo, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	failed := errors.New("Could not verify firewall recovery. Check UFW and the saved rule before retrying")
+	current, e := relayFirewall(undo, false)
+	if e != nil {
+		return failed
+	}
+	if !deleting && r.unique(current, key) {
+		switch {
+		case adopting:
+			r.write(undo, "", false)
+		case same:
+			previous.write(undo, oldKey, false)
+		default:
+			r.write(undo, key, true)
+		}
+	}
+	current, e = relayFirewall(undo, false)
+	if e != nil || !deleting && strings.Contains(current, "'deploycp-"+key+"'") {
+		return failed
+	}
+	if previous != nil && !previous.unique(current, oldKey) {
+		if previous.conflict(current, "") {
+			return failed
+		}
+		previous.write(undo, oldKey, false)
+		current, e = relayFirewall(undo, false)
+		if e != nil || !previous.unique(current, oldKey) {
+			return failed
+		}
+	}
+	if (adopting && !r.unique(current, "")) || (!adopting && !deleting && r.commandCount(current) != 0) {
+		return failed
+	}
+	if !deleting && !repair && removeKnown(ruleFile(key)) != nil {
+		return failed
+	}
+	return errors.New("UFW could not apply the change. The original rule state was preserved")
 }

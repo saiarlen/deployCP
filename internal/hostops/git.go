@@ -125,8 +125,8 @@ func (g Git) apply(ctx context.Context, op string) response {
 				return response{Failed: true, Output: "dependencies"}
 			}
 		}
-		a := Runtime{SiteRef: g.SiteRef, Port: s.Port}
-		if !updatedUnit && (system(ctx, "restart", s.unit()) != nil || !a.listening(ctx, s.UID)) {
+		a := s.Runtime
+		if !updatedUnit && (system(ctx, "restart", s.unit()) != nil || a == nil || !a.listening(ctx, s.UID)) {
 			rollback(func(c context.Context) {
 				if g.worker(c, s, "site-git-revert") == nil {
 					_ = system(c, "restart", s.unit())

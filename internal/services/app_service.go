@@ -23,6 +23,7 @@ import (
 )
 
 type AppInput struct {
+	PortEnv                       *string
 	KeepStartArgs, KeepHealthPath bool
 	Name                          string
 	Runtime                       string
@@ -144,7 +145,7 @@ func (s *AppService) Create(ctx context.Context, in AppInput, actor *uint, ip st
 		app.AppWorkingDirectory = in.WorkingDirectory
 	}
 	if s.cfg.App.Separated {
-		return s.attach(ctx, app, in.Env, actor, ip)
+		return s.attach(ctx, app, in.Env, in.PortEnv, actor, ip)
 	}
 	if err := s.repo.Create(app, in.Env); err != nil {
 		return nil, err
@@ -388,15 +389,20 @@ func (s *AppService) Status(ctx context.Context, id uint) (*AppStatus, error) {
 	healthOK := status.Active
 	healthErr := ""
 	if status.Active && strings.TrimSpace(app.HealthPath) != "" {
-		healthURL := fmt.Sprintf("http://%s:%d%s", app.Host, app.Port, normalizedHealthPath(app.HealthPath))
-		healthOK = false
-		client := &http.Client{Timeout: 2 * time.Second}
-		resp, err := client.Get(healthURL)
+		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		path := normalizedHealthPath(app.HealthPath)
+		var code int
+		var err error
+		if s.cfg != nil && s.cfg.App.Separated {
+			code, err = probeRuntime(probe, app.Host, app.Port, path)
+		} else {
+			target := "http://" + net.JoinHostPort(app.Host, strconv.Itoa(app.Port)) + path
+			code, err = checkHTTP(probe, &http.Client{CheckRedirect: noRedirect}, target)
+		}
+		healthOK = err == nil && code >= 200 && code < 400
 		if err != nil {
 			healthErr = err.Error()
-		} else {
-			healthOK = resp.StatusCode >= 200 && resp.StatusCode < 400
-			_ = resp.Body.Close()
 		}
 	}
 	return &AppStatus{State: state, Autostart: boot, App: app, Service: status, HealthOK: healthOK, HealthError: healthErr}, nil
@@ -553,7 +559,7 @@ func (s *AppService) Logs(id uint, lines int) (string, string, error) {
 	return stdout, stderr, nil
 }
 
-func (s *AppService) UpdateRuntimeSettings(ctx context.Context, id uint, processManager string, workers int, workerClass, maxMemory string, cpuQuota *int, timeout int, execMode, restartPolicy, healthPath string, port int, runtimeVersion, applyAction string, actor *uint, ip string) error {
+func (s *AppService) UpdateRuntimeSettings(ctx context.Context, id uint, processManager string, workers int, workerClass, maxMemory string, cpuQuota *int, timeout int, execMode, restartPolicy, healthPath string, port int, runtimeVersion, applyAction string, portEnv *string, actor *uint, ip string) error {
 	app, err := s.repo.Find(id)
 	if err != nil {
 		return err
@@ -603,7 +609,7 @@ func (s *AppService) UpdateRuntimeSettings(ctx context.Context, id uint, process
 		if applyAction != "" && applyAction != "reset" && applyAction != "reconfigure" {
 			return fmt.Errorf("invalid runtime action")
 		}
-		return s.saveManaged(ctx, app, envMap, actor, ip, applyAction == "reset")
+		return s.saveManaged(ctx, app, envMap, portEnv, actor, ip, applyAction == "reset")
 	}
 	if rv := strings.TrimSpace(runtimeVersion); rv != "" {
 		if s.runtime != nil && !s.runtime.VerifyInstalledVersion(app.Runtime, rv) {

@@ -493,7 +493,7 @@ func separatedOperations(c *fiber.Ctx) error {
 			if len(parts) == 6 || len(parts) == 8 && parts[6] != "" && parts[7] == "delete" {
 				return c.Next()
 			}
-		case "basic-auth", "cloudflare":
+		case "basic-auth", "cloudflare", "ip-access":
 			if len(parts) == 6 {
 				return c.Next()
 			}
@@ -517,7 +517,7 @@ func separatedOperations(c *fiber.Ctx) error {
 		return c.Next()
 	}
 	if c.Method() == fiber.MethodPost && len(parts) >= 5 && (parts[1] == "websites" || parts[1] == "apps") && parts[3] == "manage" && parts[4] == "site-user" {
-		if len(parts) == 5 || len(parts) == 6 && parts[1] == "websites" && parts[5] == "password" || len(parts) == 7 && parts[5] != "" && (parts[6] == "delete" || parts[6] == "password") {
+		if len(parts) == 5 || len(parts) == 6 && parts[1] == "websites" && parts[5] == "password" || len(parts) == 7 && parts[5] != "" && (parts[6] == "delete" || parts[6] == "password" || parts[1] == "websites" && parts[6] == "forwarding") {
 			return c.Next()
 		}
 	}
@@ -863,6 +863,8 @@ func (a *Application) registerRoutes() {
 	secured.All("/websites/:id/manage/database/:dbid/postgres-adminer*", handlers.RequireDatabaseTool(a.SettingsService, a.Sessions, "postgres"), a.WebsiteHandler.ManageOpenPostgresGUI)
 	secured.Post("/websites/:id/manage/site-user", a.WebsiteHandler.ManageCreateSiteUser)
 	secured.Post("/websites/:id/manage/site-user/password", a.WebsiteHandler.ManageResetSiteUserPassword)
+	secured.Get("/websites/:id/manage/site-user/:uid/forwarding", adminOnly, a.WebsiteHandler.SSHForwarding)
+	secured.Post("/websites/:id/manage/site-user/:uid/forwarding", adminOnly, a.WebsiteHandler.SSHForwarding)
 	secured.Post("/websites/:id/manage/site-user/:uid/password", a.WebsiteHandler.ManageResetSiteUserPasswordByUID)
 	secured.Post("/websites/:id/manage/site-user/:uid/delete", a.WebsiteHandler.ManageDeleteSiteUser)
 	if a.Config.App.Separated {
@@ -887,6 +889,7 @@ func (a *Application) registerRoutes() {
 	secured.Post("/websites/:id/manage/cron-jobs", a.WebsiteHandler.ManageCreateCronJob)
 	secured.Post("/websites/:id/manage/cron-jobs/:cid/delete", a.WebsiteHandler.ManageDeleteCronJob)
 	secured.Post("/websites/:id/manage/varnish", a.WebsiteHandler.ManageUpdateVarnish)
+	secured.Post("/websites/:id/manage/security/ip-access", a.WebsiteHandler.ManageIPAccess)
 	secured.Post("/websites/:id/manage/security/ip-block", a.WebsiteHandler.ManageAddIPBlock)
 	secured.Post("/websites/:id/manage/security/ip-block/:bid/delete", a.WebsiteHandler.ManageDeleteIPBlock)
 	secured.Post("/websites/:id/manage/security/bot-block", a.WebsiteHandler.ManageAddBotBlock)

@@ -55,6 +55,7 @@ func TestSeparatedOperationGuard(t *testing.T) {
 		{"POST", "/websites/1/manage/domain", 204},
 		{"POST", "/apps/1/manage/domain/2/delete", 204},
 		{"POST", "/apps/1/manage/domain/2/change", 501},
+		{"POST", "/websites/1/manage/security/ip-access", 204},
 		{"POST", "/websites/1/manage/security/bot-block", 204},
 		{"POST", "/websites/1/manage/security/ip-block/3/delete", 204},
 		{"POST", "/websites/1/manage/security/basic-auth", 204},

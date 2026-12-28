@@ -18,8 +18,35 @@ var errRelayConflict = errors.New("this port has an existing firewall rule or a 
 var errRelayBusy = errors.New("external port is reserved or already in use")
 
 func safeSSHPort(ctx context.Context, port string) bool {
-	ssh, err := firewallRun(ctx, "/usr/sbin/sshd", "-T")
-	return err == nil && len(ssh) < maxOutput && sshPortFree(ssh, port)
+	return sshPortFree(protectedSSHPorts(ctx), port)
+}
+
+// Protect both configured listeners and the actual SSH master or systemd
+// socket, whose port can differ from the port printed by sshd -T.
+func protectedSSHPorts(ctx context.Context) string {
+	config, err := firewallRun(ctx, "/usr/sbin/sshd", "-T")
+	if err != nil || len(config) >= maxOutput {
+		return ""
+	}
+	active := (FirewallRule{}).apply(ctx, "ssh-ports")
+	if active.Failed {
+		return ""
+	}
+	return combineSSHPorts(config, active.Output)
+}
+
+func combineSSHPorts(config, active string) string {
+	if !sshPortFree(config, "0") {
+		return ""
+	}
+	for _, port := range strings.Split(active, ",") {
+		n, e := strconv.Atoi(port)
+		if e != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return ""
+		}
+		config += "\nport " + port
+	}
+	return config
 }
 
 func sshPortFree(config, port string) bool {
@@ -62,19 +89,27 @@ func relayFirewall(ctx context.Context, requireActive bool) (string, error) {
 // Match destination port tokens, including UFW's short syntax and lists.
 // Never adopt an operator rule by updating its comment.
 func mentionsTCPPort(line string, port int) bool {
+	return mentionsPort(line, "tcp", port)
+}
+
+func mentionsPort(line, protocol string, port int) bool {
 	body, _, _ := strings.Cut(line, " comment ")
-	if strings.Contains(body, " proto udp") {
+	other := "udp"
+	if protocol == "udp" {
+		other = "tcp"
+	}
+	if strings.Contains(body, " proto "+other) {
 		return false
 	}
 	fields := strings.Fields(body)
 	for i, s := range fields {
-		if i == 0 || strings.HasSuffix(s, "/udp") {
+		if i == 0 || strings.HasSuffix(s, "/"+other) {
 			continue
 		}
-		if fields[i-1] != "port" && !strings.HasSuffix(s, "/tcp") && i != len(fields)-1 {
+		if fields[i-1] != "port" && !strings.HasSuffix(s, "/"+protocol) && i != len(fields)-1 {
 			continue
 		}
-		for _, part := range strings.Split(strings.TrimSuffix(s, "/tcp"), ",") {
+		for _, part := range strings.Split(strings.TrimSuffix(s, "/"+protocol), ",") {
 			lo, hi, ranged := strings.Cut(part, ":")
 			a, e := strconv.Atoi(lo)
 			b, f := strconv.Atoi(hi)
@@ -131,30 +166,65 @@ func (r RelayRecord) ownedRules(added string, strict bool) ([]FirewallRule, erro
 	return owned, nil
 }
 
-func checkRelayReservations(ctx context.Context, port int) error {
-	p := strconv.Itoa(port)
-	if !safeSSHPort(ctx, p) || !recordsAllow(func(s siteRecord) bool { return s.Port != port }) {
-		return errRelayBusy
+// Existing assignments still matter when the service is stopped. Only
+// a grant to that exact runtime or cache may use its reservation.
+func otherServiceOwnsPort(port int, runtimeOwner SiteRef, redisID uint) bool {
+	if !recordsAllow(func(s siteRecord) bool { return s.Port != port || runtimeOwner.ID != 0 && s.SiteRef == runtimeOwner }) {
+		return true
 	}
-	// A stopped, managed Redis instance still owns its loopback port.
-	files, e := filepath.Glob(recordsDir + "/deploycp-redis-*.conf")
-	if e != nil {
-		return errRelayBusy
+	if port < 6380 {
+		return false
+	}
+	files, err := filepath.Glob(recordsDir + "/deploycp-redis-*.conf")
+	if err != nil {
+		return true
 	}
 	for _, path := range files {
+		if redisID != 0 && path == fmt.Sprintf("%s/deploycp-redis-%d.conf", recordsDir, redisID) {
+			continue
+		}
 		data, err := os.ReadFile(path)
-		if err != nil || strings.Contains(string(data), "\nport "+p+"\n") {
-			return errRelayBusy
+		if err != nil || strings.Contains(string(data), "\nport "+strconv.Itoa(port)+"\n") {
+			return true
 		}
 	}
-	if _, e := os.Lstat((FirewallRule{Protocol: "tcp", Port: p}).file()); !os.IsNotExist(e) {
+	return false
+}
+
+func managedSQLPort(port int) bool {
+	var engine string
+	switch port {
+	case 3306:
+		engine = "mariadb"
+	case 5432:
+		engine = "postgres"
+	default:
+		return false
+	}
+	files, err := filepath.Glob(recordsDir + "/db-" + engine + "-*")
+	return err != nil || len(files) > 0
+}
+
+func checkRelayReservations(ctx context.Context, port int) error {
+	p := strconv.Itoa(port)
+	if !safeSSHPort(ctx, p) || otherServiceOwnsPort(port, SiteRef{}, 0) || managedSQLPort(port) {
+		return errRelayBusy
+	}
+	base := ruleFile("tcp-" + p)
+	if _, e := os.Lstat(base); !os.IsNotExist(e) {
+		return errRelayConflict
+	}
+	if files, e := filepath.Glob(base + "-*"); e != nil || len(files) > 0 {
 		return errRelayConflict
 	}
 	return nil
 }
 
-func checkRelayPort(ctx context.Context, port int) error {
-	if err := checkRelayReservations(ctx, port); err != nil {
+func checkRelayPort(ctx context.Context, port int, local bool) error {
+	if forwardPortReserved(port) {
+		return errRelayBusy
+	}
+	if err := checkRelayReservations(ctx, port); local || err != nil {
 		return err
 	}
 	added, e := relayFirewall(ctx, true)
@@ -170,6 +240,9 @@ func checkRelayPort(ctx context.Context, port int) error {
 }
 
 func (r RelayRecord) policy(ctx context.Context, enable bool) error {
+	if r.Local {
+		return nil
+	}
 	if enable {
 		for i, rule := range r.rules() {
 			if _, e := firewallRun(ctx, ufwPath, append(strings.Fields(rule.record()), "comment", r.marker(i))...); e != nil {

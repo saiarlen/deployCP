@@ -73,7 +73,8 @@
               <div class="timeline-index">02</div>
               <div>
                 <h3>Set the entry point and port</h3>
-                <p>Use Runtime Setup for the version, entry point and a free loopback port from 1024 to 65535. Start the service before changing its settings. Reset stops and starts the process with your saved settings. DeployCP manages the environment in its root-owned registry and checks that the site account owns the listener.</p>
+                <p>Choose a free port from 1024 to 65535 that matches the application. DeployCP sets <code>PORT</code>. If your app reads <code>APP_PORT</code> instead, enter that name in <strong>Port variable</strong>. Both names follow subsequent port changes.</p>
+                <p>Go, Node.js, Python and Binary / Other can listen on <code>127.0.0.1</code>, <code>0.0.0.0</code> or dual-stack <code>[::]</code>. Nginx uses IPv4 loopback. Leave the application port closed in the firewall. New and reconfigured services require cgroup v2 with BPF ingress filtering. Start an existing service before using Reconfigure Runtime to apply protection. This restarts that service.</p>
               </div>
             </article>
             <article class="timeline-item">
@@ -102,7 +103,8 @@
             </article>
             <article class="feature-card">
               <h3>Firewall</h3>
-              <p>Administrators can manage UFW rules for individual high ports and specific IPv4 sources. SSH ports, the panel port and active TCP listeners are protected.</p>
+              <p>Open Settings → Firewall to edit, disable or delete verified UFW rules. Use one TCP or UDP port per rule and separate rules for non-overlapping IPv4 sources. Add allow rules before starting the listener. You can revoke access while it runs. SSH, panel and relay ports stay protected.</p>
+              <p>Use Adopt rule only for compatible external rules you want DeployCP to manage. Adoption preserves access and marks the rule for future management, including removal during managed teardown. Manage Docker rules from the owning application.</p>
             </article>
             <article class="feature-card">
               <h3>Varnish</h3>

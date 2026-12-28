@@ -71,13 +71,32 @@ func (d Database) apply(ctx context.Context, action string) error {
 		} else if err != nil || string(owner) != d.User {
 			return denied
 		}
+		// Pin one distribution socket for the whole operation, including cleanup.
+		// Never fall back to TCP or a socket in a shared temporary directory.
+		var socket string
+		if d.Engine == "mariadb" {
+			for _, path := range []string{"/run/mysqld/mysqld.sock", "/var/lib/mysql/mysql.sock"} {
+				st, e := os.Lstat(path)
+				if os.IsNotExist(e) {
+					continue
+				}
+				if e != nil || st.Mode()&os.ModeSocket == 0 {
+					return denied
+				}
+				socket = path
+				break
+			}
+			if socket == "" {
+				return denied
+			}
+		}
 		run := func(statement string) error {
 			var cmd *exec.Cmd
 			if d.Engine == "postgres" {
 				cmd = exec.CommandContext(ctx, "/usr/sbin/runuser", "-u", "postgres", "--", "/usr/bin/psql", "-X", "-w", "-v", "ON_ERROR_STOP=1", "-h", "/var/run/postgresql", "-p", "5432", "-d", "postgres")
 				statement = "SET standard_conforming_strings=on;\n" + statement
 			} else {
-				cmd = exec.CommandContext(ctx, "/usr/bin/mariadb", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root", "--batch", "--binary-mode", "--default-character-set=utf8mb4")
+				cmd = exec.CommandContext(ctx, "/usr/bin/mariadb", "--no-defaults", "--protocol=socket", "--socket="+socket, "--user=root", "--batch", "--binary-mode", "--default-character-set=utf8mb4")
 				statement = "SET SESSION sql_mode='NO_BACKSLASH_ESCAPES';\n" + statement
 			}
 			cmd.Dir = "/"
@@ -90,6 +109,9 @@ func (d Database) apply(ctx context.Context, action string) error {
 		case "db-password":
 			return run(rotate)
 		case "db-delete":
+			if err := revokeForwards(ctx, func(g ForwardRequest, t ForwardTarget) bool { return t.Kind == d.Engine && t.Name == d.Name }); err != nil {
+				return err
+			}
 			if err = run(dropDB); err != nil {
 				return err
 			}

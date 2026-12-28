@@ -1,4 +1,4 @@
-# Docker hosting in DeployCP v1.3.1
+# Docker hosting in DeployCP v1.3.2
 
 Docker is optional on new and upgraded managed Linux installations. It is intended for a single server running applications you trust. All managed projects share one rootless Docker engine and its build cache. Use separate hosts for mutually untrusted workloads. Treat a Dockerfile, Compose commands, base images and build dependencies as code.
 
@@ -108,17 +108,44 @@ Access requires website permission and the corresponding database tool policy in
 * Each operation checks the active release and runs the image's own client inside the verified service on its default loopback port. Use maintained images with a shell, the standard service account, and matching client and dump tools. PostgreSQL needs `psql` with `\restrict` support. Operations have a 90-second worker timeout. Reopen the tool after changing deployments.
 * Keep deployment backups in addition to logical exports. Protect downloaded SQL as sensitive data. Panel audit events record the operation, target and outcome. Database servers can have their own statement logs.
 
-## Allow specific clients through a TCP relay
+## Docker TCP relays
 
 An administrator can open **Docker → Containers → TCP relays** on a managed Linux host. The service table lists TCP ports from the active Compose release and the container image. Services stay private until an administrator enables a relay. Keep secondary host port mappings out of Compose.
 
+### Localhost only with SSH
+
+1. Choose **Add relay** for a running service. For MySQL, choose `db`, use container port `3306` and set **Server port** to an unused port such as `13306`.
+2. Keep **Access → Localhost only** and select **Enable relay**. Check **Settings → Port Info** for `127.0.0.1:13306`. This mode creates no firewall rule. Keep the port closed on the provider firewall.
+3. Go to the same platform’s **SSH/FTP → SSH Users**. Expand **TCP forwarding** for the intended user, check **Allow local TCP forwarding**, select the Docker destination and save. Reconnect using a new SSH session.
+4. Expand **TCP forwarding** again and select **Copy tunnel**. Run the command on the client machine. The example below uses SSH port `7722` and a different client port `13307` in case `13306` is busy there. Replace the username, server and SSH port with your own values.
+
+```sh
+ssh -p 7722 -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:13307:127.0.0.1:13306 siteuser@server.example
+```
+
+Keep SSH running. In another terminal on that client, test an actual database login.
+
+```sh
+mysql --protocol=TCP -h 127.0.0.1 -P 13307 -u appuser -p
+```
+
+The first port belongs to the client. The second port is the relay on the DeployCP host. Use the exact IPv4 address `127.0.0.1` as the destination. OpenSSH checks the literal address. A listening client socket alone does not verify permission or database connectivity.
+
+Local processes on the DeployCP host can reach the listener. Keep database authentication and service permissions in place. See [SSH forwarding permissions](separated-panel.md#ssh-forwarding-permissions) for other services and limits.
+
+### Allowed IPv4 clients
+
 1. Choose **Add relay** on a running service. For MySQL, select `db` and enter container port `3306`. An undeclared port must also accept a live connection from the container network.
 2. Choose a free external port such as `13306`. The dashboard checks runtime assignments, existing reservations, SSH, UFW and a host IPv4 bind. Use a port from 1024 through 65535 excluding the panel ports.
-3. Enter one to sixteen IPv4 addresses or networks as seen by the server. Separate them with commas or new lines. For example, `192.168.1.1/24` covers the whole `192.168.1.0/24` network. Private addresses require a routed private connection. The relay rejects an empty list and `/0`.
+3. Choose **Access → Allowed IPv4 clients** and enter one to sixteen IPv4 addresses or networks as seen by the server. Separate them with commas or new lines. For example, `192.168.1.1/24` covers the whole `192.168.1.0/24` network. Private addresses require a routed private connection. The relay rejects an empty list and `/0`.
 4. Select **Enable relay**. Check **Settings → Port Info** and **Settings → Firewall**. If the server has a provider firewall, allow only the same sources there on TCP `13306`. Leave host port `3306` closed.
 5. Connect to the server's direct IP or DNS name on port `13306`. Use a dedicated database account and configure verified TLS on the database and client. The relay forwards TCP bytes and supplies no authentication or encryption. The service sees the relay as its peer.
 
-The host needs active UFW with a default incoming policy of deny or reject, systemd credentials, util-linux `nsenter` and the managed rootless engine. DeployCP refuses conflicting port rules. It writes one marked UFW rule per source and verifies the group before starting the listener. The listener independently filters original client IPs. A connector in the rootless engine network namespace verifies the active project and running container before sending data. Docker's normal HTTP gateway remains separate.
+Direct IPv4 access requires active UFW with a default incoming policy of deny or reject, systemd credentials, util-linux `nsenter` and the managed rootless engine. DeployCP refuses conflicting port rules. It writes one marked UFW rule per source and verifies the group before starting the listener. The listener independently filters original client IPs. A connector in the rootless engine network namespace verifies the active project and running container before sending data. Docker's normal HTTP gateway remains separate.
+
+### Changes and recovery
+
+Existing direct relays keep their access mode after an upgrade. To change modes, create and test a new relay on a different port, then remove the old one. Changing the destination or disabling a localhost relay revokes its SSH grants. Saving an unchanged destination keeps existing tunnels open. Review them again after enabling it.
 
 Relays follow service restarts and redeployments within the same project directory. Switching to another folder or between a folder and a registry image disables the previous relays and removes their managed rules. The external ports stay reserved. Check the new service, target port and allowed clients before enabling a relay again. Validation checks TCP connectivity only. Use a database client to verify authentication and TLS.
 

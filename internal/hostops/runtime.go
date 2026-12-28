@@ -4,21 +4,20 @@ import (
 	"context"
 	"deploycp/internal/webpolicy"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
-	"time"
 )
 
 type Runtime struct {
 	// Persist the unit format so older records can still be checked and
 	// restored byte for byte until the next successful runtime edit.
-	ExecMode                           string `json:",omitempty"`
-	PinPath                            bool   `json:",omitempty"`
-	WorkDir                            string `json:",omitempty"`
+	Guarded                            bool    `json:",omitempty"`
+	PortEnv                            *string `json:",omitempty"`
+	ExecMode                           string  `json:",omitempty"`
+	PinPath                            bool    `json:",omitempty"`
+	WorkDir                            string  `json:",omitempty"`
 	Vars                               map[string]string
 	Manager, WorkerClass, Requirements string
 	Workers, Timeout                   int
@@ -81,13 +80,23 @@ func (a Runtime) service(user string) string {
 	case "python":
 		start = bin + "python3 " + start
 	}
-	limits := ""
+	limits, startLimit := "", ""
 	if a.Manager != "" || a.Requirements != "" {
 		start, limits = a.managerCommand(bin, dir)
 	} else if a.PinPath && a.Kind != "binary" {
 		limits = "Environment=PATH=" + strings.TrimSuffix(bin, "/") + ":/usr/local/bin:/usr/bin:/bin\n"
 	}
-	if len(a.Vars) > 0 {
+	if a.Guarded {
+		// A failed preflight or readiness check also counts as a failed start.
+		startLimit = "StartLimitIntervalSec=90s\nStartLimitBurst=5\n"
+		// Never pass site-controlled variables to the privileged pre-start command.
+		limits += fmt.Sprintf("ExecStartPre=+/opt/deploycp/bin/deploycp runtime-guard %s %d\n", a.unit(), a.Port)
+		limits += fmt.Sprintf("ExecStartPost=/opt/deploycp/bin/deploycp runtime-ready %s %d\n", a.Domain, a.Port)
+		if len(a.Vars) > 0 || a.portEnv() != "" {
+			limits += "LoadCredential=runtime.env:" + recordsDir + "/" + a.name() + ".env\n"
+			start = "/opt/deploycp/bin/deploycp runtime-exec " + start
+		}
+	} else if len(a.Vars) > 0 {
 		limits += "EnvironmentFile=" + recordsDir + "/" + a.name() + ".env\n"
 	}
 	if a.CPU > 0 {
@@ -102,7 +111,7 @@ func (a Runtime) service(user string) string {
 	return fmt.Sprintf(`[Unit]
 Description=DeployCP %s
 After=network.target
-[Service]
+%s[Service]
 User=%s
 Group=%s
 WorkingDirectory=%s
@@ -120,16 +129,13 @@ RestrictSUIDSGID=yes
 UMask=0027
 %s[Install]
 WantedBy=multi-user.target
-`, a.Domain, user, user, dir, a.Port, start, a.Args, a.Restart, a.Home(), limits)
+`, a.Domain, startLimit, user, user, dir, a.Port, start, a.Args, a.Restart, a.Home(), limits)
 }
 
 func (a Runtime) apply(ctx context.Context) response {
 	err := withRegistry(func() error {
-		if relayReserved(a.Port) {
-			return denied
-		}
 		s, err := a.SiteRef.load()
-		if err != nil || !a.validWorkingDirectory() || s.Kind != a.Kind || s.Port != 0 || len(a.Vars) > 0 || a.Kind != "binary" && !installedSelector(a.Kind, a.Version) {
+		if err != nil || !a.validWorkingDirectory() || s.Kind != a.Kind || s.Port != 0 || a.Kind != "binary" && !installedSelector(a.Kind, a.Version) {
 			return denied
 		}
 		unit := s.unit() + ".service"
@@ -139,13 +145,26 @@ func (a Runtime) apply(ctx context.Context) response {
 		if err != nil || strings.TrimSpace(string(out)) != "not-found" || trustedParent(file) != nil {
 			return denied
 		}
-		listener, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(a.Port))
+		if err := availableRuntimePort(ctx, a.Port); err != nil {
+			return err
+		}
+		a.Guarded = true
+		data, err := a.envData()
 		if err != nil {
+			return err
+		}
+		if data != "" {
+			if err = publish(s.envFile(), data, 0600, 0); err != nil {
+				return err
+			}
+		} else if _, e := os.Lstat(s.envFile()); !os.IsNotExist(e) {
 			return denied
 		}
-		listener.Close()
 		a.PinPath = a.Kind != "binary"
 		if err = publish(file, a.service(s.User), 0644, 0); err != nil {
+			if data != "" {
+				_ = os.Remove(s.envFile())
+			}
 			return err
 		}
 		success := false
@@ -154,15 +173,18 @@ func (a Runtime) apply(ctx context.Context) response {
 				rollback(func(c context.Context) {
 					_ = system(c, "disable", "--now", unit)
 					_ = os.Remove(file)
+					if data != "" {
+						_ = os.Remove(s.envFile())
+					}
 					_ = system(c, "daemon-reload")
 				})
 			}
 		}()
 		if system(ctx, "daemon-reload") != nil || !managedApp(ctx, s.unit()) || system(ctx, "enable", "--now", unit) != nil {
-			return denied
+			return errStartRuntime
 		}
-		if !a.listening(ctx, s.UID) {
-			return denied
+		if err := a.verifyListener(ctx, s.UID); err != nil {
+			return err
 		}
 		next := s
 		next.Port = a.Port
@@ -174,44 +196,5 @@ func (a Runtime) apply(ctx context.Context) response {
 		success = true
 		return nil
 	})
-	return response{Failed: err != nil}
-}
-
-// Never connect a public proxy to an unrelated service on a busy port.
-func (a Runtime) listening(ctx context.Context, uid int) bool {
-	addr := fmt.Sprintf("0100007F:%04X", a.Port)
-	// Some managers bind before loading workers. A socket briefly owned by
-	// a worker that immediately exits is not a successful handover.
-	previous, stable := "", 0
-	for i := 0; i < 60; i++ {
-		inode := ""
-		data, err := os.ReadFile("/proc/net/tcp")
-		if err != nil {
-			return false
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			f := strings.Fields(line)
-			if len(f) > 9 && f[1] == addr && f[3] == "0A" {
-				if f[7] != strconv.Itoa(uid) {
-					return false
-				}
-				inode = f[9]
-			}
-		}
-		if previous != inode {
-			previous, stable = inode, 0
-		}
-		if inode != "" {
-			stable++
-			if a.Manager == "" || stable >= 11 {
-				return system(ctx, "is-active", "--quiet", a.unit()) == nil
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	return false
+	return runtimeResponse(err, a.Port)
 }

@@ -14,18 +14,24 @@
     {{ if DockerRole == "admin" }}
     <details data-relays hidden>
       <summary>TCP relays <span data-relay-count></span></summary>
-      <p class="settings-section-copy">Allow specific clients to reach a container through a separate server port. Only the external port needs a firewall rule.</p>
+      <p class="settings-section-copy">Connect through localhost or allow specific IPv4 clients. Keep authentication and TLS enabled on the service.</p>
       <div data-relay-list></div>
       <form data-relay-form hidden method="post" autocomplete="off">
         <strong data-relay-title></strong>
         <div class="dc-grid">
           <label>Container port<input name="target" type="number" min="1" max="65535" list="relay-ports" required></label>
           <datalist id="relay-ports"></datalist>
-          <label>External port<input name="port" type="number" min="1024" max="65535" required placeholder="13306"></label>
+          <label>Server port<input name="port" type="number" min="1024" max="65535" required placeholder="13306"></label>
         </div>
         <output aria-live="polite" data-port-check></output>
+        <label class="mt-3">Access
+          <select name="local"><option value="on">Localhost only</option><option value="off">Allowed IPv4 clients</option></select>
+        </label>
+        <p data-local-help class="settings-section-copy mt-2">Only listens on 127.0.0.1. Local processes can connect. To allow an SSH tunnel, select this port under SSH/FTP.</p>
+        <div data-public-access hidden>
         <label class="mt-3">Allowed IPv4 addresses or CIDRs<textarea name="sources" required rows="2" maxlength="1024" spellcheck="false" placeholder="203.0.113.10, 192.168.1.0/24"></textarea></label>
-        <p class="settings-section-copy mt-2">Separate up to 16 sources with commas or new lines. A CIDR allows the entire network. DeployCP manages UFW for this relay. Configure authentication and TLS on the service.</p>
+        <p class="settings-section-copy mt-2">Separate up to 16 sources with commas or new lines. A CIDR allows the entire network. DeployCP manages UFW for this relay.</p>
+        </div>
         <div class="dc-bar">
           <button class="btn btn-primary" type="submit">Enable relay</button>
           <button class="btn btn-ghost" type="button" data-relay-cancel>Cancel</button>
