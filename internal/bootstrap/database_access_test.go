@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"io"
@@ -181,8 +182,8 @@ func TestDatabaseAccessSettingsAndRoutes(t *testing.T) {
 	sessionFor, request := panelRequests(t, app)
 	admin, manager := sessionFor(1), sessionFor(2)
 	loginPage := request(&http.Cookie{Name: "guest", Value: "test"}, "GET", "/login", "", 200)
-	if !strings.Contains(loginPage, "verification_code") {
-		t.Fatal("missing second factor")
+	if strings.Contains(loginPage, "verification_code") || !strings.Contains(loginPage, "captcha_answer") {
+		t.Fatal("unexpected credentials step")
 	}
 	second := sessionFor(1)
 	profile := request(admin, "GET", "/profile", "", 200)
@@ -836,6 +837,7 @@ func TestSettingsRollback(t *testing.T) {
 }
 
 func TestOfflineHostingViews(t *testing.T) {
+	t.Run("two step login", testTwoStepLogin)
 	if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
 		t.Run("first setup", func(t *testing.T) {
 			initial := testPanelSecurity(t, true, true)
@@ -964,7 +966,39 @@ func TestOfflineHostingViews(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, path := range map[string]string{"updates": "/updates", "dashboard": "/", "platforms": "/platforms", "general": "/settings?tab=general", "users": "/settings?tab=users", "events": "/settings?tab=events", "ports": "/settings?tab=ports", "access": utils.PlatformShowURL("website", site.ID) + "?tab=settings", "create": "/platforms/new", "services": "/settings?tab=services", "profile": "/profile", "security": "/settings?tab=security", "firewall": "/settings?tab=firewall", "site": utils.PlatformShowURL("website", site.ID) + "?tab=ssl", "operations": utils.PlatformShowURL("website", site.ID) + "?tab=operations"} {
+	// The listing consumes stored checks. These fixtures do not probe hosts.
+	for _, name := range []string{"go.test", "python.test", "node.test", "php.test", "docker.test"} {
+		var site models.Website
+		if err := app.DB.Where("name = ?", name).First(&site).Error; err != nil {
+			t.Fatal(err)
+		}
+		if name == "python.test" {
+			if err := app.DB.Model(&site).Update("enabled", false).Error; err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		check := models.PlatformHealthCheck{WebsiteID: site.ID, CheckedAt: time.Now(), Status: "ok", HTTPStatusCode: 200}
+		if name == "node.test" {
+			check.HTTPStatusCode = 0
+			check.ServiceStatus = "running"
+		}
+		if name == "docker.test" {
+			check.Status = "warning"
+			check.HTTPStatusCode = 403
+		}
+		if err := app.DB.Create(&check).Error; err != nil {
+			t.Fatal(err)
+		}
+		expiry := time.Now().Add(60 * 24 * time.Hour)
+		if name == "docker.test" {
+			expiry = time.Now().Add(8 * 24 * time.Hour)
+		}
+		if err := app.DB.Create(&models.SSLCertificate{Domain: name, Status: "active", NotAfter: &expiry, CertPath: "/fixture/test.crt", KeyPath: "/fixture/test.key"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, path := range map[string]string{"docker-workspace": "/docker", "updates": "/updates", "dashboard": "/", "platforms": "/platforms", "general": "/settings?tab=general", "users": "/settings?tab=users", "events": "/settings?tab=events", "ports": "/settings?tab=ports", "access": utils.PlatformShowURL("website", site.ID) + "?tab=settings", "create": "/platforms/new", "services": "/settings?tab=services", "profile": "/profile", "security": "/settings?tab=security", "firewall": "/settings?tab=firewall", "site": utils.PlatformShowURL("website", site.ID) + "?tab=ssl", "operations": utils.PlatformShowURL("website", site.ID) + "?tab=operations"} {
 		page := request(cookie, "GET", path, "", 200)
 		if strings.Contains(page, "<script src=\"https:") || strings.Contains(page, "fonts.googleapis.com") {
 			t.Fatal("remote frontend asset", name)
@@ -992,11 +1026,38 @@ func TestOfflineHostingViews(t *testing.T) {
 		}
 	}
 	if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
+		restricted := models.User{Username: "assigned", Email: "assigned@example.test", Role: "user", IsActive: true, PasswordHash: "unused"}
+		if err := app.DB.Create(&restricted).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := app.Repos.UserPlatformAccess.ReplaceForUser(restricted.ID, []uint{site.ID}); err != nil {
+			t.Fatal(err)
+		}
+		assigned := request(issue(restricted.ID), "GET", "/platforms", "", 200)
+		limitedSite := request(issue(restricted.ID), "GET", utils.PlatformShowURL("website", site.ID), "", 200)
+		if err := os.WriteFile(filepath.Join(dir, "site-limited.html"), []byte(limitedSite), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "platforms-limited.html"), []byte(assigned), 0600); err != nil {
+			t.Fatal(err)
+		}
+		limitedProfile := request(issue(restricted.ID), "GET", "/profile", "", 200)
+		if err := os.WriteFile(filepath.Join(dir, "profile-limited.html"), []byte(limitedProfile), 0600); err != nil {
+			t.Fatal(err)
+		}
 		if err := app.Repos.Settings.Set(services.FactorPolicyKey, "admins", false); err != nil {
 			t.Fatal(err)
 		}
 		page := request(cookie, "GET", "/profile", "", 200)
 		if err := os.WriteFile(filepath.Join(dir, "enroll.html"), []byte(page), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Render the policy-locked state without generating any enrollment secrets.
+		if err := app.DB.Create(&models.TwoFactor{UserID: 1}).Error; err != nil {
+			t.Fatal(err)
+		}
+		locked := request(cookie, "GET", "/profile", "", 200)
+		if err := os.WriteFile(filepath.Join(dir, "profile-required.html"), []byte(locked), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1010,8 +1071,8 @@ func TestPlatformDirectoryScope(t *testing.T) {
 	}
 	limited := issue(2)
 	const route = "/platforms/directory"
-	site := models.Website{Name: "visible.test", Type: "static", RootPath: "/sensitive"}
-	other := models.Website{Name: "hidden.test", Type: "static", RootPath: "/other"}
+	site := models.Website{Name: "visible.test", Type: "static", RootPath: "/sensitive", Domains: []models.WebsiteDomain{{Domain: "visible.test", Primary: true}, {Domain: "alias.test"}}}
+	other := models.Website{Name: "hidden.test", Type: "static", RootPath: "/other", Domains: []models.WebsiteDomain{{Domain: "secret-alias.test", Primary: true}}}
 	for _, w := range []*models.Website{&site, &other} {
 		if err := app.DB.Create(w).Error; err != nil {
 			t.Fatal(err)
@@ -1020,14 +1081,50 @@ func TestPlatformDirectoryScope(t *testing.T) {
 	if got := request(limited, "GET", route, "", 200); got != "[]" {
 		t.Fatalf("unassigned platforms: %s", got)
 	}
+	if page := request(limited, "GET", "/platforms", "", 200); !strings.Contains(page, `data-items="[]"`) || strings.Contains(page, "/platforms/new") {
+		t.Fatal("unassigned platform list exposed sites or creation")
+	}
+	expiry := time.Now().Add(30 * 24 * time.Hour)
+	if err := app.DB.Create(&models.SSLCertificate{Domain: "visible.test", Status: "active", CertPath: "/private/cert", KeyPath: "/private/key", NotAfter: &expiry}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := app.Repos.UserPlatformAccess.ReplaceForUser(2, []uint{site.ID}); err != nil {
 		t.Fatal(err)
+	}
+	page := request(limited, "GET", "/platforms?type=static", "", 200)
+	for _, bad := range []string{other.Name, "secret-alias.test", "/sensitive", "/private/", "/platforms/new"} {
+		if strings.Contains(page, bad) {
+			t.Fatalf("restricted list exposed %s", bad)
+		}
+	}
+	for _, want := range []string{`href="https://visible.test/"`, `href="http://alias.test/"`, "partial", `data-create="false"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing %s", want)
+		}
 	}
 	got := request(limited, "GET", route, "", 200)
 	if !strings.Contains(got, site.Name) || !strings.Contains(got, utils.PlatformShowURL("website", site.ID)) || strings.Contains(got, other.Name) || strings.Contains(got, "sensitive") {
 		t.Fatalf("incorrect directory: %s", got)
 	}
-	if !strings.Contains(request(issue(1), "GET", route, "", 200), other.Name) {
+	var directory []services.DashboardPlatform
+	for _, data := range []string{got, request(limited, "GET", "/dashboard/platforms", "", 200)} {
+		if !strings.Contains(data, "alias.test") || strings.Contains(data, "secret-alias.test") {
+			t.Fatalf("incorrect search domain scope: %s", data)
+		}
+	}
+	if err := json.Unmarshal([]byte(got), &directory); err != nil || len(directory) != 1 || directory[0].ID != site.ID {
+		t.Fatalf("incorrect scoped directory identities: %s", got)
+	}
+	all := request(issue(1), "GET", route, "", 200)
+	if err := json.Unmarshal([]byte(all), &directory); err != nil || len(directory) != 2 {
+		t.Fatalf("incorrect admin directory: %s", all)
+	}
+	for _, row := range directory {
+		if row.ID == 0 || row.Link != utils.PlatformShowURL("website", row.ID) {
+			t.Errorf("cannot match recent jobs to platform: %+v", row)
+		}
+	}
+	if !strings.Contains(all, other.Name) {
 		t.Error("admin missing site")
 	}
 }
@@ -1087,4 +1184,139 @@ func TestAppearanceRequests(t *testing.T) {
 	if !strings.Contains(saved, `data-theme="system"`) || !strings.Contains(saved, `data-accent="violet"`) {
 		t.Fatal("preferences not persisted")
 	}
+}
+
+func TestSettingsActivityFilters(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	actor := uint(1)
+	start := time.Date(2026, 1, 7, 0, 0, 0, 0, utils.PanelLocation())
+	for i := 0; i < 30; i++ {
+		item := models.AuditLog{ActorUserID: &actor, Action: "settings.test&verify", CreatedAt: start.UTC().Add(time.Duration(i) * time.Minute)}
+		switch i {
+		case 27:
+			item.ActorUserID = nil
+		case 28:
+			item.CreatedAt = start.AddDate(0, 0, 1).UTC()
+		case 29:
+			item.Action = "other"
+		}
+		if err := app.Repos.Audit.Create(&item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/settings?tab=events&date=2026-01-07&event=test%26verify&actor=1"
+	page := request(admin, "GET", path, "", 200)
+	if !strings.Contains(page, "of 27 events") || strings.Count(page, "<strong data-event>") != 25 || !strings.Contains(html.UnescapeString(page), "events_page=2&actor=1&date=2026-01-07&event=test%26verify") {
+		t.Fatal("activity filters or pagination lost")
+	}
+	page = request(admin, "GET", path+"&events_page=2", "", 200)
+	if strings.Count(page, "<strong data-event>") != 2 {
+		t.Fatal("wrong activity page")
+	}
+	page = request(admin, "GET", strings.Replace(path, "actor=1", "actor=system", 1), "", 200)
+	if strings.Count(page, "<strong data-event>") != 1 {
+		t.Fatal("system filter lost")
+	}
+}
+
+func TestSettingsServicesPreservesDryRunCatalog(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	app.Config.App.Separated = false
+	app.Config.Features.PlatformMode = "dryrun"
+	for key, value := range map[string]string{"php_versions": "8.4,8.2", "node_versions": "node22"} {
+		if err := app.Repos.Settings.Set(key, value, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		request(admin, "GET", "/settings?tab=services", "", 200)
+	}
+	for key, want := range map[string]string{"php_versions": "8.4,8.2", "node_versions": "node22"} {
+		if got, err := app.Repos.Settings.Get(key); err != nil || got != want {
+			t.Fatalf("%s changed on Services visit: %q %v", key, got, err)
+		}
+	}
+}
+
+func TestProfileDetailsAndPasswordValidation(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	user := func() models.User {
+		var u models.User
+		if err := app.DB.First(&u, 1).Error; err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	before := user()
+	if err := app.DB.Create(&models.User{Username: "other", Email: "other@example.test", PasswordHash: "unused"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, fields := range [][2]string{
+		{" ", "person@example.test"},
+		{"Jane\nDoe", "person@example.test"},
+		{"User", "OTHER@EXAMPLE.TEST"},
+		{strings.Repeat("a", 151), "person@example.test"},
+		{"User", "Other <person@example.test>"},
+		{"User", "new@localhost"},
+		{"User", strings.Repeat("x", 140) + "@example.test"},
+	} {
+		request(admin, "POST", "/profile", url.Values{"name": {fields[0]}, "email": {fields[1]}}.Encode(), 302)
+		if got := user(); got.Name != before.Name || got.Email != before.Email {
+			t.Fatal("invalid profile persisted")
+		}
+	}
+	request(admin, "POST", "/profile", url.Values{"name": {"Jane"}, "email": {before.Email}}.Encode(), 302)
+	if got := user(); got.Name != "Jane" || got.Email != before.Email {
+		t.Fatal("name-only update with existing bootstrap address failed")
+	}
+	request(admin, "POST", "/profile", "name=+Jane+&email=Jane%40Example.test&role=site_manager", 302)
+	if got := user(); got.Name != "Jane" || got.Email != "jane@example.test" || got.Role != before.Role {
+		t.Fatal("unexpected profile change")
+	}
+	password := func(next, confirm string) {
+		request(admin, "POST", "/profile/password", url.Values{"current_password": {"fixture-local-test"}, "new_password": {next}, "confirm_password": {confirm}}.Encode(), 302)
+	}
+	for _, invalid := range []string{strings.Repeat("é", 8), strings.Repeat("é", 37), strings.Repeat(" ", 10)} {
+		password(invalid, invalid)
+	}
+	password("valid-length", "different-password")
+	request(admin, "POST", "/profile/password", "current_password=wrong&new_password=valid-length&confirm_password=valid-length", 302)
+	if user().PasswordHash != before.PasswordHash {
+		t.Fatal("invalid password persisted")
+	}
+	other := issue(1)
+	valid := strings.Repeat("é", 36)
+	password(valid, valid)
+	if !utils.VerifyPassword(user().PasswordHash, valid) {
+		t.Fatal("valid password did not persist")
+	}
+	for _, cookie := range []*http.Cookie{admin, other} {
+		request(cookie, "GET", "/profile", "", 302)
+	}
+}
+
+func TestProfileProtectedForms(t *testing.T) {
+	app := testPanelSecurity(t, false, true)
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	for _, path := range []string{"/profile", "/profile/password", "/profile/factor/start", "/profile/factor/confirm", "/profile/factor/disable", "/profile/sessions/others/revoke", "/profile/sessions/1/revoke"} {
+		request(admin, "POST", path, "", http.StatusForbidden)
+	}
+}
+
+func TestProfilePasswordRateLimit(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	for range 10 {
+		request(admin, "POST", "/profile/password", "", http.StatusFound)
+	}
+	request(admin, "POST", "/profile/password", "", http.StatusTooManyRequests)
+	request(admin, "GET", "/profile", "", http.StatusOK)
 }

@@ -1060,17 +1060,33 @@ func (r *AuditLogRepository) Count() (int64, error) {
 	err := r.db.Model(&models.AuditLog{}).Count(&count).Error
 	return count, err
 }
-func (r *AuditLogRepository) ListPage(limit, offset int) ([]models.AuditLog, error) {
+
+// AuditFilter is applied before both counting and paging the admin activity log.
+type AuditFilter struct {
+	Event, Actor string
+	Start, End   time.Time
+}
+
+func (r *AuditLogRepository) FilterPage(filter AuditFilter, limit, offset int) ([]models.AuditLog, int64, error) {
+	query := r.db.Model(&models.AuditLog{})
+	if filter.Event != "" {
+		query = query.Where("instr(lower(action), lower(?)) > 0 OR instr(lower(resource), lower(?)) > 0 OR instr(lower(resource_id), lower(?)) > 0", filter.Event, filter.Event, filter.Event)
+	}
+	if filter.Actor == "system" {
+		query = query.Where("actor_user_id IS NULL")
+	} else if filter.Actor != "" {
+		query = query.Where("actor_user_id = ?", filter.Actor)
+	}
+	if !filter.Start.IsZero() {
+		query = query.Where("created_at >= ? AND created_at < ?", filter.Start.UTC(), filter.End.UTC())
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
 	var items []models.AuditLog
-	query := r.db.Order("id desc")
-	if limit > 0 {
-		query = query.Limit(limit)
-	}
-	if offset > 0 {
-		query = query.Offset(offset)
-	}
-	err := query.Find(&items).Error
-	return items, err
+	err := query.Order("id desc").Limit(limit).Offset(offset).Find(&items).Error
+	return items, total, err
 }
 
 type ActivityLogRepository struct{ db *gorm.DB }
@@ -1142,6 +1158,19 @@ func (r *SettingRepository) Get(key string) (string, error) {
 		return "", gorm.ErrRecordNotFound
 	}
 	return item.Value, nil
+}
+
+// A version, release link and check timestamp must describe the same check.
+func (r *SettingRepository) SaveReleaseCheck(values map[string]string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		settings := &SettingRepository{tx}
+		for key, value := range values {
+			if err := settings.Set(key, value, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (r *SettingRepository) SavePanelPolicy(values map[string]string) error {
@@ -1271,6 +1300,18 @@ func (r *CronJobRepository) FindForWebsite(siteID, id uint) (*models.CronJob, er
 		return nil, err
 	}
 	return &job, nil
+}
+
+func (r *CronJobRepository) UpdateForWebsite(job *models.CronJob) error {
+	result := r.db.Model(&models.CronJob{}).Where("website_id = ? AND id = ?", job.WebsiteID, job.ID).
+		Updates(map[string]any{"schedule": job.Schedule, "command": job.Command})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (r *CronJobRepository) Delete(id uint) error {

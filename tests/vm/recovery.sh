@@ -16,7 +16,7 @@ dr_seed() {
   page /profile
   submit_job certificate "$dr_base/ssl/self-signed"
   page /profile
-  submit "$dr_base/ftp-users" "$dr_ref#ssh" -d 'username=labvirtual&password=Virtual-Only-123'
+  submit "$dr_base/ftp-users" "$dr_ref#ftp" -d 'username=labvirtual&password=Virtual-Only-123'
   page /profile
   submit "$dr_base/cron-jobs" "$dr_ref#cron-jobs" --data-urlencode 'schedule=* * * * *' --data-urlencode 'command=id -un > cron-owner'
   for engine in mariadb postgres; do
@@ -35,7 +35,7 @@ dr_seed() {
   submit /platforms "$app" -d 'create_kind=binary&application_domain=third.test'
   install -m755 -o dcp2 /lab/http-fixture /home/deploycp-sites/third.test/htdocs/server
   page /profile
-  submit /websites/2/manage/create-app "$app#settings" -d 'port=19003&binary_path=/home/deploycp-sites/third.test/htdocs/server'
+  submit /websites/2/manage/create-app "$app#runtime" -d 'port=19003&binary_path=/home/deploycp-sites/third.test/htdocs/server'
   sleep 1
   dr_probe
   sha256sum /etc/deploycp/ftps/server.{key,crt} "$dr_home/htdocs/index.html" \

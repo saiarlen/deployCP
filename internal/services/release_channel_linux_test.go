@@ -69,3 +69,47 @@ func TestInstalledChannelRefresh(t *testing.T) {
 		t.Fatalf("destination: %q, error %v", link, err)
 	}
 }
+
+func TestReleaseCheckStorageFailure(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AutoMigrate(&models.Setting{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	cfg.App.ReleaseRepo = "example/project"
+	cfg.App.Version = "v1.3.2"
+	svc := NewUpdateService(cfg, repositories.New(db, "").Settings, nil)
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	body := []byte(`{"tag_name":"v1.4.0","html_url":"https://github.com/example/project/releases/tag/v1.4.0"}`)
+	http.DefaultTransport = channelTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != "https://api.github.com/repos/example/project/releases/latest" {
+			t.Fatalf("unexpected URL %s", req.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header)}, nil
+	})
+	if err = svc.CheckNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before := svc.FooterView()
+	if !before.UpdateAvailable || before.LatestVersion != "v1.4.0" || before.LastCheckedAt == "" {
+		t.Fatalf("missing check: %+v", before)
+	}
+	body = []byte(`{"tag_name":"not-a-version"}`)
+	if err = svc.CheckNow(context.Background()); err == nil || svc.FooterView() != before {
+		t.Fatal("invalid release replaced a confirmed stable release")
+	}
+	if err = db.Exec("CREATE TRIGGER reject_check BEFORE UPDATE ON settings WHEN NEW.key='" + updateCheckedAtKey + "' BEGIN SELECT RAISE(ABORT,'write failure'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	body = []byte(`{"tag_name":"v1.4.1","html_url":"https://github.com/example/project/releases/tag/v1.4.1"}`)
+	if err = svc.CheckNow(context.Background()); err == nil {
+		t.Fatal("check reported success despite storage failure")
+	}
+	if after := svc.FooterView(); after != before {
+		t.Fatalf("partially saved release: %+v", after)
+	}
+}

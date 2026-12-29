@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"deploycp/internal/config"
-	"deploycp/internal/models"
+	"deploycp/internal/services"
 )
 
 func TestTemplatesLoad(t *testing.T) {
@@ -51,20 +51,13 @@ func TestPlatformsIndexRendersPerDomainSchemes(t *testing.T) {
 	if err := engine.Load(); err != nil {
 		t.Fatal(err)
 	}
-	websites := []models.Website{{
-		ID:      1,
-		Name:    "example",
-		Type:    "static",
-		Enabled: true,
-		Domains: []models.WebsiteDomain{
-			{Domain: "secure.example.com", Primary: true, SSLReady: true},
-			{Domain: "plain.example.com", SSLReady: false},
-		},
-	}}
+	platforms := []services.DashboardPlatform{{Name: "example", Link: "/platforms/example", Domains: []services.PlatformDomain{
+		{Name: "secure.example.com", Primary: true, URL: "https://secure.example.com/"},
+		{Name: "plain.example.com", URL: "http://plain.example.com/"},
+	}}}
 	var rendered bytes.Buffer
 	if err := engine.Render(&rendered, "platforms_index", map[string]any{
-		"Websites": websites,
-		"Apps":     []models.GoApp{},
+		"Items": platforms, "PlatformJSON": "[]", "CanCreate": false,
 	}); err != nil {
 		t.Fatal(err)
 	}

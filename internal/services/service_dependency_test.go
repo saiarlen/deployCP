@@ -179,7 +179,7 @@ func TestDashboardServiceInventory(t *testing.T) {
 			}
 		}
 		adapter.probes = nil
-		m, err := dashboard.Build(t.Context())
+		m, err := dashboard.Build(t.Context(), true)
 		if len(adapter.probes) != 3 {
 			t.Fatalf("unexpected dashboard status probes: %v", adapter.probes)
 		}
@@ -189,9 +189,13 @@ func TestDashboardServiceInventory(t *testing.T) {
 		return len(items)
 	}
 	n := check()
+	adapter.probes = nil
+	if m, err := dashboard.Build(t.Context(), false); err != nil || len(adapter.probes) != 0 || m.ServicesCount != 0 {
+		t.Fatal("non-admin page ran privileged inventory checks")
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if m, _ := dashboard.Build(ctx); !m.ServicesUnavailable {
+	if m, _ := dashboard.Build(ctx, true); !m.ServicesUnavailable {
 		t.Fatal("canceled inventory presented as a count")
 	}
 	for _, row := range []any{&models.ManagedService{Name: "nginx.service", Type: "web"}, &models.ManagedService{Name: "deploycp-app-example", Type: "app"}, &models.RedisConnection{Host: "localhost", Port: 6381}} {
@@ -205,7 +209,7 @@ func TestDashboardServiceInventory(t *testing.T) {
 	if err := db.Migrator().DropTable(&models.ManagedService{}); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := dashboard.Build(t.Context()); !m.ServicesUnavailable {
+	if m, _ := dashboard.Build(t.Context(), true); !m.ServicesUnavailable {
 		t.Fatal("inventory error presented as zero services")
 	}
 }

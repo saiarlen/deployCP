@@ -4,6 +4,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"deploycp/internal/models"
 )
 
 func TestConcurrentDashboardSampling(t *testing.T) {
@@ -51,5 +53,19 @@ func BenchmarkDashboardCachedLive(b *testing.B) {
 		if _, err := s.Live(); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestDashboardSummaryBeforeDownsampling(t *testing.T) {
+	rows := make([]models.SystemMetricSnapshot, 10)
+	rows[2].CPUUsage = 100
+	rows[3].NetworkTxBps = 57
+	h := summarizeHistory(rows, 2)
+	if len(h.Points) != 2 || h.Count != 10 || h.Average["cpu_usage"] != 10 || h.Peak["cpu_usage"] != 100 || h.Peak["network_tx_bps"] != 57 {
+		t.Fatalf("aggregated chart lost the recorded peak: %+v", h)
+	}
+	empty := summarizeHistory(nil, 2)
+	if empty.Points == nil || empty.Count != 0 || empty.Peak != nil {
+		t.Fatal("missing data reported as zero")
 	}
 }

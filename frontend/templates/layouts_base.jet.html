@@ -18,8 +18,8 @@
 <body data-page="{{ Page }}" class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}">
   <div id="ui-root" class="app-shell">
 
-    <div id="dc-shell" data-name="{{ AppName }}" data-token="{{ CSRFToken }}" data-host="{{ if isset(PanelHost) }}{{ PanelHost }}{{ end }}" data-title="{{ Title }}" data-role="{{ AuthUserRole }}" data-admin="{{ if CanAccessSettings }}true{{ else }}false{{ end }}" data-version="{{ AppVersion }}{{ if AppVersionIsDev && AppVersion!="dev" }} dev{{ end }}" data-user="{{ if AuthUser }}{{ authUserLabel(AuthUser) }}{{ else }}Account{{ end }}" data-theme="{{ if isset(ThemeChoice) }}{{ ThemeChoice }}{{ end }}" data-accent="{{ if isset(Accent) }}{{ Accent }}{{ end }}">
-      <nav class="dc-fallback"><a href="/">Dashboard</a> · <a href="/platforms">Platforms</a> · <a href="/profile">Profile</a>{{ if CanAccessSettings }} · <a href="/settings">Settings</a>{{ end }}</nav>
+    <div id="dc-shell" data-managed="{{ if HostManaged && CanAccessSettings }}true{{ else }}false{{ end }}" data-name="{{ AppName }}" data-token="{{ CSRFToken }}" data-host="{{ if isset(PanelHost) }}{{ PanelHost }}{{ end }}" data-title="{{ Title }}" data-role="{{ AuthUserRole }}" data-admin="{{ if CanAccessSettings }}true{{ else }}false{{ end }}" data-version="{{ AppVersion }}{{ if AppVersionIsDev && AppVersion!="dev" }} dev{{ end }}" data-user="{{ if AuthUser }}{{ authUserLabel(AuthUser) }}{{ else }}Account{{ end }}" data-theme="{{ if isset(ThemeChoice) }}{{ ThemeChoice }}{{ end }}" data-accent="{{ if isset(Accent) }}{{ Accent }}{{ end }}">
+      <nav class="dc-fallback"><a href="/">Dashboard</a> · <a href="/platforms">Platforms</a> · <a href="/docker">Docker</a> · <a href="/profile">Profile</a>{{ if CanAccessSettings }} · <a href="/settings">Settings</a>{{ end }}</nav>
     </div>
     <div id="dc-confirm"></div>
     <div id="dc-feedback"></div>
@@ -34,7 +34,7 @@
     <main class="app-main">
       <div class="page-shell">
 
-        {{ if Page!="dashboard_index" && Page!="platforms_new" }}<div class="page-header{{ if isset(PageActionHref) }} page-header--with-actions{{ end }}">
+        {{ if Page!="dashboard_index" && Page!="platforms_index" && Page!="docker_index" && Page!="platforms_new" && Page!="platforms_show" }}<div class="page-header{{ if isset(PageActionHref) }} page-header--with-actions{{ end }}">
           <div class="page-header-copy">
             <h1 class="page-title">{{ Title }}</h1>
           </div>
@@ -58,9 +58,10 @@
     </main>
 
     <footer class="app-footer">
-      <span>DeployCP {{ AppVersion }}{{ if AppVersionIsDev }} <span class="badge badge-neutral">dev</span>{{ end }}</span>
-      <span class="app-footer-dot">|</span>
-      <span>&copy; {{ CurrentYear }} <a href="https://saiarlen.com" target="_blank" rel="noopener">Saiarlen</a></span>
+      <span>&copy; {{ CurrentYear }} <a href="https://saiarlen.com" target="_blank" rel="noopener">Saiarlen</a>. All rights reserved.</span>
+      {{ if CanAccessSettings }}<a class="build-version" href="/updates">{{ else }}<span class="build-version">{{ end }}
+        DeployCP {{ if AppVersion!="dev" }}{{ AppVersion }}{{ end }}{{ if AppVersionIsDev || AppVersion=="dev" }}<small>Dev</small>{{ end }}
+      {{ if CanAccessSettings }}</a>{{ else }}</span>{{ end }}
     </footer>
   </div>
 

@@ -95,7 +95,7 @@ check_platform_runtime() {
       runtime_action python add python3.13.18 200
       for pin in python3.13.18 "$version"; do
         page "$ref"
-        submit "/websites/$id/manage/platform-runtime" "$ref#settings" -d "runtime_version=$pin"
+        submit "/websites/$id/manage/platform-runtime" "$ref#runtime" -d "runtime_version=$pin"
         check_restricted_login "$user" "$site" python "$pin"
       done
       runtime_action python remove python3.13.18 200
@@ -134,7 +134,7 @@ check_platform_runtime() {
   grep -Fq "in use by 1 platform(s) (lab$kind-test)" /tmp/runtime-result
   [[ -d $DATA_DIR/runtimes/$kind/$version ]]
   page /profile
-  submit "$ref/manage/ops/backup" "$ref#operations" -d scope=files
+  submit "$ref/manage/ops/backup" "$ref#backups" -d scope=files
   archive=$(sql "SELECT file_path FROM platform_backups WHERE website_id=$id AND status='completed'")
   [[ -s $archive ]]
   tar -tzf "$archive" >/tmp/site-backup-contents
@@ -144,7 +144,7 @@ check_platform_runtime() {
     backup_id=$(sql "SELECT id FROM platform_backups WHERE website_id=$id AND status='completed'")
     runuser -u "$user" -- sh -c 'echo changed > "$1/htdocs/check.txt"' sh "$site"
     page /profile
-    submit "$ref/manage/ops/restore" "$ref#operations" -d "scope=files&backup_id=$backup_id"
+    submit "$ref/manage/ops/restore" "$ref#backups" -d "scope=files&backup_id=$backup_id"
     [[ $(cat "$site/htdocs/check.txt") == "$version" ]]
     [[ $(sql "SELECT COUNT(*) FROM platform_backups WHERE website_id=$id AND status='completed'") == 2 ]]
     if [[ $kind == go ]]; then

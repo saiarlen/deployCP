@@ -16,8 +16,11 @@ func (h *AuthHandler) Factor(c *fiber.Ctx) error {
 	}
 	current, _ := c.Locals("verified_login").(string)
 	protectFactorPage(c)
-	data := fiber.Map{"Approval": false, "EnrollmentRequired": false, "CSRFToken": csrfTokenFromContext(c), "Theme": normalizeTheme(c.Locals("ui_theme")), "Codes": []string{}}
-	fail := func(message string) error { h.base.Sessions.SetFlash(c, message); return c.Redirect("/profile") }
+	data := fiber.Map{"Approval": false, "EnrollmentRequired": false, "CSRFToken": csrfTokenFromContext(c), "Accent": c.Locals("ui_accent"), "Theme": c.Locals("ui_theme"), "Codes": []string{}}
+	fail := func(message string) error {
+		h.base.Sessions.SetFlash(c, message)
+		return c.Redirect("/profile#two-factor")
+	}
 	switch c.Params("action") {
 	case "start":
 		key, ticket, err := h.auth.BeginFactor(*uid, current, c.FormValue("password"))
@@ -46,7 +49,7 @@ func (h *AuthHandler) Factor(c *fiber.Ctx) error {
 			return fail(err.Error())
 		}
 		h.base.Sessions.Success(c, "Two-factor authentication disabled. Other devices were signed out.")
-		return c.Redirect("/profile")
+		return c.Redirect("/profile#two-factor")
 	default:
 		return fiber.ErrNotFound
 	}

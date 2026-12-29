@@ -131,6 +131,9 @@ func TestDockerAccessAndHistory(t *testing.T) {
 	if data := request(viewer, "GET", "/websites/1/docker?view=history", "", 200); !strings.Contains(data, "Healthy") || strings.Contains(data, "WebsiteID\":2") {
 		t.Fatal(data)
 	}
+	if data := request(viewer, "GET", "/docker?view=apps", "", 200); strings.Contains(data, `"id":2`) || !strings.Contains(data, `"id":1`) {
+		t.Fatal("unexpected Docker application scope", data)
+	}
 	if data := request(admin, "GET", "/settings/docker", "", 200); strings.Count(data, "Healthy") != 2 {
 		t.Fatal(data)
 	}

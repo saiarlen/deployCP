@@ -133,5 +133,5 @@ func (h *AuthHandler) DatabaseApproval(c *fiber.Ctx) error {
 		message = "Verification failed. Check your credentials and try again."
 	}
 	protectFactorPage(c)
-	return c.Render("auth_factor", fiber.Map{"Approval": true, "Target": target, "Theme": c.Locals("ui_theme"), "FactorEnabled": enabled, "Message": message, "CSRFToken": csrfTokenFromContext(c)})
+	return c.Render("auth_factor", fiber.Map{"Approval": true, "Target": target, "Accent": c.Locals("ui_accent"), "Theme": c.Locals("ui_theme"), "FactorEnabled": enabled, "Message": message, "CSRFToken": csrfTokenFromContext(c)})
 }

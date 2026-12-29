@@ -12,6 +12,7 @@ if [[ -x ./prior-controller ]]; then
   mv ./deploycp ./candidate
   mv ./prior-controller ./deploycp
   DEPLOYCP_VERSION=$(./deploycp --version)
+  prior_version=$DEPLOYCP_VERSION
   if [[ -d prior-frontend ]]; then
     mv frontend candidate-frontend
     mv prior-frontend frontend
@@ -174,8 +175,13 @@ grep -q 'client_max_body_size 5M;' "$vhost"
 echo 'PASS legacy vhost rollback and upgrade with empty maintenance message'
 [[ "$(sqlite3 "$db" 'SELECT cpu_quota FROM platforms WHERE id=1')" == 0 ]]
 if [[ ${prior_build:-false} == true ]]; then
-  # Earlier controller builds used unkeyed session fingerprints. Always
-  # verify a real login after changing builds.
+  # Compatible sessions survive the upgrade. A fresh login needs a new
+  # cookie jar because signed-in users are redirected away from /login.
+  if [[ $prior_version == v1.3.2 ]]; then
+    page /profile
+    echo 'PASS v1.3.2 session survives upgrade'
+  fi
+  mv /tmp/jar "$scratch/prior-session"
   auth
 else
   page /profile

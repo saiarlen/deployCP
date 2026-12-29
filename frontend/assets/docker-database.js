@@ -2,6 +2,7 @@
   const form=document.querySelector('#dc-database');
   const get=selector=>form.querySelector(selector);
   const tables=get('[data-tables]'), block=get('[data-results]'), status=get('output'), result=get('pre');
+  const session=get('[data-session]');
   let busy=false;
   function show(message,text='',error=false){
     block.hidden=false;
@@ -11,6 +12,7 @@
     result.textContent=text;
   }
   function reset(){
+    session.textContent='No credentials verified';
     block.hidden=true;
     result.textContent=status.textContent='';
     tables?.replaceChildren();
@@ -35,18 +37,22 @@
     if(mode==='query'){
       const sql=form.elements.sql.value;
       if(!sql.trim())return show('Enter SQL first.','',true);
-      if(!confirm('Execute this SQL against '+data.get('database')+'? It may change data.'))return;
+      const question='Execute this SQL against '+data.get('database')+'? It may change data.';
+      if(!(window.panel.ask?await window.panel.ask(question,{title:'Run SQL?',cta:'Run SQL'}):confirm(question)))return;
       data.set('sql',sql);
       data.set('confirm','RUN');
     }
     if(mode==='import'){
       const file=form.elements.dump.files[0];
       if(!file || !file.size || file.size>3*1024*1024)return show('Select a SQL file up to 3 MiB.','',true);
-      if(prompt('Import into '+data.get('database')+'? This can replace existing data. Type IMPORT to continue.')!=='IMPORT')return;
+      const question='Import into '+data.get('database')+'? This can replace existing data.';
+      if(!(window.panel.ask?await window.panel.ask(question,{title:'Import SQL?',cta:'Import SQL',expected:'IMPORT'}):prompt(question+' Type IMPORT to continue.')==='IMPORT'))return;
       data.set('dump',file);
       data.set('confirm','IMPORT');
     }
+    if(busy)return;
     busy=true;
+    session.textContent='Checking access…';
     form.setAttribute('aria-busy','true');
     form.querySelectorAll('input,textarea,button').forEach(el=>el.disabled=true);
     show('Contacting database…');
@@ -58,11 +64,13 @@
         a.download=data.get('database')+'.sql';
         a.click();
         setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+        session.textContent='Access verified';
         show('SQL export downloaded.');
         return;
       }
       const reply=await response.json().catch(()=>null);
       if(!response.ok || typeof reply?.result!=='string')throw Error(reply?.error || (response.status===403?'Reopen this tool and confirm your identity.':'Request failed. Check your session and the host service.'));
+      session.textContent='Access verified';
       if(mode==='tables'){
         tables.replaceChildren();
         const rows=reply.result.split(/\r?\n/).filter(Boolean);
@@ -77,7 +85,7 @@
         show((mode==='preview'?'Preview of '+button.dataset.table:'Completed')+(reply.truncated?' · Output limited to 32 KiB':''),reply.result);
         if(mode==='import'){form.elements.dump.value='';tables.replaceChildren();}
       }
-    }catch(err){show(err.message,'',true);}
+    }catch(err){session.textContent='Request failed';show(err.message,'',true);}
     finally{
       busy=false;
       form.removeAttribute('aria-busy');

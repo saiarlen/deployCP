@@ -35,6 +35,9 @@ set -euo pipefail
 [[ -f /.dockerenv && ${DEPLOYCP_DISPOSABLE_TEST:-} == 1 && $EUID == 0 && $(wc -l </proc/net/route) == 1 ]]
 grep -q '^AlmaLinux release 9' /etc/redhat-release
 [[ ! -e /usr/bin/php && ! -e /usr/bin/node ]]
+# Docker can reuse a layer whose repository metadata has since expired.
+# The disconnected trial must use the indexes and RPMs cached together above.
+echo 'cacheonly=True' >>/etc/dnf/dnf.conf
 ssh-keygen -A
 mkdir -p /run/sshd
 export DEPLOYCP_REAL_DNF=1 DEPLOYCP_VERSION=v1.4.0

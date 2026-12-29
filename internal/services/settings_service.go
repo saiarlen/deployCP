@@ -209,9 +209,11 @@ func (s *SettingsService) RuntimeVersions(runtime string) []string {
 // Keep broken versions visible for repair in Settings but out of the site
 // selector. PHP site choices are derived from FPM independently of the CLI.
 func (s *SettingsService) SiteRuntimeVersions(kind string) []string {
-	if !s.cfg.App.Separated || kind == "php" {
+	if kind == "php" {
 		return s.RuntimeVersions(kind)
 	}
+	// Even a dry-run website checks its runtime binary when it is created.
+	// Catalog entries alone are not usable site versions.
 	var ready []string
 	for _, v := range s.installedRuntimeVersions(kind) {
 		if s.verifyInstalledRuntimeVersion(kind, v) {
@@ -322,6 +324,11 @@ func (s *SettingsService) managedAvailableRuntimeVersions(runtime, profile strin
 }
 
 func (s *SettingsService) SyncInstalledRuntimeCatalogs() error {
+	// Dry-run catalogs describe simulated packages, including versions without
+	// local binaries. Keep explicit add/remove decisions across Services visits.
+	if !s.cfg.App.Separated && strings.EqualFold(strings.TrimSpace(s.cfg.Features.PlatformMode), "dryrun") {
+		return nil
+	}
 	for _, runtime := range []string{"go", "node", "python", "php"} {
 		if err := s.syncInstalledRuntimeCatalog(runtime); err != nil {
 			return err

@@ -1,0 +1,207 @@
+/* Keep the platform rail aligned with the work area. File and log views use the full width. */
+body[data-page=platforms_show] .page-shell{padding-top:22px}
+body .manage-shell{display:grid;grid-template-columns:176px minmax(0,1fr);align-items:start;gap:22px 26px;scroll-margin-top:72px}
+.manage-shell [hidden]{display:none!important}
+.pm-heading{grid-column:1/-1;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.pm-back,.pm-heading a,.pm-meta button,.pm-more,.pm-files button{display:inline-flex;gap:5px;align-items:center;color:inherit;text-decoration:none}
+.pm-heading .pm-back,.pm-meta{color:var(--muted);font-size:13px}
+.pm-identity,.pm-title,.pm-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.pm-identity{margin-top:14px;flex-wrap:nowrap;gap:14px}
+.pm-information{flex:1;min-width:0;overflow-wrap:anywhere}
+.pm-title h1{font:620 24px/1.2 var(--font);letter-spacing:-.04em;margin:0}
+.pm-title a{color:var(--muted);font-size:13px}
+.pm-heading a:hover,.pm-meta button:hover,.pm-meta .is-copied{color:var(--accent)}
+.pm-meta{margin-top:6px;gap:4px 16px;font-variant-numeric:tabular-nums}
+.pm-meta button,.pm-meta code{border:0;padding:0;background:none;color:inherit;font:inherit;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.pm-heading .lucide,.pm-files .lucide{width:15px;height:15px;flex:none}
+.pm-meta .lucide{width:13px;height:13px;opacity:.75}
+.pm-icon,.pm-more{display:grid;place-items:center;flex:none;border-radius:12px;width:48px;height:48px;color:var(--accent);background:var(--faint)}
+.pm-icon [data-logo=binary]{mask:none;background:none;width:100%}
+.pm-icon [data-logo=binary]:after{content:'>_';display:block;text-align:center;font:600 18px/48px monospace}
+.pm-more{width:36px;height:34px;border-radius:8px;background:var(--surface);color:var(--text);border:1px solid var(--line)}
+.pm-more:hover{background:var(--hover)}
+.pm-heading .pm-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;padding:3px 8px;border-radius:6px;background:var(--hover);color:var(--sub)}
+.pm-status.ok,.pm-status.warning{color:var(--mint);background:color-mix(in srgb,currentColor 9%,transparent)}
+.pm-heading .pm-status.warning,.pm-warning{color:var(--orange)}
+.pm-status.ok:before,.pm-status.warning:before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
+.pm-warning{font-size:13px;line-height:1.5;padding:12px 15px;background:color-mix(in srgb,currentColor 8%,transparent);border-radius:9px}
+.pm-warning a{text-decoration:underline}
+.pm-nav{position:sticky;top:76px;max-height:calc(100dvh - 90px);overflow:auto;scrollbar-width:thin}
+.manage-shell .manage-tabs{display:flex;align-items:stretch;flex-flow:column;gap:2px;padding:0;border:none}
+.manage-shell .manage-tab{display:flex;align-items:center;justify-content:start;text-align:left;gap:10px;min-width:0;flex:auto;border:none;padding:9px 11px;font:490 13px/1.4 var(--font);border-radius:7px;color:var(--sub);background:none;box-shadow:none}
+.manage-shell .manage-tab .lucide{height:16px;width:16px}
+.manage-shell .manage-tab:hover,.pm-subnav button:hover{background:var(--hover);color:var(--text)}
+.manage-shell .manage-tab-active,.manage-shell .manage-tab-active:hover{font-weight:580;background:var(--faint);color:var(--accent)}
+.pm-group{font-size:12px;font-weight:500;color:var(--muted);margin:15px 11px 4px}
+.manage-shell .manage-panel{grid-column:2;min-width:0;gap:16px;animation:none;scroll-margin-top:78px}
+.manage-shell .manage-panel>*{min-width:0;margin-block:0}
+#ui-root .manage-shell .manage-panel>:is(.platform-settings-stack,.cron-shell,.docker-ui,.pm-panes,.pm-toolbar){padding:0;border:none;background:none;border-radius:0}
+.pm-subnav{display:flex;gap:4px;flex-wrap:wrap}
+.pm-subnav button{font:500 13px/1.4 var(--font);color:var(--muted);padding:7px 12px;border-radius:7px}
+.pm-subnav [aria-selected=true]{background:var(--surface);color:var(--text);box-shadow:0 0 0 1px var(--line),0 1px 3px #0001}
+.manage-shell .platform-settings-stack{gap:16px}
+.manage-shell :is(.surface,.log-panel,.docker-ui){min-width:0;max-width:100%;overflow-wrap:anywhere}
+.manage-shell .manage-panel .surface{border-radius:12px;padding:20px;background:var(--surface);border:1px solid var(--line);box-shadow:none}
+.manage-shell .surface h3,.manage-shell h3.settings-section-title{font:600 16px/1.4 var(--font);letter-spacing:-.022em;color:var(--text)}
+.manage-shell .settings-section-copy,.manage-shell .text-sm.opacity-70{font:400 13px/1.55 var(--font);color:var(--muted);opacity:1;max-width:76ch}
+.manage-shell .surface :is(.field,.btn){min-height:35px;box-shadow:none}
+.manage-shell .field{background:var(--surface);border:1px solid var(--line);color:var(--text)}
+.manage-shell .btn{white-space:normal;line-height:1.3}
+.manage-shell .btn:disabled,.panel-popup [data-disabled]{opacity:.55;cursor:not-allowed}
+.manage-shell :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.manage-shell summary{cursor:pointer}
+.manage-shell summary:hover{color:var(--accent)}
+:is(.manage-shell,.pm-dialog) .panel-select,.pm-files{min-height:37px;width:100%;display:flex;align-items:center;gap:8px;padding:7px 11px;font:500 13px/1.45 var(--font);border:1px solid var(--line);color:var(--text);background:var(--surface);border-radius:8px}
+:is(.manage-shell,.pm-dialog) .panel-select span{flex:1;text-align:left}
+:is(.manage-shell,.pm-dialog) .panel-select .lucide{position:static;transform:none}
+:is(.manage-shell,.pm-dialog) .panel-select[data-state=open],.pm-files:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--faint)}
+.pm-files input{flex:1;width:0;min-width:0;background:none;outline:none!important;font:inherit}
+.pm-file-list{width:var(--reka-combobox-trigger-width);max-height: min(300px,var(--reka-combobox-content-available-height));overflow:auto}
+.pm-file-list [role=option]{overflow-wrap:anywhere}
+.panel-popup .pm-destructive{color:var(--rose)}
+.manage-shell :is(.db-card,.cron-job-card,.runtime-service-panel,.settings-summary-card,.ops-health-metric,.platform-structure-path-field){background:var(--inset);border:1px solid var(--rule);box-shadow:none;border-radius:8px}
+.manage-shell .db-card-badge{background:none;border:none;padding:0;font-size:12px;color:var(--muted)}
+.manage-shell .db-card-meta{gap:6px 16px}
+.manage-shell .db-card-header{gap:8px;flex-wrap:wrap}
+.manage-shell .db-card-actions{display:flex;align-items:center;gap:8px}
+.manage-shell .manage-panel .cron-shell{display:block}
+.manage-shell .pm-danger{border-color:color-mix(in srgb,var(--rose) 32%,var(--line))}
+.manage-shell .runtime-service-actions{gap:6px}
+.manage-shell [data-history] .pm-chart{height:150px;width:100%}
+.manage-shell .docker-ui [data-pane=Recovery] {display:grid;gap:14px}
+.manage-shell .docker-ui output:empty{display:none}
+.manage-shell .pm-usage{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--muted);font-size:12px}
+.pm-usage span{display:flex;align-items:center;gap:8px}
+.pm-usage meter{width:82px;height:8px;appearance:none;border:0;background:var(--hover);border-radius:4px}
+.pm-usage meter::-webkit-meter-bar{background:var(--hover);border:0}
+.pm-usage meter::-webkit-meter-optimum-value{background:var(--accent)}
+.pm-usage meter::-moz-meter-bar{background:var(--accent)}
+.pm-dialog{padding:0;color:var(--text);background:var(--surface);margin:auto;max-height:90dvh;overflow:auto;width:min(600px,94vw);border:1px solid var(--line);border-radius:14px}
+
+.pm-dialog .pm-close{float:right;position:relative;z-index:1}
+.pm-dialog .cron-builder-card{border:0}
+.pm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.pm-toolbar h3{margin:0}
+.pm-link{color:var(--accent);font-weight:500;font-size:13px}
+.pm-link:hover{text-decoration:underline}
+.manage-shell .manage-panel>.fm{padding:0;background:var(--surface);border-radius:12px}
+#ui-root .manage-shell .manage-panel>.fm{padding:0}
+.manage-shell .fm-toolbar{background:var(--surface)}
+@media(max-width:720px){
+ .manage-shell .fm-filelist-head,.manage-shell .fm-file-row{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:10px 12px}
+ .manage-shell .fm-filelist-head span:last-child{display:none}
+ .manage-shell .fm-file-row .fm-file-actions{grid-column:1/-1;gap:6px}
+ .manage-shell .fm-file-row .fm-file-action{width:38px;height:36px}
+}
+.manage-shell .fm-location-value{display:flex;align-items:center;gap:5px;overflow:auto;padding:3px;white-space:nowrap;border:none;background:none;border-radius:0}
+.fm-location-value button{color:var(--muted)}
+.fm-location-value button:hover{color:var(--accent)}
+.manage-shell .fm-btn{min-width:34px;height:34px}
+.manage-shell .fm-btn .lucide{width:16px;height:16px}
+.manage-shell .fm-btn span{margin-left:6px}
+.manage-shell .pm-editor{margin-top:12px;border:1px solid var(--line);border-radius:8px;overflow:hidden;height:240px}
+.manage-shell .pm-editor-error{font-size:13px;color:var(--rose)}
+#pm-switch{display:none}
+.manage-shell:has(:is([data-panel=logs],[data-panel=file-manager]).manage-panel-active){grid-template-columns:minmax(0,1fr)}
+.manage-shell:has(:is([data-panel=logs],[data-panel=file-manager]).manage-panel-active) .manage-panel{grid-column:1}
+.manage-shell:has(:is([data-panel=logs],[data-panel=file-manager]).manage-panel-active) .pm-nav{position:static;width:min(260px,100%);overflow:visible}
+.manage-shell:has(:is([data-panel=logs],[data-panel=file-manager]).manage-panel-active) .enhanced #pm-switch{display:block}
+.manage-shell:has(:is([data-panel=logs],[data-panel=file-manager]).manage-panel-active) .enhanced .manage-tabs{display:none}
+@media(max-width:1150px){
+ body .manage-shell{grid-template-columns:minmax(0,1fr);gap:14px}
+ .manage-shell .manage-panel{grid-column:1}
+ .pm-nav{position:static;overflow:visible;width:min(300px,100%);max-height:none}
+ .pm-nav.enhanced #pm-switch{display:block}
+ .pm-nav.enhanced .manage-tabs{display:none}
+}
+@media(max-width:680px){
+ body[data-page=platforms_show] .page-shell{padding-top:14px}
+ .pm-nav,.manage-shell:has(.manage-panel-active) .pm-nav{width:100%}
+ .pm-heading{padding-bottom:13px}
+ .pm-identity{align-items:start;gap:9px;margin-top:10px}
+ .pm-icon{height:36px;width:36px;border-radius:9px}
+ .pm-title h1{font-size:19px}
+ .pm-title{gap:5px}
+ .pm-meta{font-size:12px;gap:4px 10px}
+ .pm-meta button{min-height:26px}
+ .pm-subnav{gap:3px}
+ .pm-subnav button{padding:9px 8px;font-size:12px}
+ .manage-shell .manage-panel .surface{padding:15px}
+ .manage-shell .fm-btn{height:38px;min-width:38px}
+ .manage-shell .fm-btn span{display:none}
+ .manage-shell .btn,.manage-shell .field{min-height:39px}
+ .manage-shell .settings-section-head,.manage-shell .runtime-service-main,.manage-shell .platform-structure-paths{display:flex;flex-direction:column;align-items:stretch}
+ .manage-shell .surface :is(input,select,textarea){max-width:100%}
+ .manage-shell .runtime-service-actions form{flex:auto}
+ .manage-shell .runtime-service-actions button{width:100%}
+}
+.pm-heading .pm-status:empty{display:none}
+.manage-shell .manage-panel>.pm-toolbar{border:none;background:none;padding:0;margin:0;box-shadow:none}
+.pm-toolbar h3,.pm-form-dialog h3{font:600 17px/1.5 var(--font);letter-spacing:-.025em}
+.pm-form-dialog{padding:20px}
+.pm-form-dialog h3{margin-bottom:22px}
+.manage-shell .db-engine-icon{background:var(--faint);color:var(--accent);border:none}
+.manage-shell .db-card>.pm-link{margin:0 14px 12px;display:block}
+.manage-shell .db-add-section{border:none;margin-top:8px}
+.manage-shell .db-add-form{padding:0}
+.manage-shell .pm-fixed{display:block;color:var(--muted);padding:9px 0;font-weight:400}
+.manage-shell .pm-tuning{margin-top:18px;border-block:1px solid var(--line);padding:14px 0}
+.pm-tuning>summary{margin:0}
+.pm-tuning[open]>summary{margin-bottom:12px}
+.manage-shell .pm-tuning+.mt-6{border:0;margin-top:4px}
+#ui-root .manage-shell .manage-panel>.log-panel{padding:0;scroll-margin-top:70px;min-height:520px;height:max(560px,calc(100dvh - 310px));overflow:visible}
+#ui-root .manage-shell .manage-panel>.pm-expanded{height:calc(100dvh - 82px)}
+.manage-shell .log-terminal{height:100%;max-height:none}
+.manage-shell .log-viewer-shell{border-radius:0 0 12px 12px}
+.manage-shell .log-field{font-size:12px;text-transform:none;letter-spacing:0}
+.manage-shell .log-head{border-radius:12px 12px 0 0}
+.manage-shell .log-head-right{flex-wrap:wrap}
+.manage-shell .pm-files [role=combobox]{font:400 13px var(--font);color:var(--text);padding:0;border:none}
+.manage-shell .db-card .db-card-label:empty{display:none}
+.manage-shell .docker-ui .pm-chart canvas{margin:0}
+.manage-shell .pm-service:has(.runtime-service-panel){order:-1}
+.manage-shell .pm-service .runtime-service-panel{background:var(--inset);box-shadow:none}
+.manage-shell [data-panel=security] #site-ip-access{order:-1}
+.manage-shell [data-panel=security] .pm-warning{order:-2}
+.manage-shell .log-head,.manage-shell .log-head-left,.manage-shell .log-head-right{min-width:0}
+@media(max-width:680px){
+ .manage-shell .manage-panel>.log-panel{min-height:660px}
+ .manage-shell .log-head{flex-wrap:wrap}
+ .manage-shell .pm-subnav button{padding-inline:7px}
+ .manage-shell .db-card-meta{gap:4px 8px}
+ .manage-shell .fm-file-action{height:32px;width:30px}
+ .manage-shell .runtime-service-actions{display:grid;grid-template-columns:1fr 1fr}
+}
+.pm-other-ssl>summary{font-weight:550;padding:8px 0}
+.pm-other-ssl[open]>summary{margin-bottom:8px}
+.manage-shell .pm-unknown{background:var(--muted);box-shadow:none}
+.manage-shell .pm-service .runtime-service-actions button{font-size:12px}
+.manage-shell .pm-meta code{font-variant-numeric:tabular-nums}
+
+/* Portal surfaces share the platform tokens, including the selected accent. */
+.pm-panes [role=tabpanel]:not([hidden]){margin-top:16px}
+.pm-panes [data-pane]{margin-block:0}
+.pm-native,.pm-native+.toggle-track{display:none!important}
+.pm-field:not([hidden]){display:block;min-width:0;max-width:100%}
+.pm-field:has(+.mt-2){margin-top:8px}
+.pm-field:has(.pm-switch){display:inline-flex;vertical-align:middle;align-items:center}
+.pm-switch{display:inline-flex;align-items:center;flex:none;width:36px;height:21px;border-radius:20px;background:var(--muted);padding:3px}
+.pm-switch [data-state]{background:white;box-shadow:0 1px 3px #0002;width:15px;height:15px;border-radius:50%;transition:transform .15s ease}
+.pm-switch[data-state=checked]{background:var(--accent)}
+.pm-switch[data-state=checked] span{transform:translateX(15px)}
+.pm-switch:disabled,.pm-field button:disabled{opacity:.55;cursor:not-allowed}
+.pm-options{z-index:390;overflow-wrap:anywhere}
+.pm-options [role=option]{min-width:0;white-space:normal}
+.pm-tip{z-index:395;max-width:220px;border-radius:6px;padding:5px 9px;background:var(--text);color:var(--surface);font-size:12px}
+.pm-shade{position:fixed;inset:0;z-index:340;background:#08090c70;backdrop-filter:blur(4px)}
+.pm-dialog{position:fixed;inset:0;z-index:341;height:fit-content;box-shadow:0 12px 60px #0003}
+.pm-dialog [hidden]{display:none!important}
+.pm-dialog .fm-modal-overlay{position:static;padding:0;background:none;backdrop-filter:none}
+.pm-dialog .fm-modal-shell{width:100%;border:none;box-shadow:none}
+.pm-alert-shade{z-index:400}
+.pm-alert{width:min(455px,92vw);padding:24px;overflow-wrap:anywhere;z-index:401}
+.pm-alert h2{font-size:17px;font-weight:600}
+.pm-alert p{margin:12px 0 18px;color:var(--sub);line-height:1.55}
+.pm-alert input{margin-top:8px}
+:is(.pm-field,.pm-dialog,.pm-subnav,.pm-more):focus-visible,.pm-field button:focus-visible,.pm-subnav button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(prefers-reduced-motion:reduce){.pm-switch span{transition:none}}

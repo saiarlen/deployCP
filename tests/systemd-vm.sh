@@ -631,7 +631,7 @@ check_separate_ops() {
   echo 'PASS real site-user cron execution and removal'
   runuser -u fixture -- bash -c 'cd "$HOME"; umask 077; echo fixture-content > htdocs/sample; mkdir -p .deploycp/deploy; echo private >.deploycp/deploy/id_deploy'
   page /profile
-  submit "$ref/manage/ops/backup" "$ref#operations"
+  submit "$ref/manage/ops/backup" "$ref#backups"
   local archive
   archive=$(sql "SELECT file_path FROM platform_backups WHERE website_id=121 AND status='completed' ORDER BY id DESC LIMIT 1")
   [[ -n $archive && $(stat -c %a "$archive") == 600 ]]
@@ -1145,7 +1145,7 @@ if __name__ == '__main__':
     make_server('127.0.0.1', int(os.environ['PORT']), app).serve_forever()
 APP
   page /profile
-  submit /websites/1/manage/create-app "$ref#settings" -d 'port=19101&process_manager=gunicorn&workers=2&worker_class=sync&timeout=40&entry_point=app.py'
+  submit /websites/1/manage/create-app "$ref#runtime" -d 'port=19101&process_manager=gunicorn&workers=2&worker_class=sync&timeout=40&entry_point=app.py'
   [[ $(sql "SELECT process_manager FROM platforms WHERE id=1") == gunicorn ]]
   [[ $(stat -c %U "$py/.deploycp/managers/python3.11-gunicorn/.ready") == dcp1 ]]
   check_manager_http wsgi.test dcp1
@@ -1175,7 +1175,7 @@ APP
   echo '{"name":"hello","version":"1.0.0","dependencies":{"debug":"^4.3.0"},"scripts":{"postinstall":"exit 1"}}' > "$node/htdocs/package.json"
   echo 'require("debug");require("http").createServer((r,s)=>s.end(String(process.getuid()))).listen(Number(process.env.PORT),"127.0.0.1")' > "$node/htdocs/index.js"
   page /profile
-  submit /websites/2/manage/create-app "$ref#settings" -d 'port=19102&process_manager=pm2&workers=2&exec_mode=cluster'
+  submit /websites/2/manage/create-app "$ref#runtime" -d 'port=19102&process_manager=pm2&workers=2&exec_mode=cluster'
   [[ $(sql "SELECT process_manager FROM platforms WHERE id=2") == pm2 ]]
   [[ $(stat -c %U "$node/.deploycp/managers/node18-pm2/.ready") == dcp2 ]]
   [[ $(stat -c %U "$node/node_modules/debug/package.json") == dcp2 ]]
@@ -1253,7 +1253,7 @@ check_restore_reboot() {
   backup=$(sql "SELECT max(id) FROM platform_backups WHERE website_id=1 AND status='completed'")
   runuser -u firstuser -- sh -c 'echo changed > "$HOME/htdocs/index.html"'
   page /profile
-  submit "$php/manage/ops/restore" "$php#operations" -d "scope=files&backup_id=$backup"
+  submit "$php/manage/ops/restore" "$php#backups" -d "scope=files&backup_id=$backup"
   [[ $(sql "SELECT state FROM operation_jobs WHERE kind='site.restore' ORDER BY id DESC LIMIT 1") == failed ]]
   [[ $(curl -fsS -H 'Host: second.test' http://127.0.0.1/) == 42 ]]
   page /profile
@@ -1280,7 +1280,7 @@ with open(sys.argv[1], "r+b") as stream:
 CORRUPT
   runuser -u dcp2 -- sh -c 'echo keep > "$HOME/htdocs/sentinel"'
   page /profile
-  submit "$php/manage/ops/restore" "$php#operations" -d "scope=files&backup_id=$backup"
+  submit "$php/manage/ops/restore" "$php#backups" -d "scope=files&backup_id=$backup"
   [[ $(sql "SELECT state FROM operation_jobs WHERE kind='site.restore' ORDER BY id DESC LIMIT 1") == failed ]]
   [[ $(cat "$sites/second.test/htdocs/sentinel") == keep && $(sql 'PRAGMA quick_check') == ok ]]
   [[ $(curl -fsS -H 'Host: second.test' http://127.0.0.1/) == 42 ]]
@@ -1339,7 +1339,7 @@ assert any(e["key"]=="fixture" and e["ttl_millis"]==0 for e in entries)'
   runuser -u dcp3 -- mv "$dir/missing" "$dir/server"
   runuser -u dcp3 -- sh -c 'echo healthy > "$HOME/htdocs/version"'
   page /profile
-  submit "$ref/manage/ops/restore" "$ref#operations" -d "scope=files&backup_id=$broken"
+  submit "$ref/manage/ops/restore" "$ref#backups" -d "scope=files&backup_id=$broken"
   [[ $(sql "SELECT state FROM operation_jobs WHERE kind='site.restore' ORDER BY id DESC LIMIT 1") == failed ]]
   [[ $(cat "$dir/version") == healthy && -x $dir/server && ! -e $dir/missing ]]
   systemctl is-active --quiet "$unit"
@@ -1347,7 +1347,7 @@ assert any(e["key"]=="fixture" and e["ttl_millis"]==0 for e in entries)'
   echo 'PASS failed startup reverted to previous app and working listener'
   systemctl stop "$unit"
   page /profile
-  submit "$ref/manage/ops/restore" "$ref#operations" -d "scope=files&backup_id=$backup"
+  submit "$ref/manage/ops/restore" "$ref#backups" -d "scope=files&backup_id=$backup"
   [[ $(systemctl show -p ActiveState --value "$unit") == inactive && $(cat "$dir/version") == healthy ]]
   [[ $(mariadb -N -e 'SELECT n FROM dcp_sample.payload') == 456 ]]
   [[ $(runuser -u postgres -- psql -d dcp_sample -Atc 'SELECT n FROM payload') == 890 ]]
@@ -1402,10 +1402,10 @@ check_separate_provision() {
   sleep 0.3
   [[ $(curl -s -o /dev/null -w '%{http_code}' -H 'Host: third.test' http://127.0.0.1/server) == 503 ]]
   page /profile
-  submit /websites/3/manage/create-app "$app#settings" -d "port=19003&binary_path=$sites/third.test/htdocs/missing"
+  submit /websites/3/manage/create-app "$app#runtime" -d "port=19003&binary_path=$sites/third.test/htdocs/missing"
   [[ $(sql "select type from platforms where id=3") == static && ! -e /etc/systemd/system/deploycp-app-third-test.service ]]
   page /profile
-  submit /websites/3/manage/create-app "$app#settings" -d "port=19003&binary_path=$sites/third.test/htdocs/server"
+  submit /websites/3/manage/create-app "$app#runtime" -d "port=19003&binary_path=$sites/third.test/htdocs/server"
   [[ $(sql "select type from platforms where id=3") == proxy ]]
   [[ $(ps -o user= -p "$(systemctl show -p MainPID --value deploycp-app-third-test)") == dcp3 ]]
   sleep 0.3
@@ -1540,10 +1540,10 @@ check_managed_git() {
   page /profile
   submit /websites/4/manage/site-user "$web#ssh" -d 'username=giteditor&password=Private-Lab-Only-38'
   page /profile
-  submit "$web/manage/ops/deploy-config" "$web#operations" -d "repo_url=$repo&branch=main&deploy_command=unsupported"
+  submit "$web/manage/ops/deploy-config" "$web#git-deploy" -d "repo_url=$repo&branch=main&deploy_command=unsupported"
   [[ $(sql 'select count(*) from platform_deploy_configs') == 0 ]]
   page /profile
-  submit "$web/manage/ops/deploy-config" "$web#operations" -d "repo_url=$repo&branch=main&deploy_config_action=save_deploy"
+  submit "$web/manage/ops/deploy-config" "$web#git-deploy" -d "repo_url=$repo&branch=main&deploy_config_action=save_deploy"
   [[ $(sql 'select last_deploy_status from platform_deploy_configs where website_id=4') == success ]]
   [[ $(stat -c %U "$dir/index.html") == dcp4 ]]
   [[ $(curl -fsS -H 'Host: git.test' http://127.0.0.1/) == one ]]
@@ -1565,7 +1565,7 @@ check_managed_git() {
   fi
   runuser -u dcp4 -- sh -c "echo local > $dir/index.html"
   page /profile
-  submit "$web/manage/ops/deploy" "$web#operations" -d branch=main
+  submit "$web/manage/ops/deploy" "$web#git-deploy" -d branch=main
   [[ $(sql 'select last_deploy_status from platform_deploy_configs where website_id=4') == failed ]]
   [[ $(cat "$dir/index.html") == local ]]
   [[ $(curl -fsS -H 'Host: first.test' http://127.0.0.1/) == preserved ]]
@@ -1578,11 +1578,11 @@ check_more_runtimes() {
   ref="/platforms/$(printf website:3 | base64 | tr -d '=')"
   mv /etc/nginx/sites-enabled/dcp-3.conf /tmp/expected
   page /profile
-  submit "$ref/manage/ops/repair" "$ref#operations"
+  submit "$ref/manage/ops/repair" "$ref#repair"
   cmp /tmp/expected /etc/nginx/sites-enabled/dcp-3.conf
   echo '# operator change' >>/etc/nginx/sites-enabled/dcp-3.conf
   page /profile
-  submit "$ref/manage/ops/repair" "$ref#operations"
+  submit "$ref/manage/ops/repair" "$ref#repair"
   grep -q 'operator change' /etc/nginx/sites-enabled/dcp-3.conf
   mv /tmp/expected /etc/nginx/sites-enabled/dcp-3.conf
   if runuser -u dcp2 -- cat /home/deploycp-sites/first.test/htdocs/index.html; then return 1; fi
@@ -1604,7 +1604,7 @@ h.HTTPServer(("127.0.0.1",int(os.environ["PORT"])),h.SimpleHTTPRequestHandler).s
       echo python >"$dir/index.html"
     fi
     page /profile
-    submit "/websites/$id/manage/create-app" "$ref#settings" -d "port=$port&cpu_quota=50&max_memory=128M"
+    submit "/websites/$id/manage/create-app" "$ref#runtime" -d "port=$port&cpu_quota=50&max_memory=128M"
     sleep 0.5
     [[ $(systemctl show --value --property=User "deploycp-app-$kind-test") == "dcp$id" ]]
     [[ $(curl -fsS -H "Host: $kind.test" http://127.0.0.1/) == "$kind" ]]
@@ -1623,7 +1623,7 @@ check_virtual_ftp() {
   web="/platforms/$(printf website:1 | base64 | tr -d '=')"
   path=/websites/1/manage/ftp-users
   page /profile
-  submit "$path" "$web#ssh" -d 'username=labvirtual&password=Virtual-Only-123'
+  submit "$path" "$web#ftp" -d 'username=labvirtual&password=Virtual-Only-123'
   [[ $(sql 'select count(*) from ftp_users where website_id=1') == 1 ]]
   if getent passwd labvirtual; then return 1; fi
   sleep 1
@@ -1633,10 +1633,10 @@ check_virtual_ftp() {
   [[ $(curl -s -o /dev/null -b /tmp/jar -w '%{http_code}' --data-urlencode "_csrf=$(field _csrf)" -d 'password=Invalid-Other-123' "$url/websites/2/manage/ftp-users/1/password") == 404 ]]
   [[ $(stat -c %i /var/lib/deploycp/registry/ftp.passwd) == "$first" ]]
   page /profile
-  submit "$path/1/password" "$web#ssh" -d 'password=Changed-Only-123'
+  submit "$path/1/password" "$web#ftp" -d 'password=Changed-Only-123'
   [[ $(ftps_get labvirtual:Changed-Only-123 index.html) == preserved ]]
   page /profile
-  submit "$path/1/delete" "$web#ssh"
+  submit "$path/1/delete" "$web#ftp"
   [[ $(sql 'select count(*) from ftp_users') == 0 && ! -s /var/lib/deploycp/registry/ftp.passwd ]]
   [[ $(curl -fsS -H 'Host: first.test' http://127.0.0.1/) == preserved ]]
   echo "PASS virtual FTP login, cross-site denial, password rotation and deletion without Unix account changes"
@@ -1647,7 +1647,7 @@ check_virtual_ftp() {
   other="/platforms/$(printf website:2 | base64 | tr -d '=')"
   runuser -u firstuser -- sh -c "echo edited >$root/index.html"
   page /profile
-  submit "$other/manage/ops/restore" "$other#operations" -d backup_id=1
+  submit "$other/manage/ops/restore" "$other#backups" -d backup_id=1
   [[ $(cat "$root/index.html") == edited ]]
   [[ $(curl -fsS -H 'Host: second.test' http://127.0.0.1/) == 42 ]]
   page /profile
@@ -1670,18 +1670,18 @@ check_private_git() {
   page /profile
   submit /platforms "$web" -d 'create_kind=static&application_domain=private.test'
   page /profile
-  submit "$web/manage/ops/deploy-config" "$web#operations" -d 'repo_url=git@source.test:fixture.git&branch=main&deploy_key_action=generate'
+  submit "$web/manage/ops/deploy-config" "$web#git-deploy" -d 'repo_url=git@source.test:fixture.git&branch=main&deploy_key_action=generate'
   local pub
   pub=$(sql 'select deploy_key_public from platform_deploy_configs where website_id=7')
   [[ $pub == ssh-ed25519* ]]
   printf 'restrict,command="git-upload-pack /home/git/fixture.git" %s\n' "$pub" >/home/git/.ssh/authorized_keys
   chown git:git /home/git/.ssh/authorized_keys
   page /profile
-  submit "$web/manage/ops/deploy" "$web#operations" -d branch=main
+  submit "$web/manage/ops/deploy" "$web#git-deploy" -d branch=main
   [[ ! -e $dir/index.html && $(sql 'select last_deploy_status from platform_deploy_configs where website_id=7') == failed ]]
   echo "source.test $(cat /etc/ssh/ssh_host_ed25519_key.pub)" >/etc/ssh/ssh_known_hosts
   page /profile
-  submit "$web/manage/ops/deploy" "$web#operations" -d branch=main
+  submit "$web/manage/ops/deploy" "$web#git-deploy" -d branch=main
   [[ $(sql 'select last_deploy_status from platform_deploy_configs where website_id=7') == success ]]
   [[ $(curl -fsS -H 'Host: private.test' http://127.0.0.1/) == two ]]
   [[ ! -e $dir/../.deploycp/deploy/id_deploy ]]
@@ -1701,20 +1701,20 @@ h.HTTPServer(("127.0.0.1",int(os.environ["PORT"])),h.SimpleHTTPRequestHandler).s
   page /profile
   submit /platforms "$web" -d 'create_kind=python&runtime_version=python3.11&application_domain=rollback.test'
   page /profile
-  submit "$web/manage/ops/deploy-config" "$web#operations" -d "repo_url=$repo&branch=runtime&deploy_config_action=save_deploy"
+  submit "$web/manage/ops/deploy-config" "$web#git-deploy" -d "repo_url=$repo&branch=runtime&deploy_config_action=save_deploy"
   [[ $(sql 'select last_deploy_status from platform_deploy_configs where website_id=8') == success ]]
   page /profile
-  submit /websites/8/manage/create-app "$web#settings" -d 'port=19006'
+  submit /websites/8/manage/create-app "$web#runtime" -d 'port=19006'
   [[ $(sql 'select type from platforms where id=8') == static ]]
   page /profile
-  submit /websites/8/manage/create-app "$web#settings" -d 'port=19008'
+  submit /websites/8/manage/create-app "$web#runtime" -d 'port=19008'
   sleep 0.4
   [[ $(curl -fsS -H 'Host: rollback.test' http://127.0.0.1/) == two ]]
   echo 'raise SystemExit(1)' >/tmp/origin/app.py
   git -C /tmp/origin -c user.email=test@example.invalid -c user.name=Fixture commit -am broken
   git -C /tmp/origin update-server-info
   page /profile
-  submit "$web/manage/ops/deploy-config" "$web#operations" -d "repo_url=$repo&branch=runtime&restart_after_deploy=on&deploy_config_action=save_deploy"
+  submit "$web/manage/ops/deploy-config" "$web#git-deploy" -d "repo_url=$repo&branch=runtime&restart_after_deploy=on&deploy_config_action=save_deploy"
   [[ $(sql 'select last_deploy_status from platform_deploy_configs where website_id=8') == failed ]]
   sleep 1
   [[ $(curl -fsS -H 'Host: rollback.test' http://127.0.0.1/) == two ]]
@@ -1770,18 +1770,18 @@ check_managed_edits() {
   sleep 0.5
   [[ $(curl -fsS -H 'Host: first.test' http://127.0.0.1/) == preserved ]]
   page /profile
-  submit /websites/2/manage/php-settings "$php#settings" -d 'php_version=8.2&memory_limit=112M'
+  submit /websites/2/manage/php-settings "$php#runtime" -d 'php_version=8.2&memory_limit=112M'
   echo '<?php echo ini_get("memory_limit");' > "$site/second.test/htdocs/limit.php"
   sleep 1
   [[ $(curl -fsS -H 'Host: second.test' http://127.0.0.1/limit.php) == 112M ]]
   page /profile
-  submit /websites/2/manage/php-settings "$php#settings" -d 'php_version=8.2&memory_limit=113M&additional_directives=display_errors=on'
+  submit /websites/2/manage/php-settings "$php#runtime" -d 'php_version=8.2&memory_limit=113M&additional_directives=display_errors=on'
   [[ $(curl -fsS -H 'Host: second.test' http://127.0.0.1/limit.php) == 112M ]]
   echo "PASS site rename, ownership guard, maintenance, upload limit and isolated PHP pool tuning"
   runtime_action python remove python3.11 400
   runtime_action python add python3.11 400
   page /profile
-  submit /websites/6/manage/platform-runtime "$runtime#settings" -d 'runtime_version=python3.11.2'
+  submit /websites/6/manage/platform-runtime "$runtime#runtime" -d 'runtime_version=python3.11.2'
   [[ $(sql 'select shell_runtime_version from platforms where id=6') == python3.11.2 ]]
   page /profile
   submit /apps/6/manage/runtime-settings "$app#runtime" -d 'runtime_version=python3.11.2&port=19016&cpu_quota=25&max_memory=96M'
@@ -1824,13 +1824,13 @@ check_managed_removal() {
   cp /tmp/original-unit "$unit"
   systemctl daemon-reload
   page /profile
-  submit /websites/6/manage/delete-app "$ref#settings"
+  submit /websites/6/manage/delete-app "$ref#runtime"
   [[ $(sql 'select type from platforms where id=6') == static && -f $site/python.test/htdocs/app.py ]]
   [[ ! -e $unit && ! -e /var/lib/deploycp/registry/dcp-6.env ]]
   sleep 0.4
   [[ $(curl -s -H 'Host: python.test' -o /dev/null -w '%{http_code}' http://127.0.0.1/app.py) == 503 ]]
   page /profile
-  submit /websites/6/manage/create-app "$ref#settings" -d port=19016
+  submit /websites/6/manage/create-app "$ref#runtime" -d port=19016
   sleep 0.5
   [[ $(curl -fsS -H 'Host: python.test' http://127.0.0.1/) == python ]]
   page /profile
@@ -1857,7 +1857,7 @@ check_managed_removal() {
   [[ ! -e /etc/php/8.2/fpm/pool.d/dcp-2.conf && ! -e $site/second.test && -e $archive/dcp-2/htdocs/index.php ]]
   ref="/platforms/$(printf website:1 | base64 | tr -d '=')"
   page /profile
-  submit /websites/1/manage/ftp-users "$ref#ssh" -d 'username=protectftp&password=Virtual-Test-Only-567'
+  submit /websites/1/manage/ftp-users "$ref#ftp" -d 'username=protectftp&password=Virtual-Test-Only-567'
   page /profile
   submit /websites/1/delete /platforms
   [[ $(sql 'select count(*) from platforms where id=1') == 1 ]]
@@ -1865,7 +1865,7 @@ check_managed_removal() {
   local fid
   fid=$(sql "select id from ftp_users where username='protectftp'")
   page /profile
-  submit "/websites/1/manage/ftp-users/$fid/delete" "$ref#ssh"
+  submit "/websites/1/manage/ftp-users/$fid/delete" "$ref#ftp"
   page /profile
   submit /websites/1/delete /platforms
   [[ $(sql 'select count(*) from platforms where id=1') == 0 && -f $archive/dcp-1/htdocs/index.html ]]

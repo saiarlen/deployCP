@@ -24,7 +24,7 @@ func NewUpdateHandler(cfg *config.Config, sessions *middleware.SessionManager, u
 }
 
 func (h *UpdateHandler) Index(c *fiber.Ctx) error {
-	view := h.updates.FullView()
+	view := h.updates.FooterView()
 	return h.base.Render(c, "updates_index", fiber.Map{
 		"Title":      "Updates",
 		"UpdateView": view,
@@ -32,18 +32,24 @@ func (h *UpdateHandler) Index(c *fiber.Ctx) error {
 }
 
 func (h *UpdateHandler) Status(c *fiber.Ctx) error {
-	return c.JSON(h.updates.FullView())
+	c.Set("Cache-Control", "no-store")
+	view := h.updates.FullView()
+	// Progress is derived from the private log. Only send the tail on demand.
+	if c.Query("compact") == "1" {
+		view.Log = ""
+	}
+	return c.JSON(view)
 }
 
 func (h *UpdateHandler) Check(c *fiber.Ctx) error {
 	if err := h.updates.CheckNow(context.Background()); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(publicError(c, err))
 	}
-	return c.JSON(h.updates.FullView())
+	return h.Status(c)
 }
 
 func (h *UpdateHandler) Install(c *fiber.Ctx) error {
-	if err := h.updates.StartInstall(currentUserID(c), c.IP()); err != nil {
+	if err := h.updates.StartInstall(currentUserID(c), c.IP(), c.FormValue("target")); err != nil {
 		if strings.Contains(strings.ToLower(c.Get("Accept")), "application/json") {
 			return c.Status(fiber.StatusBadRequest).JSON(publicError(c, err))
 		}

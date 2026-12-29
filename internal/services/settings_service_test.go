@@ -68,6 +68,25 @@ func TestInstalledRuntimeVersionsIgnoresIncompleteDirs(t *testing.T) {
 	}
 }
 
+func TestSiteRuntimeVersionsRequireUsableBinaries(t *testing.T) {
+	service, repos := testSettingsService(t)
+	service.cfg.Features.PlatformMode = "dryrun"
+	if err := repos.Settings.Set("node_versions", "node24", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(service.RuntimeVersions("node")) != 1 || len(service.SiteRuntimeVersions("node")) != 0 {
+		t.Fatal("catalog-only version should not be offered for site creation")
+	}
+	writeRuntimeWrapper(t, service.cfg.Paths.RuntimeRoot, "node", "node24", "echo v22.1.0")
+	writeRuntimeWrapper(t, service.cfg.Paths.RuntimeRoot, "node", "node22", "echo v22.1.0")
+	for _, separated := range []bool{false, true} {
+		service.cfg.App.Separated = separated
+		if got := service.SiteRuntimeVersions("node"); len(got) != 1 || got[0] != "node22" {
+			t.Fatalf("separated=%t: usable versions %v", separated, got)
+		}
+	}
+}
+
 func TestSyncInstalledRuntimeCatalogClearsStaleConfiguredVersions(t *testing.T) {
 	service, repos := testSettingsService(t)
 	if err := repos.Settings.Set("go_versions", "go1.26.2", false); err != nil {

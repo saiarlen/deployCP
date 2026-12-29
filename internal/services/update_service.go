@@ -47,12 +47,14 @@ type UpdateView struct {
 	LastCheckedAt   string `json:"last_checked_at"`
 	CheckEnabled    bool   `json:"check_enabled"`
 	State           string `json:"state"`
+	QueueExpired    bool   `json:"queue_expired"`
 	Message         string `json:"message"`
 	TargetVersion   string `json:"target_version"`
 	StartedAt       string `json:"started_at"`
 	FinishedAt      string `json:"finished_at"`
 	LogPath         string `json:"log_path"`
 	Log             string `json:"log"`
+	HasLog          bool   `json:"has_log"`
 	UnitName        string `json:"unit_name"`
 	Phase           string `json:"phase"`
 	Progress        int    `json:"progress"`
@@ -191,22 +193,29 @@ func (s *UpdateService) CheckNow(ctx context.Context) error {
 	latest := strings.TrimSpace(release.TagName)
 	current := strings.TrimSpace(s.CurrentVersion())
 	available := rc.Newer(latest, current)
+	if !rc.Stable(latest) {
+		return fmt.Errorf("the release response did not include a valid stable version")
+	}
 	if s.cfg.App.Separated {
-		if !rc.Stable(latest) || rc.Newer(policy.Minimum, latest) {
-			return fmt.Errorf("release below the signed minimum or invalid tag")
+		if rc.Newer(policy.Minimum, latest) {
+			return fmt.Errorf("release below the signed minimum")
 		}
 		release.HTMLURL = "https://github.com/" + repo + "/releases/tag/" + latest
 	}
 
-	_ = s.settings.Set(updateInstalledVersionKey, current, false)
-	_ = s.settings.Set(updateLatestVersionKey, latest, false)
-	_ = s.settings.Set(updateLatestURLKey, strings.TrimSpace(release.HTMLURL), false)
-	_ = s.settings.Set(updateCheckedAtKey, time.Now().UTC().Format(time.RFC3339), false)
-	_ = s.settings.Set(updateAvailableKey, boolString(available), false)
+	if err := s.settings.SaveReleaseCheck(map[string]string{
+		updateInstalledVersionKey: current,
+		updateLatestVersionKey:    latest,
+		updateLatestURLKey:        strings.TrimSpace(release.HTMLURL),
+		updateCheckedAtKey:        time.Now().UTC().Format(time.RFC3339),
+		updateAvailableKey:        boolString(available),
+	}); err != nil {
+		return fmt.Errorf("could not save the release check. Check panel storage and retry")
+	}
 	return nil
 }
 
-func (s *UpdateService) StartInstall(actor *uint, ip string) error {
+func (s *UpdateService) StartInstall(actor *uint, ip, expected string) error {
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
 
@@ -228,6 +237,11 @@ func (s *UpdateService) StartInstall(actor *uint, ip string) error {
 	}
 	if target == "" {
 		return fmt.Errorf("unable to resolve latest release version")
+	}
+	// A check in another tab can change the cached target during confirmation.
+	// Older clients omit expected and continue to use the latest release.
+	if expected != "" && target != expected {
+		return fmt.Errorf("the available version changed. Check for updates and confirm the new version")
 	}
 	if !rc.Newer(target, s.CurrentVersion()) {
 		return fmt.Errorf("already on the latest version")
@@ -323,7 +337,8 @@ func (s *UpdateService) readView(includeLog bool) UpdateView {
 		IsDev:           s.isDevVersion(),
 		LastCheckedAt:   checkedAt,
 		CheckEnabled:    s.CheckEnabled(),
-		State:           state.State,
+		State:           strings.ToLower(state.State),
+		QueueExpired:    isStaleQueuedUpdate(state, time.Now().UTC()),
 		Message:         state.Message,
 		TargetVersion:   state.Target,
 		StartedAt:       formatUpdateTimestamp(state.StartedAt),
@@ -333,6 +348,7 @@ func (s *UpdateService) readView(includeLog bool) UpdateView {
 	}
 	if includeLog {
 		view.Log = s.readLogTail(65536)
+		view.HasLog = view.Log != ""
 	}
 	if view.State == "" {
 		view.State = "idle"
@@ -350,6 +366,10 @@ func updateProgress(state, log string) (string, int) {
 	case "success":
 		return "Complete", 100
 	case "failed":
+		if strings.Contains(content, "update completed successfully") {
+			// A recovered status can outlive the original command output.
+			return "Update stopped", 0
+		}
 		phase, progress := updateRunningProgress(content)
 		return "Stopped during " + strings.ToLower(phase), progress
 	case "running":
@@ -363,11 +383,14 @@ func updateRunningProgress(content string) (string, int) {
 	switch {
 	case strings.Contains(content, "update completed successfully"):
 		return "Complete", 100
-	case strings.Contains(content, "verify-host") || strings.Contains(content, "[ok] platform_mode"):
+	case strings.Contains(content, "verify-host") || strings.Contains(content, "[ok] platform_mode") ||
+		strings.Contains(content, "[fail] platform_mode") || strings.Contains(content, "http readiness check failed"):
 		return "Verifying host health", 90
+	case strings.Contains(content, "fail2ban protects ssh on tcp") || strings.Contains(content, "check ssh protection in settings"):
+		return "Configuring managed services", 76
 	case strings.Contains(content, "restricted ssh bridge refreshed"):
 		return "Refreshing restricted SSH access", 60
-	case strings.Contains(content, "database migrations") || strings.Contains(content, "restricted shell prepared"):
+	case strings.Contains(content, "creating consistent sqlite rollback snapshot") || strings.Contains(content, "database migrations") || strings.Contains(content, "restricted shell prepared"):
 		return "Preparing the new release", 52
 	case strings.Contains(content, "verifying deploycp-"):
 		return "Verifying package integrity", 32
@@ -527,7 +550,7 @@ func (s *UpdateService) readLogTail(maxBytes int64) string {
 	if _, err := file.Seek(offset, io.SeekStart); err != nil {
 		return ""
 	}
-	data, err := io.ReadAll(file)
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes))
 	if err != nil {
 		return ""
 	}

@@ -1,63 +1,6 @@
-{{ if PlatformKind == "app" }}
 <div class="manage-shell">
-
-<div class="manage-header">
-  <div class="manage-header-top">
-    <a href="/platforms" class="btn"><i data-lucide="arrow-left"></i> Back to Platforms</a>
-  </div>
-  <div class="manage-header-grid">
-    <div class="manage-header-item manage-header-primary">
-      <span class="manage-header-label">Platform</span>
-      <span class="manage-header-value">{{ Status.App.Name }}</span>
-    </div>
-    <div class="manage-header-item">
-      <span class="manage-header-label">Domain</span>
-      {{ if PrimaryDomain != "" }}
-      <a class="manage-header-domain-link" href="{{ DomainScheme }}://{{ PrimaryDomain }}/" target="_blank" rel="noopener noreferrer">
-        <i data-lucide="globe"></i>
-        <span>{{ PrimaryDomain }}</span>
-        <i data-lucide="external-link"></i>
-      </a>
-      {{ else }}
-      <span class="manage-header-value">No domain</span>
-      {{ end }}
-    </div>
-    <div class="manage-header-item">
-      <span class="manage-header-label">Runtime</span>
-      <span class="manage-header-value">{{ Status.App.Runtime }}</span>
-    </div>
-    <div class="manage-header-item">
-      <span class="manage-header-label">Bind</span>
-      <span class="manage-header-value manage-header-value--mono">{{ Status.App.Host }}:{{ Status.App.Port }}</span>
-    </div>
-    <div class="manage-header-item">
-      <span class="manage-header-label">Server IP</span>
-      <button type="button" class="manage-header-copy" data-copy-value="{{ ServerAddress }}" aria-label="Copy server IP">
-        <span class="manage-header-value manage-header-value--mono">{{ ServerAddress }}</span>
-        <i data-lucide="copy"></i>
-      </button>
-    </div>
-    <div class="manage-header-item">
-      <span class="manage-header-label">Service</span>
-      <span class="manage-header-value">{{ if Status.Service.Active }}<span class="badge badge-ok">running</span>{{ else }}<span class="badge badge-warn">{{ Status.State }}</span>{{ end }}</span>
-    </div>
-    <div class="manage-header-item">
-      <span class="manage-header-label">Manager</span>
-      <span class="manage-header-value">{{ if Status.App.ProcessManager }}{{ Status.App.ProcessManager }}{{ else }}systemd{{ end }}</span>
-    </div>
-  </div>
-</div>
-
-<div class="manage-tabs" id="manage-tabs">
-  <button class="manage-tab manage-tab-active" data-tab="settings"><i data-lucide="settings"></i><span>Settings</span></button>
-  <button class="manage-tab" data-tab="runtime"><i data-lucide="activity"></i><span>Runtime</span></button>
-  <button class="manage-tab" data-tab="databases"><i data-lucide="database"></i><span>Databases</span></button>
-  <button class="manage-tab" data-tab="ssl"><i data-lucide="shield-check"></i><span>SSL/TLS</span></button>
-  <button class="manage-tab" data-tab="ssh"><i data-lucide="key"></i><span>SSH/FTP</span></button>
-  <button class="manage-tab" data-tab="operations"><i data-lucide="wrench"></i><span>Operations</span></button>
-  <button class="manage-tab" data-tab="logs"><i data-lucide="file-text"></i><span>Logs</span></button>
-</div>
-
+{{ include "platform_nav" }}
+{{ if PlatformKind == "app" }}
 <!-- ═══════════ Settings ═══════════ -->
 <div class="manage-panel manage-panel-active" data-panel="settings">
   <div class="surface p-5 mb-5">
@@ -340,6 +283,7 @@
             <div class="db-card-meta">
               <span class="db-card-badge">DB: <code>{{ db.Database }}</code></span>
               <span class="db-card-badge">User: <code>{{ db.Username }}</code></span>
+              <span class="db-card-badge">{{ if localDatabase(db.Host) }}Local{{ else }}External{{ end }}</span>
               <span class="db-card-badge">{{ db.Host }}:{{ db.Port }}</span>
             </div>
           </div>
@@ -347,7 +291,9 @@
             {{ if DBTools.MariaDB }}
             <a class="btn btn-sm" href="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/adminer" target="_blank" rel="noreferrer" title="Open in Adminer"><i data-lucide="table-2"></i> Adminer</a>
             {{ end }}
-            <form action="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/delete" method="post"
+            <div data-pm-menu="Connection actions">
+              <button type="button" class="platform-copy-action" data-copy-value="{{ db.Host }}:{{ db.Port }}">Copy address</button>
+              <form action="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/delete" method="post"
               {{ if localDatabase(db.Host) }}
               data-confirm-title="Delete database" data-confirm-cta="Delete database"
               data-confirm-message="Permanently delete {{ db.Database }}, all its data and the database user {{ db.Username }} on {{ db.Host }}:{{ db.Port }}? Make sure you have a backup."
@@ -359,6 +305,7 @@
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
+            </div>
           </div>
         </div>
         <details class="db-card-expand">
@@ -434,6 +381,7 @@
             <div class="db-card-meta">
               <span class="db-card-badge">DB: <code>{{ db.Database }}</code></span>
               <span class="db-card-badge">User: <code>{{ db.Username }}</code></span>
+              <span class="db-card-badge">{{ if localDatabase(db.Host) }}Local{{ else }}External{{ end }}</span>
               <span class="db-card-badge">{{ db.Host }}:{{ db.Port }}</span>
             </div>
           </div>
@@ -441,7 +389,9 @@
             {{ if DBTools.Postgres }}
             <a class="btn btn-sm btn-ghost" href="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/postgres-adminer" target="_blank" title="Open this PostgreSQL connection directly in Adminer"><i data-lucide="layout-dashboard"></i> Adminer</a>
             {{ end }}
-            <form action="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/delete" method="post"
+            <div data-pm-menu="Connection actions">
+              <button type="button" class="platform-copy-action" data-copy-value="{{ db.Host }}:{{ db.Port }}">Copy address</button>
+              <form action="/apps/{{ Status.App.ID }}/manage/database/{{ db.ID }}/delete" method="post"
               {{ if localDatabase(db.Host) }}
               data-confirm-title="Delete database" data-confirm-cta="Delete database"
               data-confirm-message="Permanently delete {{ db.Database }}, all its data and the database user {{ db.Username }} on {{ db.Host }}:{{ db.Port }}? Make sure you have a backup."
@@ -453,6 +403,7 @@
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
+            </div>
           </div>
         </div>
         <details class="db-card-expand">
@@ -526,6 +477,7 @@
           <div class="db-card-info">
             <span class="db-card-label">{{ r.Label }}</span>
             <div class="db-card-meta">
+              <span class="db-card-badge">{{ if localDatabase(r.Host) }}Local{{ else }}External{{ end }}</span>
               <span class="db-card-badge">{{ r.Host }}:{{ r.Port }}</span>
               <span class="db-card-badge">DB {{ r.DB }}</span>
             </div>
@@ -534,7 +486,9 @@
             {{ if DBTools.Redis }}
             <a class="btn btn-sm btn-ghost" href="/apps/{{ Status.App.ID }}/manage/redis/{{ r.ID }}/info"><i data-lucide="activity"></i> Info</a>
             {{ end }}
-            <form action="/apps/{{ Status.App.ID }}/manage/redis/{{ r.ID }}/delete" method="post"
+            <div data-pm-menu="Connection actions">
+              <button type="button" class="platform-copy-action" data-copy-value="{{ r.Host }}:{{ r.Port }}">Copy address</button>
+              <form action="/apps/{{ Status.App.ID }}/manage/redis/{{ r.ID }}/delete" method="post"
               {{ if localDatabase(r.Host) }}
               data-confirm-title="Remove Redis instance" data-confirm-cta="Remove instance"
               data-confirm-message="Stop and remove the Redis instance on {{ r.Host }}:{{ r.Port }}? Apps using it will lose access.{{ if ManagedRestore }} Its data files will remain on the server for recovery.{{ end }}">
@@ -544,6 +498,7 @@
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
+            </div>
           </div>
         </div>
         <details class="db-card-expand">
@@ -675,7 +630,7 @@
 <div class="manage-panel" data-panel="ssh">
 
   <!-- ── SSH Users ── -->
-  <div class="surface p-5 mb-5">
+  <div data-pane="SSH users" class="surface p-5 mb-5">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div>
         <h3 class="text-sm font-semibold">SSH Users</h3>
@@ -755,7 +710,7 @@
   </div>
 
   <!-- ── FTP Users ── -->
-  <div class="surface p-5">
+  <div data-pane="FTP users" data-section="ftp" class="surface p-5">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div>
         <h3 class="text-sm font-semibold">FTP Users</h3>
@@ -829,7 +784,7 @@
 
 <!-- ═══════════ Operations ═══════════ -->
 <div class="manage-panel" data-panel="operations">
-  <div class="surface p-5 mb-5 ops-health-panel">
+  <div data-pane="Health" class="surface p-5 mb-5 ops-health-panel">
     <div class="ops-health-head">
       <div>
         <h3 class="settings-section-title">Health Checks</h3>
@@ -892,7 +847,7 @@
   {{ include "platform_deploy" }}
   {{ include "platform_backups" }}
 
-  <div class="surface p-5 border border-[var(--border)]">
+  <div data-pane="Repair" data-section="repair" class="surface p-5 border border-[var(--border)]">
     <h3 class="text-sm font-semibold mb-2">Repair Platform</h3>
     <p class="text-sm opacity-70 mb-4">{{ if ManagedRestore }}Recreate missing managed Nginx, PHP-FPM pool and runtime service files. Stopped apps stay stopped. Review manually edited files separately.{{ else }}Rebuild the platform configuration and permissions from saved settings.{{ end }}</p>
     <form action="{{ OpsActionBase }}/repair" method="post" data-confirm-message="Repair this platform from saved metadata now?" data-runtime-loading>
@@ -906,80 +861,18 @@
 {{ include "platform_logs" }}
 
 <script defer src="/assets/platform.js?v={{ AssetVersion }}"></script>
-</div>
 {{ else }}
-<div class="manage-shell">
-
-<div class="manage-header">
-  <div class="manage-header-top">
-    <a href="/platforms" class="btn"><i data-lucide="arrow-left"></i> Back to Platforms</a>
-    <form action="/websites/{{ Item.ID }}/toggle" method="post" style="display:inline" {{ if Item.Enabled }}data-confirm-message="Enable maintenance mode for this platform?"{{ end }}>
-      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-      <input type="hidden" name="enabled" value="{{ if Item.Enabled }}false{{ else }}true{{ end }}">
-      <button class="btn {{ if Item.Enabled }}btn-warning{{ else }}btn-success{{ end }}" type="submit" {{ if CacheOn && Item.Enabled }}disabled title="Disable the Varnish policy first"{{ end }}>{{ if Item.Enabled }}Enable Maintenance{{ else }}Disable Maintenance{{ end }}</button>
-    </form>
-  </div>
-  <div class="manage-header-grid">
-    <div class="manage-header-item manage-header-primary">
-      <span class="manage-header-label">Domain</span>
-      {{ if PrimaryDomain != "" }}
-      <a class="manage-header-domain-link" href="{{ DomainScheme }}://{{ PrimaryDomain }}/" target="_blank" rel="noopener noreferrer">
-        <i data-lucide="globe"></i>
-        <span>{{ PrimaryDomain }}</span>
-        <i data-lucide="external-link"></i>
-      </a>
-      {{ else }}
-      <span class="manage-header-value">No domain</span>
-      {{ end }}
-    </div>
-    <div class="manage-header-item">
-      <span class="manage-header-label">Type</span>
-      <span class="manage-header-value">{{ Item.Type }}</span>
-    </div>
-    <div class="manage-header-item">
-      <span class="manage-header-label">Server IP</span>
-      <button type="button" class="manage-header-copy" data-copy-value="{{ ServerAddress }}" aria-label="Copy server IP">
-        <span class="manage-header-value manage-header-value--mono">{{ ServerAddress }}</span>
-        <i data-lucide="copy"></i>
-      </button>
-    </div>
-    <div class="manage-header-item">
-      <span class="manage-header-label">SSH User</span>
-      <span class="manage-header-value">{{ if Item.SiteUser }}{{ Item.SiteUser.Username }}{{ else }}—{{ end }}</span>
-    </div>
-    <div class="manage-header-item">
-      <span class="manage-header-label">Status</span>
-      <span class="manage-header-value">{{ if Item.Enabled }}<span class="badge badge-ok">active</span>{{ else }}<span class="badge badge-warn">maintenance</span>{{ end }}</span>
-    </div>
-  </div>
-</div>
-
-<div class="manage-tabs" id="manage-tabs">
-  <button class="manage-tab manage-tab-active" data-tab="settings"><i data-lucide="settings"></i><span>Settings</span></button>
-  {{ if Item.Type == "docker" }}<button class="manage-tab" data-tab="docker"><i data-lucide="container"></i><span>Docker</span></button>{{ end }}
-  <button class="manage-tab" data-tab="vhost"><i data-lucide="server"></i><span>Vhost</span></button>
-  <button class="manage-tab" data-tab="databases"><i data-lucide="database"></i><span>Databases</span></button>
-  <button class="manage-tab" data-tab="varnish"><i data-lucide="layers"></i><span>Varnish Cache</span></button>
-  <button class="manage-tab" data-tab="ssl"><i data-lucide="shield-check"></i><span>SSL/TLS</span></button>
-  <button class="manage-tab" data-tab="security"><i data-lucide="shield"></i><span>Security</span></button>
-  <button class="manage-tab" data-tab="ssh"><i data-lucide="key"></i><span>SSH/FTP</span></button>
-  <button class="manage-tab" data-tab="file-manager"><i data-lucide="folder-open"></i><span>File Manager</span></button>
-  <button class="manage-tab" data-tab="cron-jobs"><i data-lucide="clock"></i><span>Cron Jobs</span></button>
-  <button class="manage-tab" data-tab="operations"><i data-lucide="wrench"></i><span>Operations</span></button>
-  <button class="manage-tab" data-tab="logs"><i data-lucide="file-text"></i><span>Logs</span></button>
-</div>
-
 <!-- ═══════════ Settings ═══════════ -->
 {{ if Item.Type == "docker" }}
 <div class="manage-panel" data-panel="docker">{{ include "platform_docker" }}</div>
 {{ end }}
 <div class="manage-panel manage-panel-active" data-panel="settings">
-  {{ if CacheOn }}<p class="surface p-4 mb-4 text-sm">Disable the Varnish policy before enabling maintenance, changing the public root or deleting this site.</p>{{ end }}
+  {{ if CacheOn }}<p class="pm-warning"><a href="#varnish">Disable the Varnish policy</a> before enabling maintenance, changing the public root or deleting this site.</p>{{ end }}
   <div class="platform-settings-stack">
 
   <!-- Domain Settings -->
   {{ if Item.Type == "docker" }}
-  <div class="surface p-5"><h3 class="settings-section-title">Docker application</h3><p class="settings-section-copy">Upload source to htdocs or use Git. Open Docker to validate and deploy a snapshot. Website backups cover source files. Back up containers and named volumes in Docker.</p></div>
+  <div class="surface p-5"><h3 class="settings-section-title">Docker application</h3><p class="settings-section-copy">Upload source to htdocs or use Git. Open <a class="pm-link" href="#docker">Docker</a> to validate and deploy a snapshot. Website backups cover source files. Back up containers and named volumes in Docker.</p></div>
   {{ else if ManagedVhost && ProxySite }}
   <div class="surface p-5">
     <h3 class="settings-section-title">Platform Structure</h3>
@@ -1027,6 +920,7 @@
     <div class="settings-section-head">
       <div>
         <h3 class="settings-section-title">Primary Access</h3>
+        <a class="pm-link" href="#ssh">Manage SSH &amp; FTP</a>
         <p class="settings-section-copy">SSH opens in the platform home directory.{{ if !ProxySite && Item.Type != "docker" }} The public root is <code>{{ PublicRoot }}</code>.{{ end }}</p>
       </div>
       {{ if Item.SiteUser }}
@@ -1076,7 +970,7 @@
       <div class="text-xs opacity-60">After login you can use <span class="font-mono">cd htdocs</span> to work directly inside the site root.</div>
     </form>
     {{ else }}
-    <p class="text-sm opacity-70">Add a separate login in the SSH/FTP tab to grant SSH access.</p>
+    <p class="text-sm opacity-70">Add a separate login in the SSH &amp; FTP section to grant SSH access.</p>
     {{ end }}
     {{ else }}
     <form action="/websites/{{ Item.ID }}/manage/site-user" method="post" class="space-y-4">
@@ -1099,14 +993,19 @@
     </form>
     {{ end }}
   </div>
-
+  {{ include "platform_delete" }}
+  </div>
+</div>
+{{ if Item.Type == "php" || RuntimeSetupLocked || ProxySite }}
+<div class="manage-panel" data-panel="runtime">
+  <div class="platform-settings-stack">
   {{ if Item.Type == "php" }}
   <!-- PHP Settings -->
   <div class="surface p-5">
     <div class="settings-section-head">
       <div>
         <h3 class="settings-section-title">PHP Runtime</h3>
-        <p class="settings-section-copy">{{ if ManagedVhost }}{{ if !Item.PhpSettings }}These are pool defaults. Saving makes the limits mandatory for this site. {{ end }}Nginx also limits each request to {{ if Item.ClientMaxBodySize }}{{ Item.ClientMaxBodySize }}{{ else }}5M{{ end }}. Check the Vhost tab for larger uploads.{{ else }}Tune the PHP-FPM version and common request limits for this platform.{{ end }}</p>
+        <p class="settings-section-copy">{{ if ManagedVhost }}{{ if !Item.PhpSettings }}These are pool defaults. Saving makes the limits mandatory for this site. {{ end }}Nginx also limits each request to {{ if Item.ClientMaxBodySize }}{{ Item.ClientMaxBodySize }}{{ else }}5M{{ end }}. Check the <a class="pm-link" href="#vhost">Nginx section</a> for larger uploads.{{ else }}Tune the PHP-FPM version and common request limits for this platform.{{ end }}</p>
       </div>
     </div>
     {{ if PHPRuntimeHealth.Applicable }}
@@ -1234,11 +1133,11 @@
 	  {{ if ProxySite }}
 	  {{ if isset(LinkedApp) && LinkedApp != nil }}
   <!-- ── Runtime Info & Controls (app exists) ── -->
-  <div class="surface p-5">
+  <div class="surface p-5 pm-service" data-runtime-section>
     <div class="settings-section-head">
       <div>
         <h3 class="settings-section-title">Runtime &amp; Service</h3>
-        <p class="settings-section-copy">This platform is backed by a managed application runtime. Adjust the process model and runtime tuning here.</p>
+        <p class="settings-section-copy">Control the service separately from whether it starts at boot.</p>
       </div>
     </div>
     <div class="runtime-service-panel">
@@ -1247,23 +1146,33 @@
           {{ if isset(LinkedAppStatus) && LinkedAppStatus != nil && LinkedAppStatus.Service.Active }}
           <span class="runtime-service-dot is-running"></span>
           <div>
-            <span class="runtime-service-label">Service Status</span>
+            <span class="runtime-service-label">Service status</span>
             <strong>Running</strong>
           </div>
           {{ else }}
-          <span class="runtime-service-dot is-stopped"></span>
+          <span class="runtime-service-dot {{ if isset(LinkedAppStatus) && LinkedAppStatus != nil && LinkedAppStatus.State != "Unknown" }}is-stopped{{ else }}pm-unknown{{ end }}"></span>
           <div>
-            <span class="runtime-service-label">Service Status</span>
+            <span class="runtime-service-label">Service status</span>
             <strong>{{ if isset(LinkedAppStatus) && LinkedAppStatus != nil && LinkedAppStatus.State }}{{ LinkedAppStatus.State }}{{ else }}Unknown{{ end }}</strong>
           </div>
           {{ end }}
         </div>
         <div class="runtime-service-actions">
+          {{ if !isset(LinkedAppStatus) || LinkedAppStatus == nil || !LinkedAppStatus.Service.Active }}
           <form action="/apps/{{ LinkedApp.ID }}/actions/start" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-success text-xs" type="submit" data-loading-label="Starting..."><i data-lucide="play"></i><span>Start</span></button></form>
+          {{ end }}
+          {{ if !isset(LinkedAppStatus) || LinkedAppStatus == nil || (LinkedAppStatus.State != "Stopped" && LinkedAppStatus.State != "Missing") }}
           <form action="/apps/{{ LinkedApp.ID }}/actions/stop" method="post" data-confirm-message="Stop this service now?" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-danger text-xs" type="submit" data-loading-label="Stopping..."><i data-lucide="square"></i><span>Stop</span></button></form>
+          {{ end }}
+          {{ if !isset(LinkedAppStatus) || LinkedAppStatus == nil || (LinkedAppStatus.State != "Stopped" && LinkedAppStatus.State != "Missing") }}
           <form action="/apps/{{ LinkedApp.ID }}/actions/restart" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn text-xs" type="submit" data-loading-label="Restarting..."><i data-lucide="refresh-cw"></i><span>Restart</span></button></form>
-          <form action="/apps/{{ LinkedApp.ID }}/actions/enable" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-primary text-xs" type="submit" data-loading-label="Enabling..."><i data-lucide="power"></i><span>Enable</span></button></form>
-          <form action="/apps/{{ LinkedApp.ID }}/actions/disable" method="post" data-confirm-message="Disable autostart?" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-warning text-xs" type="submit" data-loading-label="Disabling..."><i data-lucide="power-off"></i><span>Disable</span></button></form>
+          {{ end }}
+          {{ if !isset(LinkedAppStatus) || LinkedAppStatus == nil || LinkedAppStatus.Autostart != "Enabled" }}
+          <form action="/apps/{{ LinkedApp.ID }}/actions/enable" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-primary text-xs" type="submit" data-loading-label="Enabling..."><i data-lucide="power"></i><span>Enable autostart</span></button></form>
+          {{ end }}
+          {{ if !isset(LinkedAppStatus) || LinkedAppStatus == nil || LinkedAppStatus.Autostart != "Disabled" }}
+          <form action="/apps/{{ LinkedApp.ID }}/actions/disable" method="post" data-confirm-message="Disable autostart?" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-warning text-xs" type="submit" data-loading-label="Disabling..."><i data-lucide="power-off"></i><span>Disable autostart</span></button></form>
+          {{ end }}
         </div>
       </div>
       <div class="runtime-service-command">
@@ -1285,7 +1194,7 @@
     <div class="runtime-health-strip">
       <div>
         <span>Selected</span>
-        <strong>{{ LinkedRuntimeHealth.SelectedVersion }}</strong>
+        <strong>{{ if LinkedRuntimeHealth.SelectedVersion }}{{ LinkedRuntimeHealth.SelectedVersion }}{{ else }}Not selected{{ end }}</strong>
       </div>
       <div>
         <span>SSH</span>
@@ -1396,7 +1305,7 @@
     </details>
     {{ end }}
     <!-- Editable Runtime Tuning -->
-    <h4 class="text-sm font-medium mb-3">Tuning</h4>
+    <details class="pm-tuning"><summary class="text-sm font-medium mb-3">Tuning</summary>
     {{ if isset(RuntimeStopped) && RuntimeStopped }}<p class="settings-section-copy mb-3">Check the service status. Changes require a verified running service.</p>{{ end }}
     <form id="runtime-settings-form" action="/apps/{{ LinkedApp.ID }}/manage/runtime-settings" method="post" data-runtime-loading>
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
@@ -1481,6 +1390,7 @@
       </div>
     </form>
 
+    </details>
     <!-- Delete Runtime -->
     <div class="mt-6 pt-5 border-t border-[var(--border)]">
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -1498,7 +1408,7 @@
 
   {{ else }}
   <!-- ── Create Runtime Configuration (no app yet) ── -->
-  <div class="surface p-5">
+  <div class="surface p-5 pm-service" data-runtime-section>
     <div class="settings-section-head">
       <div>
         <h3 class="settings-section-title">Runtime Setup</h3>
@@ -1648,14 +1558,12 @@
   {{ end }}
   {{ end }}
 
-  {{ include "platform_delete" }}
-
   </div>
 </div>
-
+{{ end }}
 <!-- ═══════════ Operations ═══════════ -->
 <div class="manage-panel" data-panel="operations">
-  <div class="surface p-5 mb-5 ops-health-panel">
+  <div data-pane="Health" class="surface p-5 mb-5 ops-health-panel">
     <div class="ops-health-head">
       <div>
         <h3 class="settings-section-title">Health Checks</h3>
@@ -1718,7 +1626,7 @@
   {{ include "platform_deploy" }}
   {{ include "platform_backups" }}
 
-  <div class="surface p-5 border border-[var(--border)]">
+  <div data-pane="Repair" data-section="repair" class="surface p-5 border border-[var(--border)]">
     <h3 class="text-sm font-semibold mb-2">Repair Platform</h3>
     <p class="text-sm opacity-70 mb-4">{{ if ManagedRestore }}Recreate missing managed Nginx, PHP-FPM pool and runtime service files. Stopped apps stay stopped. Review manually edited files separately.{{ else }}Rebuild the platform configuration and permissions from saved settings.{{ end }}</p>
     <form action="{{ OpsActionBase }}/repair" method="post" data-confirm-message="Repair this platform from saved metadata now?" data-runtime-loading>
@@ -1803,6 +1711,7 @@
             <div class="db-card-meta">
               <span class="db-card-badge">DB: <code>{{ db.Database }}</code></span>
               <span class="db-card-badge">User: <code>{{ db.Username }}</code></span>
+              <span class="db-card-badge">{{ if localDatabase(db.Host) }}Local{{ else }}External{{ end }}</span>
               <span class="db-card-badge">{{ db.Host }}:{{ db.Port }}</span>
             </div>
           </div>
@@ -1810,7 +1719,9 @@
             {{ if DBTools.MariaDB }}
             <a class="btn btn-sm" href="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/adminer" target="_blank" rel="noreferrer" title="Open in Adminer"><i data-lucide="table-2"></i> Adminer</a>
             {{ end }}
-            <form action="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/delete" method="post"
+            <div data-pm-menu="Connection actions">
+              <button type="button" class="platform-copy-action" data-copy-value="{{ db.Host }}:{{ db.Port }}">Copy address</button>
+              <form action="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/delete" method="post"
               {{ if localDatabase(db.Host) }}
               data-confirm-title="Delete database" data-confirm-cta="Delete database"
               data-confirm-message="Permanently delete {{ db.Database }}, all its data and the database user {{ db.Username }} on {{ db.Host }}:{{ db.Port }}? Make sure you have a backup."
@@ -1822,6 +1733,7 @@
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
+            </div>
           </div>
         </div>
         <details class="db-card-expand">
@@ -1897,6 +1809,7 @@
             <div class="db-card-meta">
               <span class="db-card-badge">DB: <code>{{ db.Database }}</code></span>
               <span class="db-card-badge">User: <code>{{ db.Username }}</code></span>
+              <span class="db-card-badge">{{ if localDatabase(db.Host) }}Local{{ else }}External{{ end }}</span>
               <span class="db-card-badge">{{ db.Host }}:{{ db.Port }}</span>
             </div>
           </div>
@@ -1904,7 +1817,9 @@
             {{ if DBTools.Postgres }}
             <a class="btn btn-sm btn-ghost" href="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/postgres-adminer" target="_blank" title="Open this PostgreSQL connection directly in Adminer"><i data-lucide="layout-dashboard"></i> Adminer</a>
             {{ end }}
-            <form action="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/delete" method="post"
+            <div data-pm-menu="Connection actions">
+              <button type="button" class="platform-copy-action" data-copy-value="{{ db.Host }}:{{ db.Port }}">Copy address</button>
+              <form action="/websites/{{ Item.ID }}/manage/database/{{ db.ID }}/delete" method="post"
               {{ if localDatabase(db.Host) }}
               data-confirm-title="Delete database" data-confirm-cta="Delete database"
               data-confirm-message="Permanently delete {{ db.Database }}, all its data and the database user {{ db.Username }} on {{ db.Host }}:{{ db.Port }}? Make sure you have a backup."
@@ -1916,6 +1831,7 @@
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
+            </div>
           </div>
         </div>
         <details class="db-card-expand">
@@ -1989,6 +1905,7 @@
           <div class="db-card-info">
             <span class="db-card-label">{{ r.Label }}</span>
             <div class="db-card-meta">
+              <span class="db-card-badge">{{ if localDatabase(r.Host) }}Local{{ else }}External{{ end }}</span>
               <span class="db-card-badge">{{ r.Host }}:{{ r.Port }}</span>
               <span class="db-card-badge">DB {{ r.DB }}</span>
             </div>
@@ -1997,7 +1914,9 @@
             {{ if DBTools.Redis }}
             <a class="btn btn-sm btn-ghost" href="/websites/{{ Item.ID }}/manage/redis/{{ r.ID }}/info"><i data-lucide="activity"></i> Info</a>
             {{ end }}
-            <form action="/websites/{{ Item.ID }}/manage/redis/{{ r.ID }}/delete" method="post"
+            <div data-pm-menu="Connection actions">
+              <button type="button" class="platform-copy-action" data-copy-value="{{ r.Host }}:{{ r.Port }}">Copy address</button>
+              <form action="/websites/{{ Item.ID }}/manage/redis/{{ r.ID }}/delete" method="post"
               {{ if localDatabase(r.Host) }}
               data-confirm-title="Remove Redis instance" data-confirm-cta="Remove instance"
               data-confirm-message="Stop and remove the Redis instance on {{ r.Host }}:{{ r.Port }}? Apps using it will lose access.{{ if ManagedRestore }} Its data files will remain on the server for recovery.{{ end }}">
@@ -2007,6 +1926,7 @@
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-sm btn-danger" type="submit" title="Delete"><i data-lucide="trash-2"></i></button>
             </form>
+            </div>
           </div>
         </div>
         <details class="db-card-expand">
@@ -2134,11 +2054,11 @@
 
 <!-- ═══════════ SSL/TLS ═══════════ -->
 <div class="manage-panel" data-panel="ssl">
-  {{ if CacheOn }}<p class="surface p-4 mb-4 text-sm">Disable the Varnish policy before adding or removing aliases.</p>{{ end }}
+  {{ if CacheOn }}<p class="pm-warning"><a href="#varnish">Disable the Varnish policy</a> before adding or removing aliases.</p>{{ end }}
 
-  {{ if ManagedVhost && len(CertificateCoverage)>1 }}
+  {{ if ManagedVhost && len(CertificateCoverage)>0 }}
   <section class="surface p-5 mb-5"><h3 class="text-sm font-semibold mb-3">Certificate coverage</h3>
-    {{ range _, d := CertificateCoverage }}<div class="flex items-center justify-between gap-2 py-1 text-sm"><code class="break-all">{{ d.Domain }}</code><span class="badge {{ if d.Status == "Covered" }}badge-ok{{ else }}badge-warn{{ end }}">{{ d.Status }}</span></div>{{ end }}
+    {{ range _, d := CertificateCoverage }}<div class="flex items-center justify-between gap-2 py-1 text-sm"><span><code class="break-all">{{ d.Domain }}</code>{{ if d.Domain == PrimaryDomain }} <small class="badge badge-neutral">Primary</small>{{ end }}</span><span class="badge {{ if d.Status == "Covered" }}badge-ok{{ else }}badge-warn{{ end }}">{{ d.Status }}</span></div>{{ end }}
   </section>
   {{ end }}
   {{ if ManagedVhost && RenewFailed }}<p class="surface p-4 mb-4 text-sm">Automatic renewal failed {{ formatTimePtr(RenewFailed) }}. Next retry expected around {{ formatTimePtr(RenewRetry) }}. Check DNS and port 80 for every domain.</p>{{ end }}
@@ -2228,6 +2148,7 @@
   </div>
 
   <!-- Import Certificate -->
+  <details class="pm-other-ssl"><summary>Other certificate options</summary>
   <div class="surface p-5 mb-5">
     <h3 class="text-sm font-semibold mb-2">Import Certificate</h3>
     <p class="text-sm opacity-70 mb-4">Paste your existing certificate PEM files below.</p>
@@ -2259,11 +2180,12 @@
       <button class="btn" type="submit">Generate Self-Signed Certificate</button>
     </form>
   </div>
+  </details>
 </div>
 
 <!-- ═══════════ Security ═══════════ -->
 <div class="manage-panel" data-panel="security">
-  {{ if CacheOn }}<p class="surface p-4 mb-4 text-sm">Disable the Varnish policy before changing access rules.</p>{{ end }}
+  {{ if CacheOn }}<p class="pm-warning"><a href="#varnish">Disable the Varnish policy</a> before changing access rules.</p>{{ end }}
 
   <!-- Maintenance Access -->
   <div class="surface p-5 mb-5">
@@ -2375,7 +2297,7 @@
   <!-- Bots Blocking -->
   <div class="surface p-5 mb-5">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-      <h3 class="text-sm font-semibold">Bots Blocking</h3>
+      <h3 class="text-sm font-semibold">Bot protection</h3>
     </div>
     {{ if len(BotBlocks) > 0 }}
     <div class="overflow-x-auto mb-4">
@@ -2466,7 +2388,7 @@
 <div class="manage-panel" data-panel="ssh">
 
   <!-- ── SSH Users ── -->
-  <div class="surface p-5 mb-5">
+  <div data-pane="SSH users" class="surface p-5 mb-5">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div>
         <h3 class="text-sm font-semibold">SSH Users</h3>
@@ -2565,7 +2487,7 @@
   </div>
 
   <!-- ── FTP Users ── -->
-  <div class="surface p-5">
+  <div data-pane="FTP users" data-section="ftp" class="surface p-5">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div>
         <h3 class="text-sm font-semibold">FTP Users</h3>
@@ -2653,9 +2575,9 @@
             </div>
           </div>
           <div class="fm-actions">
-            <button class="btn fm-btn" id="fm-btn-upload" type="button" disabled title="Upload"><i data-lucide="upload"></i></button>
+            <button class="btn fm-btn" id="fm-btn-upload" type="button" disabled title="Upload"><i data-lucide="upload"></i><span>Upload</span></button>
             <button class="btn fm-btn" id="fm-btn-newfolder" type="button" title="New Folder"><i data-lucide="folder-plus"></i></button>
-            <button class="btn fm-btn" id="fm-btn-newfile" type="button" title="New File"><i data-lucide="file-plus"></i></button>
+            <button class="btn fm-btn" id="fm-btn-newfile" type="button" title="New File"><i data-lucide="file-plus"></i><span>New file</span></button>
             <button class="btn fm-btn" id="fm-btn-select-all" type="button" title="Select All"><i data-lucide="list-checks"></i></button>
             <button class="btn fm-btn" id="fm-btn-refresh" type="button" title="Refresh"><i data-lucide="refresh-cw"></i></button>
           </div>
@@ -2738,7 +2660,9 @@
     <div class="surface p-5 cron-overview-card">
       <div class="settings-section-head">
         <div>
-          <h3 class="settings-section-title">Scheduled Jobs</h3>
+          <div class="pm-toolbar"><h3 class="settings-section-title">Scheduled Jobs</h3>
+          <button type="button" class="btn btn-primary" data-cron-new><i data-lucide="plus"></i>New job</button></div>
+          <p class="settings-section-copy">Server time{{ if Item.SiteUser }} · Runs as <code>{{ Item.SiteUser.Username }}</code>{{ end }}</p>
           <p class="settings-section-copy">{{ if ManagedRestore }}Jobs start in the site home as the primary user. They use the selected runtime and managed Python environment when configured. Service secrets are not inherited.{{ else }}Run scripts on a schedule using a cron expression.{{ end }}</p>
         </div>
       </div>
@@ -2752,9 +2676,10 @@
               <div class="cron-job-human cron-human-label" data-schedule="{{ cj.Schedule }}">{{ cj.Schedule }}</div>
               <span class="cron-job-raw">{{ cj.Schedule }}</span>
             </div>
-            <div class="cron-job-command">{{ cj.Command }}</div>
+            <div class="cron-job-command" data-command="{{ cj.Command }}">{{ cj.Command }}</div>
           </div>
           <div class="cron-job-actions">
+            <button type="button" class="btn" data-cron-edit="{{ cj.ID }}">Edit</button>
             <form action="/websites/{{ Item.ID }}/manage/cron-jobs/{{ cj.ID }}/delete" method="post" data-confirm-message="Delete this cron job?">
               <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
               <button class="btn btn-danger btn-sm" type="submit">Delete</button>
@@ -2771,10 +2696,12 @@
       {{ end }}
     </div>
 
+    <dialog class="pm-dialog" id="cron-dialog" aria-labelledby="cron-heading">
     <div class="surface p-5 cron-builder-card">
+      <button type="button" class="btn pm-close" aria-label="Close job editor" data-close-dialog><i data-lucide="x"></i></button>
       <div class="settings-section-head">
         <div>
-          <h3 class="settings-section-title">Create Cron Job</h3>
+          <h3 class="settings-section-title" id="cron-heading">Create Cron Job</h3>
           <p class="settings-section-copy">Choose a simple run pattern or switch to a custom expression when you need full control.</p>
         </div>
       </div>
@@ -2791,7 +2718,7 @@
             </select>
           </label>
           <label class="block text-sm font-medium">Command
-            <input class="field mt-2 font-mono text-xs" name="command" placeholder="php htdocs/cron.php" required>
+            <textarea class="field mt-2 font-mono text-xs" name="command" rows="2" maxlength="4096" placeholder="php htdocs/cron.php" required></textarea>
           </label>
         </div>
         <div class="cron-builder-grid">
@@ -2834,12 +2761,14 @@
           </label>
           <div class="cron-preview-copy" id="cron-human-preview">Runs every 6 hours at minute 0.</div>
         </div>
+        <input type="hidden" name="job_id">
         <input type="hidden" name="schedule" id="cron-schedule" required>
         <div class="flex justify-end">
           <button class="btn btn-primary" type="submit">Add Cron Job</button>
         </div>
       </form>
     </div>
+    </dialog>
   </div>
 </div>
 
@@ -3041,5 +2970,5 @@
 
 <script defer src="/assets/platform.js?v={{ AssetVersion }}"></script>
 <script defer src="/assets/files.js?v={{ AssetVersion }}"></script>
-</div>
 {{ end }}
+</div>

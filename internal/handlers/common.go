@@ -56,6 +56,7 @@ func (h *BaseHandler) Render(c *fiber.Ctx, page string, data fiber.Map) error {
 	data["AuthUser"] = c.Locals("auth_user")
 	data["AuthUserRole"] = authUserRole(c)
 	data["CanAccessSettings"] = canAccessSettings(c)
+	data["HostManaged"] = h.Config.App.Separated
 	theme := fmt.Sprintf("%v", c.Locals("ui_theme"))
 	if theme != "light" && theme != "dark" {
 		theme = "light"

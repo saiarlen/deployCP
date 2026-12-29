@@ -8,39 +8,39 @@ const fixtures = process.env.DEPLOYCP_RENDER_FIXTURES;
 assert(fixtures && path.isAbsolute(fixtures), "Set DEPLOYCP_RENDER_FIXTURES");
 const assets = path.resolve(process.env.DEPLOYCP_TEST_ASSETS || path.join(__dirname, "../frontend/assets"));
 const cases = [
-  ["docker","docker","Containers"],
+  ["docker","docker","Docker"],
   ["postgresdb","","Connection"],
   ["redisdb","","Connection"],
-  ["create", "", "Deploy New Platform"],
-  ["services", "services", "Managed System Services"],
-  ["general", "general", "Panel Identity"],
-  ["users", "users", "Manage Users"],
-  ["events", "events", "Panel Access Logs"],
-  ["ports", "ports", "Runtime Usage"],
+  ["create", "", "#sa-tiles"],
+  ["services", "services", "#service-search"],
+  ["general", "general", "Panel identity"],
+  ["users", "users", "Add user"],
+  ["events", "events", "Panel access logs"],
+  ["ports", "ports", "Runtime usage"],
   ["security", "security", "Database tools"],
   ["firewall", "firewall", "Sync SSH ports"],
   ["enroll", "", "Two-factor authentication required"],
-  ["profile", "", "Active sessions"],
+  ["profile", "", "Account details"],
   ["access", "settings", "Primary Access"],
   ["site", "ssl", "Domain aliases"],
   ["site", "security", "Maintenance Access"],
   ["site", "varnish", "Purge Cache"],
   ["site", "vhost", "Nginx Vhost Configuration"],
   ["site", "databases", "Redis"],
-  ["site", "ssh", "FTP Users"],
+  ["site", "ssh", "SSH Users"],
   ["site", "file-manager", "#fm-btn-upload"],
   ["site", "cron-jobs", "Scheduled Jobs"],
   ["site", "logs", "#log-viewer"],
-  ["node", "settings", "Tuning"],
+  ["node", "runtime", "Tuning"],
   ["node", "security", "IP Access Control"],
   ["node", "operations", "Git Deploy"],
   ["go", "operations", "Git Deploy"],
-  ["php", "settings", "PHP Runtime"],
-  ["phpcustom", "settings", "PHP Runtime"],
+  ["php", "runtime", "PHP Runtime"],
+  ["phpcustom", "runtime", "PHP Runtime"],
   ["phpcustom", "varnish", "Purge Cache"],
-  ["python", "settings", "Python environment"],
-  ["pending", "settings", "Runtime Setup"],
-  ["operations", "operations", "Backups"],
+  ["python", "runtime", "Python environment"],
+  ["pending", "runtime", "Runtime Setup"],
+  ["operations", "operations", "Health Checks"],
 ];
 
 async function check(browser, width) {
@@ -48,7 +48,7 @@ async function check(browser, width) {
   const failures = [];
   page.on("pageerror", error => failures.push(error.message));
   let fileRequests = [], certificatePosts = 0;
-  let relays=[], relayRevision=0, checkingPort=false;
+  let relays=[], relayRevision=0, checkingPort=false, holdPortCheck;
   let freshProject=false, sources=['apps/shop/compose.yaml','apps/shop/Dockerfile','tools/Dockerfile'];
   let rejectComposeName=true;
   const backupPosts = [], sqlPosts = [], edits = [];
@@ -93,7 +93,7 @@ async function check(browser, width) {
           switch(form.get('action')){
             case 'relay-check':
               checkingPort=true;
-              await new Promise(resolve=>setTimeout(resolve,350));
+              if(holdPortCheck)await holdPortCheck;
               checkingPort=false;
               break;
             case 'relay-add':
@@ -293,16 +293,39 @@ async function check(browser, width) {
     }
     return route.fulfill({json: []});
   });
+  const triggerFor=field=>field.locator('xpath=preceding-sibling::*[1]').getByRole('combobox')
+  async function pick(field,value){
+    const text=await field.evaluate((s,v)=>Array.from(s.options).find(o=>o.value===v)?.text,value)
+    assert(text,'Missing option '+value)
+    const button=triggerFor(field)
+    await button.click({timeout:4000})
+    await page.getByRole('option',{name:text,exact:true}).click({timeout:4000})
+    assert.equal(await field.inputValue(),value)
+    assert.equal(await button.evaluate(el=>(el.value||el.innerText).trim()),text)
+  }
+  const acceptAction=()=>page.getByRole('alertdialog').locator('#confirm-modal-submit').click({timeout:4000})
   for (const [view, tab, label] of cases) {
     current = view;
     fileRequests = [];
     await page.goto("http://deploycp.invalid/" + view + "?tab=" + tab);
+    if(await page.locator('#dc-settings').count()){
+      await page.locator('#dc-settings .settings-tab-active').waitFor({timeout:5000});
+    }
     if (tab) {
       const active = page.locator(".manage-tab-active, .settings-tab-active").first();
       assert.equal(await active.getAttribute("data-tab"), tab);
     }
     console.log("Checking",view,tab,width);
-    const heading = label.startsWith("#") ? page.locator(label) : page.getByText(label, {exact: true}).first();
+    const pane = name=>page.getByRole('tab',{name,exact:true}).click({timeout:4000});
+    const section = async (key,name)=>{
+      if(width===390){
+        await page.getByRole('combobox',{name:'Platform section'}).click();
+        await page.getByRole('option',{name,exact:true}).click();
+      }else await page.locator('.manage-tab[data-tab="'+key+'"]').click();
+      await page.locator('.manage-panel-active[data-panel="'+key+'"]').waitFor({timeout:3000});
+    };
+    if(tab==='operations'&&view!=='operations')await pane('Git deploy');
+    const heading = view==='docker'?page.locator('[data-docker=site] h3').first():label.startsWith("#") ? page.locator(label) : page.getByText(label, {exact: true}).filter({visible:true}).first();
     await heading.waitFor({state: "visible", timeout: 5000});
     await heading.evaluate(el => el.scrollIntoView({block:"center"}));
     if(view==='postgresdb'||view==='redisdb'){
@@ -310,22 +333,28 @@ async function check(browser, width) {
       await f.locator('[name=user]').fill('app');
       await f.locator('[name=password]').fill('ui-test');
       if(view==='postgresdb'){
+        assert(await f.locator('[role=tab]').evaluateAll(tabs=>tabs.length===4&&tabs.every(tab=>{
+          const panel=document.getElementById(tab.getAttribute('aria-controls'))
+          return panel&&!/\s/.test(tab.id+panel.id)&&panel.getAttribute('aria-labelledby')===tab.id
+        })))
         await f.locator('[name=database]').fill('shop');
         await f.locator('[value=tables]').click();
         await f.getByText('orders',{exact:true}).click();
         await f.locator('pre').getByText('preview <em>literal</em>').waitFor({timeout:4000});
-        await f.locator('summary').first().click();
+        await pane('SQL editor');
         await f.locator('textarea').fill('SELECT 1;');
-        page.once('dialog',d=>d.accept());
         await f.locator('[value=query]').click();
+        await acceptAction();
         await f.locator('pre').getByText('query <em>literal</em>').waitFor({timeout:4000});
-        await f.locator('summary').first().click();
-        await f.locator('summary').last().click();
+        await pane('Import SQL');
         await f.locator('[type=file]').setInputFiles({name:'input.sql',mimeType:'text/plain',buffer:Buffer.from('SELECT 1;')});
-        page.once('dialog',d=>d.accept('IMPORT'));
         await f.locator('[value=import]').click();
+        await page.locator('#confirm-modal-input').fill('import');
+        assert(await page.locator('#confirm-modal-submit').isDisabled());
+        await page.locator('#confirm-modal-input').fill('IMPORT');
+        await acceptAction();
         await f.locator('pre').getByText('import <em>literal</em>').waitFor({timeout:4000});
-        await f.locator('summary').last().click();
+        await pane('Export SQL');
         const download=page.waitForEvent('download',{timeout:4000});
         await f.locator('[value=export]').click();
         assert.equal((await download).suggestedFilename(),'shop.sql');
@@ -340,55 +369,88 @@ async function check(browser, width) {
     }
     if(view==='docker'){
       await page.locator('[data-rows] strong').first().waitFor({timeout:4000});
+      const web=page.locator('[data-rows] .dk-service-toggle').first();
+      await web.click();
+      const refreshed=page.waitForResponse(r=>r.url().includes('/docker?view=status'));
+      await page.locator('[data-refresh]').evaluate(b=>b.click());
+      await refreshed;
+      await page.waitForFunction(()=>document.querySelector('.dk-service-toggle')===document.activeElement);
+      assert.equal(await web.getAttribute('aria-expanded'),'true');
+      await web.click();
+      const actions=page.getByRole('button',{name:'Actions for web'});
+      await actions.click();
+      await page.getByRole('menuitem',{name:'Restart',exact:true}).click();
+      await page.getByRole('alertdialog').getByText(/Restart web/).waitFor({timeout:4000});
+      await page.keyboard.press('Escape');
+      await actions.click();
+      await page.getByRole('menuitem',{name:'View logs'}).click();
+      await page.locator('[data-output]').getByText('<em>literal</em>').waitFor({timeout:4000});
+      assert.equal(await page.locator('[data-log]').inputValue(),'web');
+      assert.equal(new URL(page.url()).searchParams.get('service'),'web');
+      await pane('Containers');
+      await page.locator('[data-history]').locator('..').locator('summary').click();
+      await page.locator('[data-history] canvas').first().waitFor({timeout:5000});
+      assert.equal(await page.locator('[data-history] canvas').count(),2);
+      await pane('Networking');
+      await page.reload();
+      await page.locator('.manage-panel-active [data-section="docker-networking"]').waitFor();
       const box=page.locator('[data-relays]');
-      await box.locator('summary').click({timeout:4000});
+      const relay=page.getByRole('dialog',{name:/relay for/});
       await box.locator('tr').filter({hasText:'worker'}).getByText('Add relay').click();
-      assert.equal(await box.getByLabel('Container port').inputValue(),'5432');
-      const external=box.getByLabel('Server port');
-      const mode=box.locator('select[name=local]');
+      assert.equal(await relay.getByLabel('Container port').inputValue(),'5432');
+      const external=relay.getByLabel('Server port');
+      const mode=relay.locator('select[name=local]');
       assert.equal(await mode.inputValue(),'on');
-      assert(await box.locator('textarea').isDisabled());
-      await box.screenshot({path:path.join(fixtures,'local-relay'+width+'.png'),animations:'disabled'});
+      assert(await relay.locator('textarea').isDisabled());
+      await relay.screenshot({path:path.join(fixtures,'local-relay'+width+'.png'),animations:'disabled'});
       await external.fill('13306');
-      await box.getByText('Enable relay',{exact:true}).click();
+      await relay.getByText('Enable relay',{exact:true}).click();
       await box.getByText('127.0.0.1:13306 → worker:5432').waitFor({timeout:4000});
       await box.getByText('Edit',{exact:true}).click();
       assert(await mode.isDisabled());
-      await box.getByText('Save changes',{exact:true}).click();
+      await relay.getByText('Save changes',{exact:true}).click();
       await box.getByText(/Destination unchanged/).waitFor({timeout:4000});
       assert.equal(relayRevision,1);
-      page.once('dialog',d=>d.accept());
       await box.getByText('Remove',{exact:true}).click();
+      await acceptAction();
       await box.getByText('Port 13306 · Relay removed',{exact:true}).waitFor({timeout:4000});
       await box.locator('tr').filter({hasText:'worker'}).getByText('Add relay').click();
-      await mode.selectOption('off');
+      await pick(mode,'off');
       await external.fill('32100');
-      await box.getByText(/Port 32100 belongs/).waitFor({timeout:4000});
+      await relay.getByText(/Port 32100 belongs/).waitFor({timeout:4000});
       await external.fill('13306');
-      await box.getByText(/Port 13306 is available/).waitFor({timeout:4000});
-      await box.locator('textarea').fill('203.0.113.10, 192.168.1.0/24');
-      await box.screenshot({path:path.join(fixtures,'relay-form'+width+'.png'),animations:'disabled'});
-      await external.fill('13306');
-      await box.getByText('Checking port…').waitFor({timeout:4000});
-      await box.getByText('Enable relay',{exact:true}).click();
+      await relay.getByText(/Port 13306 is available/).waitFor({timeout:4000});
+      await relay.locator('textarea').fill('203.0.113.10, 192.168.1.0/24');
+      await relay.screenshot({path:path.join(fixtures,'relay-form'+width+'.png'),animations:'disabled'});
+      // Keep the check in flight through submission, even on slow CI machines.
+      let releasePortCheck;
+      holdPortCheck=new Promise(resolve=>{releasePortCheck=resolve});
+      try{
+        await external.clear();
+        await external.fill('13306');
+        await relay.getByText('Checking port…').waitFor({timeout:4000});
+        await relay.getByText('Enable relay',{exact:true}).click();
+        await box.getByText('Applying relay settings…').waitFor({timeout:4000});
+        assert(checkingPort);
+      }finally{releasePortCheck();holdPortCheck=null}
       await box.getByText(/13306 → worker:5432/).waitFor({timeout:4000});
       await box.screenshot({path:path.join(fixtures,'relay'+width+'.png'),animations:'disabled'});
       await box.getByText('Edit',{exact:true}).click();
       assert(await external.evaluate(x=>x.readOnly));
-      await box.locator('textarea').fill('203.0.113.22');
-      page.once('dialog',d=>d.accept());
-      await box.getByText('Save changes',{exact:true}).click();
+      await relay.locator('textarea').fill('203.0.113.22');
+      await relay.getByText('Save changes',{exact:true}).click();
+      await acceptAction();
       await box.getByText('Allowed from 203.0.113.22').waitFor({timeout:4000});
       for(const action of ['Disable','Enable','Remove']){
-        if(action!=='Enable')page.once('dialog',d=>d.accept());
         await box.getByRole('button',{name:action,exact:true}).click({timeout:4000});
+        if(action!=='Enable')await acceptAction();
         await box.getByText(action==='Disable'?'Disabled':action==='Enable'?'Active':'Port 13306 · Relay removed',{exact:true}).waitFor({timeout:4000});
       }
-      await box.locator('summary').click();
-      await page.locator('[data-logbox] summary').click();
+      await pane('Logs');
       await page.locator('[data-output]').getByText('<em>literal</em>').waitFor({timeout:4000});
       assert.equal(await page.locator('[data-output] em').count(),0);
-      await page.locator('[data-logbox] summary').click();
+      assert.equal(new URL(page.url()).hash,'#docker-logs');
+      await pane('Deployment');
       await page.locator('[data-config] > summary').click();
       const folder=page.locator('[data-plan] select[name=Directory]');
       const source=page.locator('[data-plan] select[name=File]');
@@ -399,26 +461,26 @@ async function check(browser, width) {
       await folder.locator('option[value="apps/shop"]').waitFor({state:'attached',timeout:4000});
       assert.equal(await folder.inputValue(),'');
       assert.equal(await port.inputValue(),'8080');
-      await folder.selectOption('apps/shop');
+      await pick(folder,'apps/shop');
       assert.equal(await port.inputValue(),'0');
       assert.equal(await primary.inputValue(),'');
-      await folder.selectOption('');
+      await pick(folder,'');
       assert.equal(await port.inputValue(),'8080');
       assert.equal(await primary.inputValue(),'web');
-      await folder.selectOption('apps/shop');
+      await pick(folder,'apps/shop');
       assert.equal(await source.inputValue(),'compose.yaml');
-      await folder.selectOption('tools');
+      await pick(folder,'tools');
       assert.equal(await source.inputValue(),'');
       assert.match(await page.locator('#dc-detected').innerText(),/Found Dockerfile/);
-      await source.selectOption('image');
-      assert(await folder.isHidden());
+      await pick(source,'image');
+      assert(await triggerFor(folder).isHidden());
       assert(await composeHelp.isHidden());
       assert(await page.getByLabel('Public image').isVisible());
-      await source.selectOption('');
-      await folder.selectOption('*');
+      await pick(source,'');
+      await pick(folder,'*');
       const manual=page.getByLabel('Path inside htdocs');
       await manual.fill('deep/project');
-      await folder.selectOption('apps/shop');
+      await pick(folder,'apps/shop');
       assert(await manual.isDisabled());
       await page.locator('#dc-detected').getByText(/Using compose.yaml/).waitFor({timeout:4000});
       await page.locator('[data-config]').screenshot({path:path.join(fixtures,'folders'+width+'.png'),animations:'disabled'});
@@ -432,7 +494,7 @@ async function check(browser, width) {
       assert.equal(await page.locator('[data-plan] [name=Vars]').inputValue(),'DB_PASSWORD=ui-test');
       await page.locator('[data-config]').screenshot({path:path.join(fixtures,'validation'+width+'.png'),animations:'disabled'});
       await page.getByText('Validate snapshot',{exact:true}).click();
-      await page.getByText('Completed · validate',{exact:true}).waitFor({timeout:4000});
+      await page.getByText(/Snapshot validated. Review the services/).waitFor({timeout:4000});
       assert.equal(await page.locator('[data-validation]').textContent(),'');
       assert.equal(await page.locator('[data-plan] [name=Vars]').inputValue(),'');
       assert.equal(await page.locator('[data-plan] [name=Env]').inputValue(),'');
@@ -443,29 +505,31 @@ async function check(browser, width) {
       assert(!((await page.locator('[data-review]').innerText()).includes('ui-test')));
       assert.equal(await deploy.getAttribute('data-revision'),'1827791095100');
       await page.locator('[data-config] > summary').click();
-      await folder.selectOption('tools');
+      await pick(folder,'tools');
       assert(await deploy.isHidden());
       await port.fill('8081');
-      await folder.selectOption('');
+      await pick(folder,'');
       assert.equal(await port.inputValue(),'8081');
       assert(await deploy.isHidden());
       await page.locator('[data-config] > summary').click();
       interrupted=true;
       await page.locator('[data-refresh]').click();
       await page.locator('[data-release]').getByText(/safety backup 1827791095200/).waitFor({timeout:4000});
+      await pane('Recovery');
       const recovery=page.getByText('Backups and recovery',{exact:true});
-      await recovery.click();
+      await recovery.waitFor();
       assert.equal(await page.locator('[data-action=restore]').count(),2);
       assert.equal(await page.locator('[data-action=rollback]').count(),0);
       assert.equal(await page.locator('[data-action=forget]:visible').count(),0);
       assert(await page.locator('[data-action=resume]').isHidden());
       await recovery.click();
+      await pane('Containers');
       interrupted=false;
       await page.locator('[data-refresh]').click();
       await page.locator('[data-rows] strong').first().waitFor({timeout:4000});
       freshProject=true;
       sources=['project/inner/Dockerfile'];
-      await page.reload();
+      await page.goto('http://deploycp.invalid/docker?tab=docker&first=1');
       await page.locator('#dc-detected').getByText('Found Dockerfile.',{exact:true}).waitFor({timeout:4000});
       assert.equal(await folder.inputValue(),'project/inner');
       await port.fill('9090');
@@ -482,23 +546,64 @@ async function check(browser, width) {
       await page.getByText('Rescan folders',{exact:true}).click();
       await page.locator('#dc-detected').getByText(/Choose a folder/).waitFor({timeout:4000});
       assert.equal(await folder.evaluate(el=>el.checkValidity()),false);
-      await folder.selectOption('');
+      await pick(folder,'');
       assert.equal(await folder.evaluate(el=>el.checkValidity()),true);
       assert.match(await page.locator('#dc-detected').innerText(),/Found Dockerfile/);
-      await folder.selectOption('other');
+      await pick(folder,'other');
       assert.equal(await folder.evaluate(el=>el.checkValidity()),true);
       sources.push('new/Dockerfile','other/docker-compose.yml');
       await page.getByText('Rescan folders',{exact:true}).click();
       await folder.locator('option[value="new"]').waitFor({state:'attached',timeout:4000});
       assert.equal(await folder.inputValue(),'other');
       assert.match(await page.locator('#dc-detected').innerText(),/Choose a file under Source/);
-      await folder.selectOption('*');
+      await pick(folder,'*');
       await manual.fill('deep/project');
-      await source.selectOption('Dockerfile');
+      await pick(source,'Dockerfile');
       assert(await composeHelp.isHidden());
       await page.getByText('Validate snapshot',{exact:true}).click();
-      await page.getByText('Completed · validate',{exact:true}).waitFor({timeout:4000});
+      await page.getByText(/Snapshot validated. Review the services/).waitFor({timeout:4000});
+      sources.push(...Array.from({length:10},(_,i)=>'project-'+i+'/Dockerfile'));
+      await page.locator('[data-config] > summary').click();
+      const search=triggerFor(folder);
+      await page.locator('[data-plan] .pm-files input').waitFor();
+      await search.fill('project-7');
+      await page.getByRole('option',{name:'htdocs/project-7',exact:true}).click();
+      assert.equal(await folder.inputValue(),'project-7');
+      assert(await manual.isDisabled());
+      assert(await deploy.isHidden());
       freshProject=false;
+      await page.goto('http://deploycp.invalid/docker?tab=docker#docker-deployment');
+      await deploy.waitFor();
+      await page.locator('[data-config] > summary').click();
+      await page.locator('[data-plan] .pm-files input').waitFor();
+      await search.fill('project-7');
+      await page.keyboard.press('Escape');
+      assert.equal(await folder.inputValue(),'');
+      assert(await deploy.isVisible(),'Searching alone must not invalidate the reviewed snapshot');
+      await search.fill('project-7');
+      await page.getByRole('option',{name:'htdocs/project-7',exact:true}).click();
+      assert(await deploy.isHidden());
+
+      // Do not offer stale controls during a job or after an unsuccessful status read.
+      const statusRoute='**/docker?view=status';
+      let staged=true;
+      await page.route(statusRoute,r=>r.fulfill(staged?{json:{Stage:'Deploying'}}:{status:503,json:{error:'Temporary outage'}}));
+      await pane('Recovery');
+      await page.locator('[data-refresh]').click();
+      await page.locator('[data-release]').getByText('Deploying').waitFor();
+      assert(await page.locator('[data-action=remove]').isDisabled());
+      assert(await page.locator('[data-action=backup]').isDisabled());
+      staged=false;
+      await page.reload();
+      await page.locator('[data-release]').getByText(/Temporary outage/).waitFor();
+      assert(await page.locator('.dk-danger').isHidden());
+      assert(await page.locator('[data-action=resume]').isHidden());
+      await page.unroute(statusRoute);
+      await page.locator('[data-refresh]').click();
+      await page.locator('[data-action=backup]').waitFor();
+      assert(await page.locator('[data-action=backup]').isEnabled());
+      assert(await page.locator('[data-action=purge]').isHidden());
+      await pane('Containers');
       await heading.evaluate(el => el.scrollIntoView({block:'start'}));
     }
     if (view === "site" && tab !== "file-manager") assert.deepEqual(fileRequests,[]);
@@ -520,12 +625,10 @@ async function check(browser, width) {
       await page.click('#fm-upload-cancel');
       for (const accept of [false,true]) {
         await queue(accept ? 800000 : 10);
-        const prompt = page.waitForEvent('dialog',{timeout:4000});
-        const start = page.click('#fm-upload-start');
-        const dialog = await prompt;
-        assert.match(dialog.message(),/Replace .*draft.txt/);
-        if (accept) await dialog.accept(); else await dialog.dismiss();
-        await start;
+        await page.click('#fm-upload-start');
+        const dialog=page.getByRole('alertdialog');
+        assert.match(await dialog.innerText({timeout:4000}),/Replace .*draft.txt/);
+        if (accept) await acceptAction(); else await dialog.locator("[data-confirm-cancel]").click();
         await page.locator('#fm-upload-start').waitFor({state:'hidden',timeout:4000});
       }
       assert.deepEqual(replacements,[[0,false],[0,false],[0,true],[786432,true]]);
@@ -541,10 +644,11 @@ async function check(browser, width) {
       await page.click('#fm-editor-save');
       await status.filter({hasText:'Save failed'}).waitFor({timeout:3000});
       await page.screenshot({path:path.join(fixtures,'editor'+width+'.png'),animations:'disabled'});
-      let prompted = false;
-      page.once('dialog', async dialog => { prompted = true; await dialog.dismiss(); });
       await page.keyboard.press('Escape');
-      assert(prompted && await status.isVisible());
+      const discard=page.getByRole('alertdialog')
+      assert.match(await discard.innerText({timeout:4000}),/Discard your unsaved changes/)
+      await discard.getByRole('button',{name:'Cancel'}).click()
+      assert(await status.isVisible());
       await page.click('#fm-editor-save');
       await status.filter({hasText:'Editor limit'}).waitFor({timeout:3000});
       await page.evaluate(() => monaco.editor.getEditors()[0].trigger('keyboard','type',{text:'!'}));
@@ -608,12 +712,10 @@ async function check(browser, width) {
       // A failed replacement must stop the busy state and ask again on retry.
       await queue(800000);
       for (const retry of [false,true]) {
-        const prompt = page.waitForEvent('dialog',{timeout:4000});
-        const start = page.click('#fm-upload-start');
-        const dialog = await prompt;
-        assert.match(dialog.message(),/\/fast\/draft\.txt/);
-        if (retry) await dialog.dismiss(); else await dialog.accept();
-        await start;
+        await page.click('#fm-upload-start');
+        const dialog=page.getByRole('alertdialog');
+        assert.match(await dialog.innerText({timeout:4000}),/\/fast\/draft\.txt/);
+        if (retry) await page.keyboard.press("Escape"); else await acceptAction();
         if (!retry) {
           await page.locator('.fm-upload-meta').filter({hasText:'Write failed'}).waitFor({timeout:3000});
           assert.doesNotMatch(await page.innerText('#fm-statusbar'),/Uploading/);
@@ -648,7 +750,16 @@ async function check(browser, width) {
       assert(await page.locator('#fm-perm-mode').isVisible());
       await page.click('#fm-modal-cancel');
     }
+    if(tab==='vhost'){
+      await page.getByRole('button',{name:'Open code editor'}).click();
+      await page.locator('.pm-editor .monaco-editor').waitFor({timeout:10000});
+      await page.evaluate(()=>window.monaco.editor.getEditors().find(e=>e.getDomNode().closest('.pm-editor')).setValue('gzip on;'));
+      assert.equal(await page.inputValue('#site-directives'),'gzip on;');
+      await page.getByRole('button',{name:'Use plain text'}).click();
+      assert(await page.locator('#site-directives').isVisible());
+    }
     if (tab === "ssl") {
+      await page.locator('.pm-other-ssl summary').click();
       await page.locator('form[action$="/self-signed"] button').click();
       await page.locator('#confirm-modal-message').waitFor({state:'visible', timeout:3000});
       assert.match(await page.innerText('#confirm-modal-message'),/replace any active certificate/);
@@ -664,7 +775,7 @@ async function check(browser, width) {
     }
     assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
     if (view === "create") {
-      assert.equal(await page.locator(".pw-stack-icon svg").count(), 7);
+      assert.equal(await page.locator(".pw-stack-icon .runtime-logo, .pw-stack-icon svg").count(), 7);
       await page.locator('.sa-tile[data-kind="docker"]').click();
       const setup=page.locator('#sa-docker'), install=setup.getByRole('button',{name:'Install Docker'});
       await install.waitFor({timeout:4000});
@@ -676,18 +787,19 @@ async function check(browser, width) {
         page.once('dialog',d=>d.accept('INSTALL'));
         await install.click();
         assert(await page.locator('.pw-submit-btn').isDisabled());
+        assert(await page.locator('[name=create_kind]').first().isDisabled());
         await setup.locator('output').getByText(expected).waitFor({timeout:7000});
         assert(await page.locator('.pw-submit-btn').isEnabled());
       }
       assert.equal(installs,2);
       assert(await install.isHidden());
-      await page.getByRole("button", {name:"Reset Flow"}).click();
+      await page.getByRole("button", {name:"Clear form"}).click();
       await page.locator('.sa-tile[data-kind="static"]').click();
       await page.fill("#sa-domain", "old.test");
-      await page.fill("#sa-root-path", "/old/htdocs");
+      assert(await page.locator("#sa-root-path").evaluate(el=>el.readOnly));
       await page.click(".pw-pass-generate");
       assert.match(await page.inputValue("#sa-pass"), /^[A-Za-z0-9_-]{24}$/);
-      await page.getByRole("button", {name: "Reset Flow"}).click();
+      await page.getByRole("button", {name: "Clear form"}).click();
       assert.equal(await page.inputValue("#sa-pass"), "");
       assert.equal(await page.inputValue("#sa-domain"), "");
       await page.locator('.sa-tile[data-kind="static"]').click();
@@ -704,12 +816,13 @@ async function check(browser, width) {
       assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
     }
     await page.screenshot({path: path.join(fixtures, view + (["node", "site"].includes(view) ? tab : "") + width + ".png"), animations: "disabled"});
-    if (view === "node" && tab === "settings") {
+    if (view === "node" && tab === "runtime") {
       assert.equal(await page.locator('#runtime-settings-form [name=runtime_version]').count(),0);
       assert(await page.locator('[name=runtime_apply]').first().isDisabled());
-      await page.selectOption('#rt-pm','pm2');
+      await page.locator('.pm-tuning summary').click();
+      await pick(page.locator('#rt-pm'),'pm2');
       assert(await page.locator('[name=workers]').isDisabled());
-      await page.selectOption('[name=exec_mode]', 'cluster');
+      await pick(page.locator('[name=exec_mode]'), 'cluster');
       assert(await page.locator('[name=workers]').isEnabled());
       assert.equal(await page.locator('[name=workers]').getAttribute('max'), '256');
     }
@@ -727,9 +840,9 @@ async function check(browser, width) {
     if ((view === "node" || view === "go") && tab === "operations") {
       assert.equal(await page.locator('[name=restart_after_deploy]').isChecked(),false);
       assert(await page.locator('[name=build_subdir]').isDisabled());
-      await page.selectOption('[name=build_preset]', view === 'go' ? 'go-build' : 'npm-ci-build');
+      await pick(page.locator('[name=build_preset]'), view === 'go' ? 'go-build' : 'npm-ci-build');
       assert(await page.locator('[name=build_subdir]').isEnabled());
-      await page.selectOption('[name=build_preset]', view === 'go' ? 'go-test-build' : 'npm-ci-test-build');
+      await pick(page.locator('[name=build_preset]'), view === 'go' ? 'go-test-build' : 'npm-ci-test-build');
       if (view === 'node') {
         await page.locator('[name=deploy_key_action][value=generate]').click();
         await page.locator('#confirm-modal-message').waitFor({state:'visible',timeout:3000});
@@ -754,6 +867,7 @@ async function check(browser, width) {
     }
     if (tab === 'cron-jobs') {
       assert(await page.getByText('No cron jobs configured').isVisible());
+      await page.locator('[data-cron-new]').click();
       const form = page.locator('#cron-job-form');
       await form.locator('[name=command]').fill('php htdocs/cron.php');
       const checkSchedule = async expected => {
@@ -762,20 +876,20 @@ async function check(browser, width) {
       };
       await checkSchedule('0 */6 * * *');
       await page.fill('#cron-minute','7');
-      await page.selectOption('#cron-builder-mode','daily');
+      await pick(page.locator('#cron-builder-mode'),'daily');
       await page.fill('#cron-hour','22');
       await checkSchedule('7 22 * * *');
-      await page.selectOption('#cron-builder-mode','weekly');
-      await page.selectOption('#cron-weekday','0');
+      await pick(page.locator('#cron-builder-mode'),'weekly');
+      await pick(page.locator('#cron-weekday'),'0');
       await checkSchedule('7 22 * * 0');
-      await page.selectOption('#cron-builder-mode','monthly');
+      await pick(page.locator('#cron-builder-mode'),'monthly');
       await page.fill('#cron-monthday','31');
       await checkSchedule('7 22 31 * *');
-      await page.selectOption('#cron-builder-mode','custom');
+      await pick(page.locator('#cron-builder-mode'),'custom');
       assert.equal(await form.evaluate(el=>el.checkValidity()),false);
       await page.fill('#cron-custom','  */15   * * * 1-5 ');
       await checkSchedule('*/15 * * * 1-5');
-      await page.selectOption('#cron-builder-mode','hourly');
+      await pick(page.locator('#cron-builder-mode'),'hourly');
       await checkSchedule('7 */6 * * *');
     }
     if (tab === 'logs') {
@@ -787,7 +901,7 @@ async function check(browser, width) {
       await page.fill('#log-search','literal');
       await page.locator('#log-viewer mark').waitFor({timeout:3000});
       await page.fill('#log-search','');
-      await page.selectOption('#log-lines','100');
+      await pick(page.locator('#log-lines'),'100');
       await page.locator('#log-viewer .log-method').waitFor({timeout:3000});
       assert.equal(await page.locator('.log-line-text').textContent(), accessLine);
       assert.equal(await page.locator('#log-viewer .log-path').first().textContent(), '/path?a=1&b=2');
@@ -797,7 +911,13 @@ async function check(browser, width) {
       await page.locator('#log-file option[value="logs/worker.log"]').waitFor({state:'attached',timeout:3000});
       assert.equal(await page.inputValue('#log-file'),'runtime-info.json');
       assert.equal(await page.inputValue('#log-lines'),'100');
-      await page.selectOption('#log-file','logs/worker.log');
+      const logs=page.getByRole('combobox',{name:'Search log files'});
+      await logs.click();
+      await logs.fill('worker');
+      await page.getByRole('option',{name:/worker.log/}).click({timeout:4000});
+      await page.click('#log-expand');
+      assert.equal(await page.getAttribute('#log-expand','aria-pressed'),'true');
+      await page.click('#log-expand');
       await page.locator('#log-summary-label').filter({hasText:'Updated '}).waitFor({timeout:3000});
       assert.equal(await page.innerText('#log-meta'),'logs/worker.log');
       assert.equal(await page.innerText('#log-summary-count'),'1 line');
@@ -805,8 +925,16 @@ async function check(browser, width) {
     }
     if (tab === 'databases') {
       const sql = page.locator('form:has(input[name=confirm_database])');
-      await sql.locator('button').click();
+      const removeConnection=async form=>{
+        await form.locator('xpath=ancestor::*[contains(@class,"db-card-actions")]').locator('.pm-more').click({timeout:4000});
+        await page.getByRole('menuitem',{name:/Delete|Remove/}).click({timeout:4000});
+      };
+      await removeConnection(sql);
       assert.match(await page.innerText('#confirm-modal-message'), /studio_main.*studio_owner/);
+      await page.keyboard.press('Escape');
+      const trigger=sql.locator('xpath=ancestor::*[contains(@class,"db-card-actions")]').locator('.pm-more');
+      await page.waitForFunction(button=>button===document.activeElement,await trigger.elementHandle(),{timeout:3000});
+      await removeConnection(sql);
       const confirm = page.locator('#confirm-modal-submit');
       await page.fill('#confirm-modal-input','wrong');
       assert(await confirm.isDisabled());
@@ -816,7 +944,7 @@ async function check(browser, width) {
       assert.deepEqual(sqlPosts,['studio_main']);
       for (const [selector,expected] of [['[data-confirm-title="Remove Redis instance"]',/Stop and remove.*6381/],
           ['[data-confirm-message*="cache.example.test"]',/external server/],['[data-confirm-message*="db.example.test"]',/external database/]]) {
-        await page.locator('form'+selector+' button').click();
+        await removeConnection(page.locator('form'+selector));
         assert.match(await page.innerText('#confirm-modal-message'),expected);
         assert(await page.locator('#confirm-modal-input').isHidden());
         await page.locator('button[data-confirm-cancel]:visible').first().click();
@@ -824,12 +952,25 @@ async function check(browser, width) {
       const redis = page.locator('form[action$="/manage/redis"]');
       assert.equal(await redis.locator('[name=port]').inputValue(), '');
       assert.equal(await redis.locator('[name=db]').getAttribute('max'), '255');
-      if (!await redis.isVisible()) await page.getByText('Add Redis Connection', {exact:true}).click();
+      await page.getByRole('button',{name:'Add connection'}).click();
+      await page.getByRole('combobox',{name:'Database engine'}).click()
+      await page.getByRole('option',{name:'Redis',exact:true}).click()
+      const redisPassword=redis.locator('[name=password]');
+      assert.equal(await redisPassword.getAttribute('placeholder'),'Required');
+      assert(await redisPassword.evaluate(field=>field.required));
       await redis.locator('[name=host]').fill('remote.test');
+      assert.equal(await redisPassword.getAttribute('placeholder'),'Optional');
+      assert(!await redisPassword.evaluate(field=>field.required));
       assert.equal(await redis.locator('[name=db]').getAttribute('max'), null);
       assert.equal(await redis.locator('[name=port]').getAttribute('placeholder'), '6379');
     }
     if (tab === 'ssh') {
+      await page.getByText('Reset Password',{exact:true}).first().click();
+      await page.getByRole('dialog',{name:'Reset Password'}).waitFor({timeout:3000});
+      await page.keyboard.press('Escape');
+      await pane('FTP users');
+      await page.getByRole('heading',{name:'FTP Users',exact:true}).waitFor();
+      await pane('SSH users');
       const forwarding=page.locator('[data-forwarding]');
       assert.equal(await forwarding.count(),1);
       await forwarding.locator('form').evaluate(f=>f.dataset.ssh='ssh -p 7722 studio_dev@192.0.2.1');
@@ -839,12 +980,17 @@ async function check(browser, width) {
       assert.match(await forwarding.locator('code').innerText(),/-L 127.0.0.1:3306:127.0.0.1:3306 -p 7722 studio_dev@192.0.2.1/);
       assert(await forwarding.locator('code').evaluate(code=>code.scrollWidth<=code.clientWidth+1));
       await forwarding.screenshot({path:path.join(fixtures,'forward'+width+'.png'),animations:'disabled'});
+      const filter=forwarding.getByRole('searchbox');
+      await filter.fill('Redis');
+      assert(await forwarding.getByLabel(/MariaDB/).isHidden());
+      assert(await forwarding.getByLabel(/MariaDB/).isChecked());
+      await filter.clear();
       await forwarding.getByLabel(/MariaDB/).uncheck();
       assert(await forwarding.getByText('Copy tunnel').isHidden());
       assert(await forwarding.getByText('Save forwarding').isDisabled());
       await forwarding.getByLabel(/Redis/).check();
       assert(await forwarding.getByText('Save forwarding').isEnabled());
-      await forwarding.getByLabel(/Allow local/).uncheck();
+      await forwarding.getByRole('switch',{name:/Allow local/}).click();
       assert(await forwarding.locator('fieldset').isHidden());
       assert.deepEqual(await forwarding.locator('form').evaluate(f=>[...new FormData(f).keys()]),['_csrf','revision']);
       assert.equal(await forwarding.locator('[name=revision]').inputValue(),'reviewed');
@@ -854,8 +1000,9 @@ async function check(browser, width) {
       await forwarding.getByText(/Destinations unavailable/).waitFor({timeout:4000});
       assert.equal(await forwarding.locator('[name=destination]').count(),0);
       assert(await forwarding.getByText('Save forwarding').isDisabled());
-      await forwarding.getByLabel(/Allow local/).uncheck();
+      await forwarding.getByRole('switch',{name:/Allow local/}).click();
       assert(await forwarding.getByText('Save forwarding').isEnabled());
+      await pane('FTP users');
       const ftp = page.locator('[name=home_dir]');
       assert.equal(await ftp.inputValue(), '/home/deploycp-sites/studio.test/htdocs');
       assert(await ftp.evaluate(el => el.readOnly));
@@ -866,6 +1013,8 @@ async function check(browser, width) {
       assert.equal(attempts, 2);
     }
     if (view === "profile") {
+      await page.getByRole('tab',{name:'Sessions'}).click();
+      await page.getByText('Active sessions',{exact:true}).waitFor();
       const notice = page.locator(".notice-message");
       await notice.waitFor({timeout: 5000});
       assert.equal(await notice.textContent(), "Example <b>label</b> & text");
@@ -874,16 +1023,19 @@ async function check(browser, width) {
     if (view === "access") {
       assert.equal(await page.locator("#siteuser-pw").count(), 0);
       assert.equal(await page.locator('[data-copy-success="SSH command copied"]').count(), 0);
-      await page.locator('.manage-tab[data-tab="ssh"]').click();
+      await section('ssh','SSH & FTP');
       await page.locator('#ssh-password').evaluate(input => input.closest("details").open = true);
       await page.locator('#ssh-password + button').click();
       assert.match(await page.inputValue("#ssh-password"), /^[A-Za-z0-9_-]{24}$/);
     }
     if (view === "services") {
+      await pane('Docker');
       const install=page.getByRole('button',{name:'Install Docker'});
       await install.waitFor({timeout:4000});
-      page.once('dialog',dialog=>dialog.accept('INSTALL'));
+
       await install.click();
+      await page.locator('#confirm-modal-input').fill('INSTALL');
+      await acceptAction();
       await page.locator('.docker-ui output').getByText(/Ready · Engine/).waitFor({timeout:7000});
       assert.equal(installs,3);
       assert(await install.isHidden());
@@ -892,41 +1044,59 @@ async function check(browser, width) {
       await page.locator('[data-apps] input').check();
       page.once("dialog",dialog=>dialog.accept());
       await page.locator('[data-bulk] [data-action=start]').click();
+      await acceptAction();
       await page.locator('.docker-ui output').getByText('Completed · start').waitFor({timeout:4000});
       await page.locator('[data-docker=settings]').screenshot({path:path.join(fixtures,'engine'+width+'.png'),animations:'disabled'});
+      await pane('Installation');
+      assert(await page.locator('#installation').isVisible());
+      await pane('Runtimes');
+      assert.equal(new URL(page.url()).hash,'#runtime-management');
+      const goPicker = page.locator('[data-runtime-card="go"] input[role=combobox]');
+      await goPicker.click();
+      await page.getByRole('listbox').waitFor();
+      await page.goBack();
+      await page.locator('#installation').waitFor();
+      await page.getByRole('listbox').waitFor({state:'hidden'});
+      await pane('Runtimes');
       const cards = page.locator("[data-runtime-card]");
       assert.equal(await cards.count(), 4);
       assert.equal(await cards.locator('select.runtime-version-select').count(), 4);
       assert.equal(await cards.locator('input[name="version"]:not([type="hidden"])').count(), 0);
       assert.equal(await page.locator('[data-runtime-card="python"] [data-runtime-action="set-default"]').count(), 0);
       for (const form of await cards.locator(".runtime-controls").all()) {
-        const select = form.locator("select");
+        const select = form.locator("select[name]");
         const options = select.locator('option:not([value=""])');
         const count = await options.count();
         assert.equal(await select.isDisabled(), count === 0);
-        assert(await form.locator("button").isDisabled());
+        assert(await form.locator("button[type=submit]").isDisabled());
         if (count) {
           const value = await options.first().getAttribute("value");
-          await select.selectOption(value);
-          assert(await form.locator("button").isEnabled());
+          await pick(select,value);
+          assert(await form.locator("button[type=submit]").isEnabled());
           assert.equal(await form.evaluate(el => new FormData(el).get("version")), value);
           if (width >= 1024) {
-            assert.equal((await select.boundingBox()).y, (await form.locator("button").boundingBox()).y);
+            assert.equal((await select.locator('xpath=preceding-sibling::*[1]').boundingBox()).y, (await form.locator("button[type=submit]").boundingBox()).y);
           }
         }
       }
       const older = page.getByLabel("Show older maintained versions");
       const go = page.locator('[data-runtime-card="go"] .runtime-version-select');
       const old = go.locator("option[data-older-version]").first();
-      await go.selectOption(await old.getAttribute("value"));
+      await pick(go,await old.getAttribute("value"));
       await older.uncheck();
       assert.equal(await go.inputValue(), "");
       assert(await old.isDisabled());
-      assert(await go.evaluate(el => el.form.querySelector("button").disabled));
+      assert(await go.evaluate(el => el.form.querySelector("button[type=submit]").disabled));
+      await goPicker.fill((await old.textContent()).trim());
+      await page.getByText('No matching options',{exact:true}).waitFor({timeout:3000});
+      await goPicker.press('Escape');
       await older.check();
       assert.equal(await old.isDisabled(), false);
-      await go.selectOption(await old.getAttribute("value"));
-      assert.equal(await go.evaluate(el => el.form.querySelector("button").disabled), false);
+      await pick(go,await old.getAttribute("value"));
+      assert.equal(await go.evaluate(el => el.form.querySelector("button[type=submit]").disabled), false);
+      await page.evaluate(()=>history.replaceState({},'', '?tab=services&profile=full#runtime-management'));
+      await pane('System services');
+      assert.equal(new URL(page.url()).hash,'#system');
       const list = page.locator("#service-control-list");
       const search = page.getByLabel("Search services");
       await search.fill("no-such-unit");
@@ -937,6 +1107,11 @@ async function check(browser, width) {
       assert.equal(await list.getByRole("link", {name:"Logs"}).getAttribute("href"), "/services/nginx/logs");
       await list.locator(".service-item:visible").screenshot({path:path.join(fixtures, "service"+width+".png")});
       await page.locator("#service-search").fill("");
+      const protectedMenu=list.getByRole('button',{name:'Actions for fail2ban'});
+      await protectedMenu.click();
+      assert.equal(await page.getByRole('menuitem',{name:/Stop|Disable/}).count(),0);
+      await page.keyboard.press('Escape');
+      await pane('Runtimes');
       const section = page.locator("#runtime-management").locator("..");
       const target = width < 640 ? page.locator('[data-runtime-card="php"]') : section;
       await target.evaluate(el => el.scrollIntoView({block:"center"}));
@@ -945,7 +1120,7 @@ async function check(browser, width) {
       });
       // Exercise form serialization, async interception and retry after an error.
       for (const form of await cards.locator('[data-runtime-action="install"]:has(select:enabled)').all()) {
-        const button = form.locator("button");
+        const button = form.locator("button[type=submit]");
         const action = await form.getAttribute("action");
         const [req] = await Promise.all([
           page.waitForRequest(r => new URL(r.url()).pathname === action, {timeout: 5000}),
@@ -955,13 +1130,39 @@ async function check(browser, width) {
         assert.equal(req.headers().prefer, "respond-async");
         assert.equal(req.headers()["x-deploycp-async"], "runtime");
         assert(req.postData().includes('name="_csrf"'));
-        assert(req.postData().includes('name="version"\r\n\r\n' + await form.locator("select").inputValue()));
+        assert(req.postData().includes('name="version"\r\n\r\n' + await form.locator("select[name]").inputValue()));
         await page.locator("#runtime-terminal-output").filter({hasText:"Fixture request refused"}).waitFor({timeout:5000});
-        await page.locator("#runtime-terminal-close").click();
+        assert(await page.locator('#runtime-terminal-close').evaluate(el=>el===document.activeElement));
+        await page.keyboard.press('Escape');
+        await page.locator('#runtime-terminal-modal').waitFor({state:'hidden',timeout:3000});
+        assert(await button.evaluate(el=>el===document.activeElement));
         assert(await button.isEnabled());
       }
     }
     if (view === "general") {
+      const active=page.locator('.settings-tab-active')
+      await active.focus()
+      await page.keyboard.press('ArrowRight')
+      assert.equal(await page.evaluate(()=>document.activeElement.dataset.tab),'security')
+      await page.keyboard.press('Enter')
+      await page.locator('#panel-security').waitFor()
+      await page.goBack()
+      await page.locator('#panel-general').waitFor()
+      const zone=page.locator('#panel-timezone')
+      const picker=triggerFor(zone)
+      assert.equal(await picker.getAttribute('aria-required'),'true')
+      await zone.evaluate(el=>{
+        el.form.addEventListener('submit',event=>{event.preventDefault();el.dataset.submitted='yes'})
+      })
+      const previous=await zone.inputValue()
+      await picker.click()
+      await picker.fill('not-a-time-zone')
+      await page.getByText('No matching options',{exact:true}).waitFor({timeout:3000})
+      await picker.press('Enter')
+      assert.equal(await zone.getAttribute('data-submitted'),null)
+      assert.equal(await zone.inputValue(),previous)
+      await picker.press('Escape')
+      await pick(zone,await zone.locator('option').last().getAttribute('value'))
       const identity = page.locator('form[action="/settings/general"]');
       assert.equal(await identity.count(),2);
       assert.deepEqual(await identity.evaluateAll(forms => forms.map(f => [...new FormData(f).keys()])),
@@ -976,44 +1177,56 @@ async function check(browser, width) {
         await email.evaluate((el, v) => { el.value=v; el.dispatchEvent(new Event('change',{bubbles:true})); },value);
         assert.equal(await email.getAttribute('aria-invalid'),expected);
       }
-      await edit.locator('..').locator('button').evaluate(el=>el.click());
+      await edit.locator('..').locator('[data-generate]').evaluate(el=>el.click());
       assert.equal((await edit.inputValue()).length,24);
-      for (const form of [page.locator('[data-user-form]').first(), page.locator('form[id^="user-update"]').first()]) {
-        if (!await form.isVisible()) await page.locator('.settings-user-card summary').first().click();
+      for (const form of [page.locator('#st-create [data-user-form]'), page.locator('form[id^="user-update"]').first()]) {
+        const id=await form.getAttribute('id')
+        await page.locator(id?'.settings-user-card [data-edit]':'[data-edit=st-create]').first().click();
+        await form.waitFor({timeout:3000});
         await form.evaluate(el => el.addEventListener('submit', event => {
           event.preventDefault();
           el.dataset.submitted = 'yes';
         }));
-        await form.locator('[data-role-select]').selectOption('user');
-        const toggle = form.locator('[data-msd-toggle]');
-        await toggle.click();
-        assert.equal(await toggle.getAttribute('aria-expanded'),'true');
-        const options = form.locator('[data-msd-label]:visible');
-        const count = await options.count();
-        assert(count >= 4);
-        const last = form.locator('[data-msd-check]').last();
-        await last.check({timeout:3000});
-        const search = form.locator('[data-msd-search]');
+        if(!id){
+          for(const [name,bad,good] of [['username','x','demo_user'],['password','short','example-password']]){
+            const field=form.locator('[name='+name+']');
+            await field.fill(bad);
+            assert.equal(await field.getAttribute('aria-invalid'),'true');
+            await field.fill(good);
+            assert.equal(await field.getAttribute('aria-invalid'),null);
+          }
+        }
+        await pick(form.locator('[data-role-select]'),'user');
+        const search=form.getByRole('combobox',{name:'Allowed platforms'});
+        await search.click();
+        const options=page.getByRole('option');
+        await options.first().waitFor({timeout:3000})
+        const count=await options.count()
+        assert(count>=4)
+        const last=form.locator('[data-msd-check]').last();
+        await options.last().click()
+        assert(await last.isChecked())
         await search.fill(' PHP.TEST ');
-        await search.press('Enter');
-        assert.equal(await form.getAttribute('data-submitted'),null);
         assert.equal(await options.count(),1);
         assert.match(await options.innerText(),/php\.test/);
         await search.fill('no-matching-platform');
+        await search.press('Enter');
+        assert.equal(await form.getAttribute('data-submitted'),null);
         assert.equal(await options.count(),0);
         await search.press('Escape');
-        assert.equal(await toggle.getAttribute('aria-expanded'),'false');
-        assert(await toggle.evaluate(el => el === document.activeElement));
-        await toggle.click();
+        assert.equal(await search.getAttribute('aria-expanded'),'false');
+        assert(await search.evaluate(el=>el===document.activeElement));
+        await search.click();
         assert.equal(await search.inputValue(),'');
         assert.equal(await options.count(),count);
         assert(await last.isChecked());
-        await toggle.scrollIntoViewIfNeeded();
-        await page.screenshot({path:path.join(fixtures,'picker-'+(await form.getAttribute('id') || 'create')+'-'+width+'.png'),animations:'disabled'});
-        await toggle.click();
+        await page.screenshot({path:path.join(fixtures,'picker-'+(id||'create')+'-'+width+'.png'),animations:'disabled'});
+        await search.press('Escape');
         assert.deepEqual(await form.evaluate(el => new FormData(el).getAll('platform_ids')), [await last.inputValue()]);
-        await form.locator('[data-role-select]').selectOption('site_manager');
+        await pick(form.locator('[data-role-select]'),'site_manager');
         assert.deepEqual(await form.evaluate(el => new FormData(el).getAll('platform_ids')), []);
+        await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
+        await form.waitFor({state:'hidden',timeout:3000});
       }
     }
     if (view === "events") {
@@ -1023,12 +1236,19 @@ async function check(browser, width) {
     if (view === "ports") {
       assert.equal(await page.locator('.port-info-check input[name=port]').getAttribute('min'),'1024');
       assert.equal(await page.locator('.port-info-summary-card').count(),5);
+      await page.locator('#port-info-search').fill('go.test')
+      assert.equal(await page.locator('.port-info-row:visible').count(),1)
+      await page.locator('#port-info-search').fill('')
+      assert.equal(await page.locator('.port-info-row:visible').count(),3)
       const disks = page.locator('.port-info-runtime-metrics div:last-child strong');
       assert.deepEqual(await disks.allTextContents(),Array(3).fill('Unavailable'));
       assert(await disks.evaluateAll(items => items.every(el => el.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)))));
     }
     if (view === "firewall") {
       assert.equal(await page.locator('#panel-firewall').getByText(/Docker TCP relay reservations could not be loaded/).count(),1);
+      await page.locator('#fw-search').fill('runtime staging')
+      assert.equal(await page.locator('.fw-row:visible').count(),1)
+      await page.locator('#fw-search').fill('')
       const draft = page.locator('form[id^="firewall-update-form"]');
       assert.equal(await draft.count(),1);
       assert.deepEqual(await draft.locator('[name=protocol] option').evaluateAll(opts=>opts.map(o=>o.value)),['tcp','udp']);
@@ -1039,7 +1259,8 @@ async function check(browser, width) {
       const row = fw.locator('.fw-row').filter({hasText:'Runtime staging'});
       assert(await row.getByText('192.0.2.1').isVisible());
       for (const action of ['Delete','Enable']) {
-        await row.getByRole('button',{name:action,exact:true}).click();
+        await row.getByRole('button',{name:/Actions for/}).click();
+        await page.getByRole('menuitem',{name:action,exact:true}).click();
         await page.locator('#confirm-modal-message').waitFor({state:'visible',timeout:3000});
         assert.match(await page.locator('#confirm-modal-message').textContent(), /18443/);
         if(action==='Delete') assert(await page.locator('#confirm-modal-submit').isDisabled());
@@ -1049,16 +1270,41 @@ async function check(browser, width) {
       assert(await draft.isVisible());
       await port.fill('2024');
       assert.equal(await port.getAttribute('aria-invalid'),'true');
+      await draft.getByRole('button',{name:'Save changes'}).click();
+      assert.equal(await page.getByRole('alertdialog').count(),0);
+      assert(await port.evaluate(el=>el===document.activeElement));
       await port.fill('18443');
       assert.equal(await port.getAttribute('aria-invalid'), null);
       assert.equal(await page.locator('#panel-firewall').getByText('Unverified · read-only',{exact:true}).count(),1);
       assert.equal(await page.locator('#panel-firewall').getByText('22/tcp',{exact:true}).count(),0);
+      await draft.getByRole('button',{name:'Save changes'}).click();
+      await page.locator('#confirm-modal-message').waitFor({timeout:3000});
+      await page.locator('button[data-confirm-cancel]').click();
       await draft.getByRole('button',{name:'Cancel'}).click();
       assert(!await draft.isVisible());
       assert.equal(await fw.locator('.fw-row').filter({hasText:'Unverified'}).locator('button').count(),0);
     }
     if (view === "security") {
+      const auth=page.getByRole('switch',{name:'Basic authentication'})
+      const status=auth.locator('xpath=ancestor::label').locator('[data-switch-state]');
+      assert.equal(await status.innerText(),'Disabled');
+      await auth.click()
+      assert.equal(await status.innerText(),'Enabled');
+      assert(await page.locator('#panel-basic-auth-username').evaluate(el=>el.required))
+      assert.equal(await page.locator('form[action="/settings/security"]').evaluate(el=>new FormData(el).get('panel_basic_auth_enabled')),'on')
       const basic = page.locator('#panel-basic-auth-username');
+      await basic.fill('temporary');
+      await basic.fill('');
+      assert.equal(await basic.getAttribute('aria-invalid'),'true');
+      await auth.click();
+      assert.equal(await status.innerText(),'Disabled');
+      assert(!await basic.evaluate(el=>el.required));
+      assert.equal(await basic.getAttribute('aria-invalid'),null);
+      const rate = page.locator('[name=panel_rate_limit_per_min]');
+      for (const [value,expected] of [['','true'],['10001','true'],['300',null]]){
+        await rate.fill(value);
+        assert.equal(await rate.getAttribute('aria-invalid'),expected);
+      }
       await basic.fill('bad:name');
       assert.equal(await basic.getAttribute('aria-invalid'),'true');
       await basic.fill('admin');
@@ -1072,6 +1318,7 @@ async function check(browser, width) {
         page.locator('.settings-tab[data-tab="services"]').click()
       ]);
       assert.equal(new URL(page.url()).searchParams.get("tab"), "services");
+      await pane('Runtimes');
       await page.locator('[data-runtime-card="node"]').waitFor({state:"visible", timeout:5000});
       current = "firewall";
       await Promise.all([
@@ -1088,7 +1335,7 @@ async function check(browser, width) {
       assert.equal(await mode.inputValue(), "block");
       assert.equal(await entries.inputValue(), "192.0.2.6");
       assert(await add.isHidden());
-      await mode.selectOption("allow");
+      await pick(mode,"allow");
       assert.equal(await entries.inputValue(), "");
       assert.equal(await form.evaluate(f => f.checkValidity()), false);
       assert(await add.evaluate(el => el.scrollHeight <= el.offsetHeight));
@@ -1099,12 +1346,12 @@ async function check(browser, width) {
       assert.equal(await entries.inputValue(), addresses);
       assert.equal(await form.evaluate(f => f.checkValidity()), true);
       await form.screenshot({path:path.join(fixtures,"ip-access"+width+".png"),animations:"disabled"});
-      await mode.selectOption("block");
+      await pick(mode,"block");
       assert.equal(await entries.inputValue(), "192.0.2.6");
-      await mode.selectOption("public");
+      await pick(mode,"public");
       assert(await entries.isHidden());
       assert.equal(await form.evaluate(f => new FormData(f).has("addresses")), false);
-      await mode.selectOption("allow");
+      await pick(mode,"allow");
       assert.equal(await entries.inputValue(), addresses);
       assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
     }
@@ -1129,25 +1376,25 @@ async function check(browser, width) {
         await form.locator('[name=cache_lifetime]').fill('');
         assert.equal(await form.evaluate(el => el.checkValidity()), false);
       }
-      await toggle.evaluate(el => el.click());
+      await form.getByRole('switch').click({timeout:4000});
       assert(await form.evaluate(el => el.checkValidity()));
       assert.equal(await form.locator('[name=excludes]').isEnabled(),!enabled);
       assert.equal(await form.evaluate(el => new FormData(el).has('cache_lifetime')), !enabled);
       assert(await save.isEnabled());
       assert.equal(await save.innerText(),enabled ? 'Disable policy' : 'Save');
-      await toggle.evaluate(el => el.click());
+      await form.getByRole('switch').click({timeout:4000});
       assert.equal(await save.isEnabled(),enabled);
       if (enabled) await form.locator('[name=cache_lifetime]').fill('604800');
     }
-    if (view === 'phpcustom' && tab === 'settings') {
+    if (view === 'phpcustom' && tab === 'runtime') {
       const settings = page.locator('form[action$="/php-settings"]');
       const version = settings.locator('[name=php_version]');
       assert.equal(await version.inputValue(),'');
       assert.match(await version.locator('option:checked').innerText(),/7.3 unavailable/);
       assert.equal(await settings.evaluate(form => form.checkValidity()),false);
-      await version.evaluate(el => el.scrollIntoView({block:'center'}));
+      await triggerFor(version).evaluate(el => el.scrollIntoView({block:'center'}));
       await page.screenshot({path:path.join(fixtures,'savedphp'+width+'.png'),animations:'disabled'});
-      await version.selectOption('8.5');
+      await pick(version,'8.5');
       assert(await settings.evaluate(form => form.checkValidity()));
       const values = await settings.evaluate(form => Object.fromEntries(new FormData(form)));
       for (const [key,val] of Object.entries({php_version:'8.5',memory_limit:'384M',max_execution_time:'90',
@@ -1160,6 +1407,7 @@ async function check(browser, width) {
       for (const [field,value] of Object.entries({memory_limit:"256M",post_max_size:"64M",upload_max_filesize:"64M"})) {
         assert.equal(await settings.locator('[name="'+field+'"]').inputValue(),value);
       }
+      await section('settings','General');
       const remove = page.getByRole('button',{name:"Delete Platform",exact:true});
       assert.match(await remove.locator('../..').innerText(), /disable Varnish.*Redis.*cron jobs/);
       await remove.click();
@@ -1178,10 +1426,11 @@ async function check(browser, width) {
       for (const name of ['Service','HTTP','SSL','Disk']) {
         assert.equal(await page.locator('.ops-health-metric').filter({hasText:name}).locator('strong').innerText(),'Unknown');
       }
+      await pane('Backups');
       const progress = page.locator('#backup-progress');
       const backup = page.locator('form[action$="/backup"]');
-      await backup.locator('select').selectOption('files');
-      await backup.locator('button').click();
+      await pick(backup.locator('select'),'files');
+      await backup.getByRole('button',{name:'Create backup'}).click();
       await progress.filter({hasText:'Backup completed'}).waitFor({timeout:3500});
       const files = page.getByRole('button',{name:'Restore files',exact:true});
       await files.click();

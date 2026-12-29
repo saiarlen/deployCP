@@ -3,6 +3,13 @@ document.addEventListener('DOMContentLoaded', () => {
   // ── Log Viewer ──
   var logControls = one('#log-controls');
   if (logControls) {
+    const expand=one('#log-expand');
+    expand.onclick=()=>{
+      const expanded=logControls.classList.toggle('pm-expanded');
+      expand.setAttribute('aria-pressed',String(expanded));
+      expand.textContent=expanded?'Exit expanded view':'Expand';
+      if(expanded)logControls.scrollIntoView({block:'start'});
+    };
     var logBase = logControls.dataset.base;
     var pending, listing, started = false;
     function pageEscape(value) {

@@ -1,0 +1,86 @@
+<div class="pm-heading">
+  {{ if PlatformKind != "app" && Item.Type == "docker" }}
+  <a class="pm-back" href="/docker"><i data-lucide="arrow-left"></i> Docker</a>
+  {{ else }}
+  <a class="pm-back" href="/platforms"><i data-lucide="arrow-left"></i> Platforms</a>
+  {{ end }}
+  <div class="pm-identity">
+    <span class="pm-icon" aria-hidden="true">
+      {{ if PlatformKind == "app" }}<span class="runtime-logo" data-logo="{{ Status.App.Runtime }}"></span>
+      {{ else if RuntimeSetupLocked }}<span class="runtime-logo" data-logo="{{ RuntimeSetupRuntime }}"></span>
+      {{ else }}<span class="runtime-logo" data-logo="{{ Item.Type }}"></span>{{ end }}
+    </span>
+    <div class="pm-information">
+      <div class="pm-title">
+        <h1>{{ Title }}</h1>
+        {{ if PrimaryDomain != "" }}
+        <a href="{{ DomainScheme }}://{{ PrimaryDomain }}/" target="_blank" rel="noopener noreferrer" aria-label="Open {{ PrimaryDomain }}" title="{{ PrimaryDomain }}">{{ if Title != PrimaryDomain }}{{ PrimaryDomain }}{{ end }}<i data-lucide="arrow-up-right"></i></a>
+        {{ end }}
+        {{ if PlatformKind == "app" }}
+          <span class="pm-status {{ if Status.Service.Active }}ok{{ end }}">Service {{ Status.State }}</span>
+        {{ else }}
+          {{ if !Item.Enabled }}<span class="pm-status warning">Maintenance</span>{{ else }}<span class="pm-status">Site enabled</span>{{ end }}
+          {{ if Item.Type == "docker" }}<span data-docker-status class="pm-status"></span>{{ else if isset(LinkedApp) && LinkedApp != nil }}
+          {{ if isset(LinkedAppStatus) && LinkedAppStatus != nil && LinkedAppStatus.Service.Active }}<span class="pm-status ok">Running</span>
+          {{ else }}<span class="pm-status warning">Service {{ if isset(LinkedAppStatus) && LinkedAppStatus != nil && LinkedAppStatus.State }}{{ LinkedAppStatus.State }}{{ else }}unknown{{ end }}</span>{{ end }}
+          {{ else if ProxySite }}<a class="pm-status warning" href="#runtime">Setup needed</a>{{ end }}
+        {{ end }}
+      </div>
+      <div class="pm-meta">
+        {{ if PlatformKind == "app" }}
+          <span>{{ Status.App.Runtime }} {{ RuntimeVersion }}</span><code>{{ Status.App.Host }}:{{ Status.App.Port }}</code>
+          <span>{{ if Status.App.ProcessManager }}{{ Status.App.ProcessManager }}{{ else }}systemd{{ end }}</span>
+        {{ else }}
+          <span>{{ if RuntimeSetupLocked }}{{ RuntimeSetupLabel }} {{ PlatformVersionLabel }}{{ else if Item.Type == "php" }}PHP {{ Item.PHPVersion }}{{ else if Item.Type == "docker" }}Docker{{ else if Item.Type == "static" }}Static{{ else }}{{ Item.Type }}{{ end }}</span>
+          {{ if isset(LinkedApp) && LinkedApp != nil }}<code>{{ LinkedApp.Host }}:{{ LinkedApp.Port }}</code>{{ end }}
+          {{ if Item.SiteUser }}
+            {{ if Item.SiteUser.IsActive && Item.SiteUser.SSHEnabled }}
+              <button type="button" class="platform-copy-action" data-copy-value="{{ Item.SiteUser.Username }}" aria-label="Copy SSH username">SSH {{ Item.SiteUser.Username }} <i data-lucide="copy"></i></button>
+            {{ else }}
+              <button type="button" class="platform-copy-action" data-copy-value="{{ Item.SiteUser.Username }}" aria-label="Copy site username">Owner {{ Item.SiteUser.Username }} <i data-lucide="copy"></i></button>
+            {{ end }}
+          {{ end }}
+        {{ end }}
+        {{ if PrimaryDomain == "" }}<span>No domain</span>{{ end }}
+        <button type="button" class="manage-header-copy" data-copy-value="{{ ServerAddress }}" aria-label="Copy server address">{{ ServerAddress }} <i data-lucide="copy"></i></button>
+      </div>
+    </div>
+    <div data-pm-menu="Platform actions">
+      <a href="#logs">View logs</a>
+      {{ if IsAdmin }}<a href="#backups">Backups</a>{{ end }}
+      {{ if PlatformKind != "app" }}
+        <form action="/websites/{{ Item.ID }}/toggle" method="post" {{ if Item.Enabled }}data-confirm-message="Enable maintenance mode for this platform?"{{ end }}>
+          <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+          <input type="hidden" name="enabled" value="{{ if Item.Enabled }}false{{ else }}true{{ end }}">
+          <button class="btn" type="submit" {{ if CacheOn && Item.Enabled }}disabled{{ end }}>{{ if Item.Enabled }}Enable maintenance{{ else }}Disable maintenance{{ end }}</button>
+        </form>
+        {{ if CacheOn && Item.Enabled }}<a href="#varnish">Disable cache first</a>{{ end }}
+      {{ end }}
+    </div>
+  </div>
+</div>
+<div class="pm-nav">
+  <div id="pm-switch"></div>
+  <div class="manage-tabs" id="manage-tabs" role="tablist" aria-label="Platform sections" aria-orientation="vertical">
+    <button type="button" class="manage-tab manage-tab-active" data-tab="settings"><i data-lucide="settings"></i>General</button>
+    {{ if PlatformKind == "app" || RuntimeSetupLocked || ProxySite || Item.Type == "php" }}
+    <button type="button" class="manage-tab" data-tab="runtime"><i data-lucide="activity"></i>Runtime</button>
+    {{ end }}
+    {{ if PlatformKind != "app" && Item.Type == "docker" }}<button type="button" class="manage-tab" data-tab="docker"><i data-lucide="container"></i>Docker</button>{{ end }}
+    <button type="button" class="manage-tab" data-tab="ssl"><i data-lucide="shield-check"></i>Domains &amp; SSL</button>
+    <span class="pm-group">Access</span>
+    {{ if PlatformKind != "app" }}<button type="button" class="manage-tab" data-tab="security"><i data-lucide="shield"></i>Security</button>{{ end }}
+    <button type="button" class="manage-tab" data-tab="ssh"><i data-lucide="key"></i>SSH &amp; FTP</button>
+    <span class="pm-group">Resources</span>
+    {{ if PlatformKind != "app" }}<button type="button" class="manage-tab" data-tab="file-manager"><i data-lucide="folder-open"></i>File Manager</button>{{ end }}
+    <button type="button" class="manage-tab" data-tab="databases"><i data-lucide="database"></i>Databases</button>
+    {{ if PlatformKind != "app" }}<button type="button" class="manage-tab" data-tab="cron-jobs"><i data-lucide="clock"></i>Cron jobs</button>{{ end }}
+    <span class="pm-group">Server</span>
+    {{ if PlatformKind != "app" }}
+    <button type="button" class="manage-tab" data-tab="vhost"><i data-lucide="server"></i>Nginx</button>
+    <button type="button" class="manage-tab" data-tab="varnish"><i data-lucide="layers"></i>Varnish Cache</button>
+    {{ end }}
+    <button type="button" class="manage-tab" data-tab="operations"><i data-lucide="wrench"></i>Operations</button>
+    <button type="button" class="manage-tab" data-tab="logs"><i data-lucide="file-text"></i>{{ if PlatformKind != "app" && Item.Type == "docker" }}Website logs{{ else }}Logs{{ end }}</button>
+  </div>
+</div>

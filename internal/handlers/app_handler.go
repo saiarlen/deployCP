@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -63,126 +64,89 @@ func NewAppHandler(
 	}
 }
 
-func (h *AppHandler) SitesApps(c *fiber.Ctx) error { return h.platformList(c, false) }
-func (h *AppHandler) Directory(c *fiber.Ctx) error { return h.platformList(c, true) }
-func (h *AppHandler) platformList(c *fiber.Ctx, directory bool) error {
-	websitesAll, err := h.websiteService.List()
-	if directory && err != nil {
+func (h *AppHandler) DockerWorkspace(c *fiber.Ctx) error {
+	ids, err := platformScope(c)
+	if err != nil {
+		return err
+	}
+	c.Set("Cache-Control", "private, no-store")
+	rows, err := h.ops.DockerApps(ids)
+	if err != nil {
 		return fiber.ErrServiceUnavailable
 	}
-	if err != nil {
-		h.base.Sessions.SetFlash(c, "Failed to load websites: "+err.Error())
+	if c.Query("view") == "apps" {
+		return c.JSON(rows)
 	}
-	apps, err := h.service.List()
-	if directory && err != nil {
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	return h.base.Render(c, "docker_index", fiber.Map{
+		"Title": "Docker", "Items": rows, "DockerJSON": string(data), "Managed": h.base.Config.App.Separated,
+	})
+}
+
+func (h *AppHandler) SitesApps(c *fiber.Ctx) error {
+	ids, err := platformScope(c)
+	if err != nil {
+		return err
+	}
+	rows, err := h.ops.PlatformIndex(ids)
+	if err != nil {
 		return fiber.ErrServiceUnavailable
 	}
+	data, err := json.Marshal(rows)
 	if err != nil {
-		h.base.Sessions.SetFlash(c, "Failed to load apps: "+err.Error())
+		return err
 	}
-	if !directory {
-		sslItems, sslErr := h.sslService.List()
-		if sslErr != nil {
-			h.base.Sessions.SetFlash(c, "Failed to load SSL status: "+sslErr.Error())
-		}
-		for i := range websitesAll {
-			applyWebsiteDomainSSLState(&websitesAll[i], sslItems)
-		}
-	}
-	if authUserRole(c) == "user" {
-		allowed := allowedPlatformIDSet(c)
-		filteredWebsites := make([]models.Website, 0, len(websitesAll))
-		for _, site := range websitesAll {
-			if _, ok := allowed[site.ID]; ok {
-				filteredWebsites = append(filteredWebsites, site)
-			}
-		}
-		websitesAll = filteredWebsites
+	c.Set("Cache-Control", "private, no-store")
+	return h.base.Render(c, "platforms_index", fiber.Map{"Title": "Platforms", "Items": rows, "PlatformJSON": string(data), "CanCreate": authUserRole(c) != "user"})
+}
 
-		filteredApps := make([]models.GoApp, 0, len(apps))
-		for _, app := range apps {
-			if _, ok := allowed[app.ID]; ok {
-				filteredApps = append(filteredApps, app)
-			}
-		}
-		apps = filteredApps
+func (h *AppHandler) Directory(c *fiber.Ctx) error {
+	ids, err := platformScope(c)
+	if err != nil {
+		return err
 	}
-
-	// Hide website rows that are already represented in the runtime apps list.
-	linkedWebsiteIDs := make(map[uint]struct{}, len(apps))
-	for _, app := range apps {
-		if app.WebsiteID != nil {
-			linkedWebsiteIDs[*app.WebsiteID] = struct{}{}
-		}
+	rows, err := h.ops.Directory(ids)
+	if err != nil {
+		return fiber.ErrServiceUnavailable
 	}
-	websiteByID := make(map[uint]models.Website, len(websitesAll))
-	for _, site := range websitesAll {
-		websiteByID[site.ID] = site
+	items := make([]fiber.Map, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, fiber.Map{"id": r.ID, "name": r.Name, "kind": r.Kind, "enabled": r.Enabled, "link": r.Link, "domains": r.Domains})
 	}
-	for i := range apps {
-		if apps[i].WebsiteID == nil {
-			continue
-		}
-		if site, ok := websiteByID[*apps[i].WebsiteID]; ok {
-			siteCopy := site
-			apps[i].Website = &siteCopy
-		}
-	}
-	websites := make([]models.Website, 0, len(websitesAll))
-	for _, site := range websitesAll {
-		if _, exists := linkedWebsiteIDs[site.ID]; exists {
-			continue
-		}
-		websites = append(websites, site)
-	}
-
-	if directory {
-		// Never serialize entire models. They can contain environment values and credentials.
-		items := make([]fiber.Map, 0, len(websites)+len(apps))
-		for _, w := range websites {
-			items = append(items, fiber.Map{"name": w.Name, "kind": w.Type, "enabled": w.Enabled, "link": platformURL("website", w.ID)})
-		}
-		for _, a := range apps {
-			link := platformURL("app", a.ID)
-			if a.WebsiteID != nil {
-				if _, visible := websiteByID[*a.WebsiteID]; visible {
-					link = platformURL("website", *a.WebsiteID)
-				}
-			}
-			items = append(items, fiber.Map{"name": a.Name, "kind": a.Runtime, "enabled": a.Enabled, "link": link})
-		}
-		c.Set("Cache-Control", "private, no-store")
-		return c.JSON(items)
-	}
-	view := fiber.Map{
-		"Title":    "Platforms",
-		"Websites": websites,
-		"Apps":     apps,
-	}
-	if authUserRole(c) != "user" {
-		view["PageActionHref"] = "/platforms/new"
-		view["PageActionLabel"] = "Create Platform"
-	}
-	return h.base.Render(c, "platforms_index", view)
+	c.Set("Cache-Control", "private, no-store")
+	return c.JSON(items)
 }
 
 func (h *AppHandler) SitesAppsNew(c *fiber.Ctx) error {
 	if c.Query("busy") == "1" {
 		h.base.Sessions.SetFlash(c, "Another operation is running. Wait for it to finish, then deploy again.")
 	}
-	phpVersions := h.settings.PHPFPMVersionChoices()
-	goVersions := h.runtimeVersions("go")
-	pythonVersions := h.runtimeVersions("python")
-	nodeVersions := h.runtimeVersions("node")
+	type runtimeChoice struct {
+		Kind, Label string
+		Versions    []string
+	}
+	choices := []runtimeChoice{
+		{"static", "Static", nil},
+		{"php", "PHP", h.settings.PHPFPMVersionChoices()},
+		{"go", "Go", h.runtimeVersions("go")},
+		{"python", "Python", h.runtimeVersions("python")},
+		{"node", "Node.js", h.runtimeVersions("node")},
+		{"binary", "Binary", nil},
+	}
+	docker := h.base.Config.App.Separated && authUserRole(c) == "admin"
+	if docker {
+		choices = append(choices, runtimeChoice{"docker", "Docker", nil})
+	}
 	return h.base.Render(c, "platforms_new", fiber.Map{
-		"Title":           "Create Platform",
+		"Title":           "Create platform",
 		"DefaultSiteRoot": strings.TrimSuffix(h.base.Config.Paths.DefaultSiteRoot, "/"),
+		"ManagedRoot":     h.base.Config.App.Separated,
 		"IsDryRun":        h.base.Config.Features.PlatformMode == "dryrun",
-		"DockerAvailable": h.base.Config.App.Separated && authUserRole(c) == "admin",
-		"PHPVersions":     phpVersions,
-		"GoVersions":      goVersions,
-		"PythonVersions":  pythonVersions,
-		"NodeVersions":    nodeVersions,
+		"DockerAvailable": docker,
+		"Runtimes":        choices,
 	})
 }
 
@@ -233,7 +197,16 @@ func (h *AppHandler) SitesAppsCreate(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(err)
 	}
-	h.base.Sessions.Credential(c, "Platform created", generated)
+	next := "Upload your site in File Manager."
+	switch {
+	case in.Type == "docker":
+		next = "Open Docker to deploy your code or image."
+	case in.ShellRuntime != "":
+		next = "Upload your app, then open Runtime to configure the service."
+	case in.WordPress:
+		next = "Upload WordPress in File Manager. Permalinks are enabled."
+	}
+	h.base.Sessions.Credential(c, "Platform created. "+next, generated)
 	if inline {
 		return c.JSON(fiber.Map{"redirect": platformURL("website", site.ID)})
 	}
@@ -378,7 +351,7 @@ func (h *AppHandler) Update(c *fiber.Ctx) error {
 		} else {
 			h.base.Sessions.Success(c, msg)
 		}
-		return c.Redirect(platformURLWithTab("website", id, "settings"))
+		return c.Redirect(platformURLWithTab("website", id, "runtime"))
 	}
 	payload, err := h.payload(c)
 	if err != nil {
@@ -441,7 +414,7 @@ func (h *AppHandler) Action(c *fiber.Ctx) error {
 		h.base.Sessions.Failure(c, err)
 	}
 	if kind, refID, ok := platformRefFromReferer(c.Get("Referer")); ok && kind == utils.PlatformKindWebsite && refID == id {
-		return c.Redirect(platformURLWithTab(kind, id, "settings"))
+		return c.Redirect(platformURLWithTab(kind, id, "runtime"))
 	}
 	return c.Redirect(platformURL("app", id))
 }
@@ -836,12 +809,12 @@ func (h *AppHandler) ManageCreateFTPUser(c *fiber.Ctx) error {
 	}
 	if app.WebsiteID == nil {
 		h.base.Sessions.SetFlash(c, "platform has no linked web runtime")
-		return c.Redirect(platformURLWithTab("app", id, "ssh"))
+		return c.Redirect(platformURLWithTab("app", id, "ftp"))
 	}
 	username := strings.TrimSpace(c.FormValue("username"))
 	if username == "" {
 		h.base.Sessions.SetFlash(c, "username is required")
-		return c.Redirect(platformURLWithTab("app", id, "ssh"))
+		return c.Redirect(platformURLWithTab("app", id, "ftp"))
 	}
 	password := strings.TrimSpace(c.FormValue("password"))
 	generated := password == ""
@@ -872,13 +845,13 @@ func (h *AppHandler) ManageCreateFTPUser(c *fiber.Ctx) error {
 	if h.ftpService != nil {
 		if err := h.ftpService.Create(c.Context(), item, currentUserID(c), c.IP()); err != nil {
 			h.base.Sessions.Failure(c, err)
-			return c.Redirect(platformURLWithTab("app", id, "ssh"))
+			return c.Redirect(platformURLWithTab("app", id, "ftp"))
 		}
 	} else if err := h.ftpUsers.Create(item); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
 		h.base.Sessions.Success(c, "FTP user created")
-		return c.Redirect(platformURLWithTab("app", id, "ssh"))
+		return c.Redirect(platformURLWithTab("app", id, "ftp"))
 	}
 	if generated {
 		h.base.Sessions.Credential(c, "FTP user created", password)
@@ -890,7 +863,7 @@ func (h *AppHandler) ManageCreateFTPUser(c *fiber.Ctx) error {
 			_ = h.websiteService.RefreshConfig(c.Context(), *app.WebsiteID)
 		}
 	}
-	return c.Redirect(platformURLWithTab("app", id, "ssh"))
+	return c.Redirect(platformURLWithTab("app", id, "ftp"))
 }
 
 func (h *AppHandler) ManageResetFTPPassword(c *fiber.Ctx) error {
@@ -919,7 +892,7 @@ func (h *AppHandler) ManageResetFTPPassword(c *fiber.Ctx) error {
 	} else {
 		h.base.Sessions.SetFlash(c, "FTP service not available")
 	}
-	return c.Redirect(platformURLWithTab("app", id, "ssh"))
+	return c.Redirect(platformURLWithTab("app", id, "ftp"))
 }
 
 func (h *AppHandler) ManageDeleteFTPUser(c *fiber.Ctx) error {
@@ -947,7 +920,7 @@ func (h *AppHandler) ManageDeleteFTPUser(c *fiber.Ctx) error {
 			_ = h.websiteService.RefreshConfig(c.Context(), *app.WebsiteID)
 		}
 	}
-	return c.Redirect(platformURLWithTab("app", id, "ssh"))
+	return c.Redirect(platformURLWithTab("app", id, "ftp"))
 }
 
 // Older forms and version-only changes omit the field. An explicit zero removes a limit.
@@ -978,7 +951,7 @@ func (h *AppHandler) ManageUpdateRuntime(c *fiber.Ctx) error {
 	}
 	target := platformURLWithTab("app", id, "runtime")
 	if kind, refID, ok := platformRefFromReferer(c.Get("Referer")); ok && kind == utils.PlatformKindWebsite && refID == id {
-		target = platformURLWithTab(kind, id, "settings")
+		target = platformURLWithTab(kind, id, "runtime")
 	}
 	workers, timeout, err := runtimeNumbers(c)
 	if err != nil {

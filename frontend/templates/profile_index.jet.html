@@ -1,175 +1,108 @@
-<div id="dc-appearance" class="mb-5"></div>
-<div class="profile-shell">
-  <section class="surface p-5 sm:p-6 profile-hero">
-    <div class="profile-hero-main">
-      <span class="profile-hero-avatar" aria-hidden="true">
-        <i data-lucide="user-round"></i>
-      </span>
-      <div>
-        <h2 class="profile-hero-title">{{ if AuthUser && AuthUser.Name != "" }}{{ AuthUser.Name }}{{ else if AuthUser }}{{ AuthUser.Username }}{{ else }}Profile{{ end }}</h2>
-        <p class="profile-hero-sub">
-          {{ if AuthUser }}@{{ AuthUser.Username }}{{ end }}
-          {{ if AuthUser && AuthUser.Role != "" }}<span class="profile-hero-dot"></span>{{ AuthUser.Role }}{{ end }}
-        </p>
-      </div>
+<div class="pf">
+  <section class="pf-identity">
+    <span class="pf-avatar" aria-hidden="true"><i data-lucide="user-round"></i></span>
+    <div>
+      <h2 id="pf-name">{{ if AuthUser.Name != "" }}{{ AuthUser.Name }}{{ else }}{{ AuthUser.Username }}{{ end }}</h2>
+      <p>@{{ AuthUser.Username }} <span>·</span> {{ if AuthUserRole == "admin" }}Administrator{{ else if AuthUserRole == "site_manager" }}Site manager{{ else }}User{{ end }}</p>
     </div>
-    <div class="profile-hero-badges">
-      <span class="badge {{ if AuthUser && AuthUser.IsActive }}badge-ok{{ else }}badge-danger{{ end }}">{{ if AuthUser && AuthUser.IsActive }}active{{ else }}notactive{{ end }}</span>
-    </div>
+    <span class="pf-status {{ if AuthUser.IsActive }}pf-on{{ end }}">{{ if AuthUser.IsActive }}Active{{ else }}Inactive{{ end }}</span>
   </section>
 
-  <div class="profile-body-grid">
-    <section class="surface p-5 sm:p-6 profile-panel">
-      <h3 class="profile-panel-title"><i data-lucide="user-round-cog"></i> Account Details</h3>
-      <p class="profile-panel-copy">Update your name and email for this panel account.</p>
-
-      <div class="profile-meta-grid">
-        <article class="profile-item">
-          <p class="metric-label"><i data-lucide="at-sign"></i> Username</p>
-          <p class="metric-value">{{ if AuthUser }}{{ AuthUser.Username }}{{ else }}-{{ end }}</p>
-        </article>
-        <article class="profile-item">
-          <p class="metric-label"><i data-lucide="shield-check"></i> Role</p>
-          <p class="metric-value">{{ if AuthUser }}{{ AuthUser.Role }}{{ else }}-{{ end }}</p>
-        </article>
+  <div id="dc-profile" data-sessions="{{ len(Logins) }}"></div>
+  <section id="account" class="pf-card pf-account">
+    <div><h3>Account details</h3><p>Update your name and email address. Your username and role are read-only.</p></div>
+    <form id="profile-details-form" action="/profile" method="post">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <div><label for="pf-full-name">Full name</label>
+        <input id="pf-full-name" class="field" name="name" value="{{ AuthUser.Name }}" required maxlength="150" autocomplete="name">
       </div>
-
-      <form id="profile-details-form" action="/profile" method="post" class="profile-form" novalidate>
-        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-        <div class="profile-form-grid">
-          <label class="pw-field">
-            <span class="pw-label">Name <span class="pw-required">*</span></span>
-            <input class="field" type="text" name="name" value="{{ if AuthUser }}{{ AuthUser.Name }}{{ end }}" required maxlength="150" autocomplete="name">
-            <span class="pw-error" data-error-for="name" aria-live="polite"></span>
-          </label>
-          <label class="pw-field">
-            <span class="pw-label">Email <span class="pw-required">*</span></span>
-            <input class="field" type="email" name="email" value="{{ if AuthUser }}{{ AuthUser.Email }}{{ end }}" required maxlength="150" autocomplete="email">
-            <span class="pw-error" data-error-for="email" aria-live="polite"></span>
-          </label>
-        </div>
-        <div class="profile-actions">
-          <button class="btn btn-primary" type="submit"><i data-lucide="save"></i><span>Save Profile</span></button>
-        </div>
-      </form>
-    </section>
-
-    <section class="surface p-5 sm:p-6 profile-panel">
-      <h3 class="profile-panel-title"><i data-lucide="key-round"></i> Change Password</h3>
-      <p class="profile-panel-copy">Use a strong password with at least 10 characters.</p>
-
-      <form id="profile-password-form" action="/profile/password" method="post" class="profile-form" novalidate>
-        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-        <div class="profile-form-grid">
-          <label class="pw-field pw-field-span-2">
-            <span class="pw-label">Current Password <span class="pw-required">*</span></span>
-            <input class="field" type="password" name="current_password" required autocomplete="current-password">
-            <span class="pw-error" data-error-for="current_password" aria-live="polite"></span>
-          </label>
-          <label class="pw-field">
-            <span class="pw-label">New Password <span class="pw-required">*</span></span>
-            <input class="field" type="password" name="new_password" required minlength="10" autocomplete="new-password">
-            <span class="pw-error" data-error-for="new_password" aria-live="polite"></span>
-          </label>
-          <label class="pw-field">
-            <span class="pw-label">Confirm New Password <span class="pw-required">*</span></span>
-            <input class="field" type="password" name="confirm_password" required minlength="10" autocomplete="new-password">
-            <span class="pw-error" data-error-for="confirm_password" aria-live="polite"></span>
-          </label>
-        </div>
-        <div class="profile-actions">
-          <button class="btn btn-primary" type="submit"><i data-lucide="check"></i><span>Update Password</span></button>
-        </div>
-      </form>
-
-      <div class="profile-security-note">
-        <i data-lucide="shield"></i>
-        <span>Password changes are applied immediately for the current panel user.</span>
+      <div><label for="pf-email">Email address</label>
+        <input id="pf-email" class="field" name="email" type="email" value="{{ AuthUser.Email }}" required maxlength="150" autocomplete="email">
       </div>
-    </section>
-  </div>
-  <section id="two-factor" class="surface p-5 sm:p-6">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <h3 class="profile-panel-title"><i data-lucide="smartphone"></i> Two-factor authentication</h3>
-      {{ if FactorEnabled }}<span class="badge badge-ok">Enabled</span>{{ else }}<span class="badge badge-neutral">Off</span>{{ end }}
+      <div class="pf-actions">
+        <button type="reset" class="btn" hidden>Cancel</button>
+        <button class="btn btn-primary" type="submit">Save changes</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="security" class="pf-card">
+    <h3>Change password</h3>
+    <p>Changing your password signs you out on all devices, including this one.</p>
+    <form id="profile-password-form" action="/profile/password" method="post" data-confirm-title="Change your password?" data-confirm-message="All sessions will end. Sign in again with your new password." data-confirm-cta="Change password">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <div><label for="pf-current">Current password</label>
+        <div class="pf-secret"><input id="pf-current" class="field" type="password" name="current_password" required autocomplete="current-password"></div>
+      </div>
+      <div><label for="pf-new">New password</label>
+        <div class="pf-secret"><input id="pf-new" class="field" type="password" name="new_password" required minlength="10" autocomplete="new-password" aria-describedby="pf-length"></div>
+        <p id="pf-length">At least 10 characters, up to 72 bytes.</p>
+      </div>
+      <div><label for="pf-repeat">Confirm new password</label>
+        <div class="pf-secret"><input id="pf-repeat" class="field" type="password" name="confirm_password" required minlength="10" autocomplete="new-password" aria-describedby="pf-match"></div>
+        <p id="pf-match" aria-live="polite"></p>
+      </div>
+      <div class="pf-actions"><button class="btn btn-primary" type="submit">Update password</button></div>
+    </form>
+  </section>
+
+  <section id="two-factor" class="pf-card">
+    <div class="pf-row">
+      <h3>Two-factor authentication</h3>
+      <span class="pf-status {{ if FactorEnabled }}pf-on{{ end }}">{{ if FactorRequired }}Required{{ else if FactorEnabled }}Enabled{{ else }}Off{{ end }}</span>
     </div>
     {{ if FactorRequired }}
-    <p class="profile-panel-copy">Your administrator requires an authenticator for this account. Keep your recovery codes in a safe place.</p>
+      <p>Your administrator requires an authenticator for this account. Keep your recovery codes somewhere safe.</p>
     {{ else }}
-    <p class="profile-panel-copy">Use an authenticator app to verify sign-ins. Changing this setting signs out other devices.</p>
-    <form class="flex flex-wrap items-end gap-3 mt-4" method="post" action="/profile/factor/{{ if FactorEnabled }}disable{{ else }}start{{ end }}">
-      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-      <label class="pw-field grow"><span class="pw-label">Current password</span>
-        <input type="password" name="password" class="field" required autocomplete="current-password">
-      </label>
-      {{ if FactorEnabled }}
-      <label class="pw-field grow"><span class="pw-label">Authenticator or recovery code</span>
-        <input type="text" name="code" class="field" required autocomplete="one-time-code" maxlength="32">
-      </label>
-      <button type="submit" class="btn btn-danger">Disable two-factor authentication</button>
-      {{ else }}
-      <button type="submit" class="btn btn-primary">Set up authenticator</button>
-      {{ end }}
-    </form>
+      <p>{{ if FactorEnabled }}Use your authenticator app or a recovery code when signing in.{{ else }}Add a six-digit code from an authenticator app to protect your account.{{ end }}</p>
+      <div id="pf-factor-controls"></div>
+      <form id="pf-factor" method="post" action="/profile/factor/{{ if FactorEnabled }}disable{{ else }}start{{ end }}" {{ if FactorEnabled }}data-confirm-title="Disable two-factor authentication?" data-confirm-message="You will sign in with just your password. Other devices will be signed out." data-confirm-cta="Disable two-factor authentication"{{ end }}>
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <div><label for="pf-verify">Current password</label>
+          <div class="pf-secret"><input id="pf-verify" type="password" name="password" class="field" required autocomplete="current-password"></div>
+        </div>
+        {{ if FactorEnabled }}
+        <div><label for="pf-code">Authenticator or recovery code</label>
+          <input id="pf-code" type="text" name="code" class="field" required autocomplete="one-time-code" maxlength="32" autocapitalize="off" spellcheck="false">
+        </div>
+        {{ end }}
+        <p>Changing this setting signs out other devices.</p>
+        <div class="pf-actions">
+          {{ if FactorEnabled }}<button type="submit" class="btn btn-danger">Disable two-factor authentication</button>
+          {{ else }}<button type="submit" class="btn btn-primary">Set up authenticator</button>{{ end }}
+        </div>
+      </form>
     {{ end }}
   </section>
-  <section id="active-sessions" class="surface p-5 sm:p-6">
-    <div class="flex flex-wrap justify-between items-center gap-3">
-      <h3 class="profile-panel-title"><i data-lucide="monitor-smartphone"></i> Active sessions</h3>
+
+  <section id="active-sessions" class="pf-card">
+    <div class="pf-row">
+      <div><h3>Active sessions</h3><p>Review the browsers signed in to your account.</p></div>
       {{ if len(Logins) > 1 }}
-      <form action="/profile/sessions/others/revoke" method="post" data-confirm-message="Sign out every other device?">
+      <form action="/profile/sessions/others/revoke" method="post" data-confirm-title="Sign out other devices?" data-confirm-message="This session will stay signed in. All other sessions will end." data-confirm-cta="Sign out other devices">
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
         <button type="submit" class="btn btn-sm">Sign out other devices</button>
       </form>
       {{ end }}
     </div>
     {{ range _, login := Logins }}
-    <div class="flex flex-wrap items-center justify-between gap-3 mt-4 pt-4 border-t border-[var(--border)]">
-      <div class="min-w-0">
-        <div class="text-sm font-medium">{{ login.Device }}</div>
-        <p class="profile-panel-copy break-all">{{ if login.IP != "" }}{{ login.IP }} · {{ end }}Expires {{ login.Expires }}</p>
+    <div class="pf-session">
+      <span class="pf-device" data-device="{{ login.Device }}" aria-hidden="true"></span>
+      <div>
+        <strong>{{ login.Device }}</strong>
+        {{ if login.IP != "" }}<span class="pf-address">{{ login.IP }}</span>{{ end }}
+        <p>{{ if login.Started != "" }}Signed in {{ login.Started }} <span>·</span> {{ end }}Expires {{ login.Expires }}</p>
       </div>
       {{ if login.Current }}
-      <span class="badge badge-ok">This device</span>
+      <span class="pf-status pf-on">This device</span>
       {{ else }}
-      <form action="/profile/sessions/{{ login.ID }}/revoke" method="post">
+      <form action="/profile/sessions/{{ login.ID }}/revoke" method="post" data-confirm-title="Sign out this session?" data-confirm-message="{{ login.Device }}{{ if login.IP != "" }} · {{ login.IP }}{{ end }}{{ if login.Started != "" }} · Signed in {{ login.Started }}{{ end }}" data-confirm-cta="Sign out">
         <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
         <button type="submit" class="btn btn-sm">Sign out</button>
       </form>
       {{ end }}
     </div>
     {{ end }}
+    {{ if len(Logins) == 0 }}<p>No active sessions found. Refresh to check again.</p>{{ end }}
   </section>
 </div>
-
-<script>
-document.addEventListener('DOMContentLoaded',()=>{
-  function validate(field) {
-    const v=field.value;
-    const labels={name:'Name',email:'Email',current_password:'Current Password',new_password:'New Password',confirm_password:'Confirm New Password'};
-    if(!labels[field.name])return true;
-    let message='';
-    if(!v.trim())message=labels[field.name]+' is required.';
-    else if(field.name==='email'&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()))message='Enter a valid email address.';
-    else if(field.name==='new_password'&&v.length<10)message='New Password must be at least 10 characters.';
-    else if(field.name==='confirm_password'&&v!==field.form.elements.new_password.value)message='Password confirmation does not match.';
-    field.classList.toggle('pw-input-error',!!message);
-    field.setAttribute('aria-invalid',String(!!message));
-    const error=field.closest('.pw-field')?.querySelector('.pw-error');
-    if(error)error.textContent=message;
-    return !message;
-  }
-  for(const form of document.querySelectorAll('#profile-details-form,#profile-password-form')){
-    for(const input of form.querySelectorAll('input')){
-      for(const ev of ['input','blur'])input.addEventListener(ev,()=>{
-        validate(input);
-        if(input.name==='new_password'&&form.elements.confirm_password?.value)validate(form.elements.confirm_password);
-      });
-    }
-    form.addEventListener('submit',event=>{
-      const first=[...form.querySelectorAll('input')].filter(f=>!validate(f))[0];
-      if(first){event.preventDefault();first.focus();}
-    });
-  }
-});
-</script>

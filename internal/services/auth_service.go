@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -142,6 +143,9 @@ func (s *AuthService) Authenticate(username, password, code string) (*models.Use
 		return nil, errors.New("Sign-in verification is temporarily unavailable.")
 	}
 	if factor != nil {
+		if strings.TrimSpace(code) == "" {
+			return nil, s.newLoginChallenge(u, factor)
+		}
 		if err := s.verifyFactor(factor, code); err != nil {
 			return nil, err
 		}
@@ -173,6 +177,12 @@ func (s *AuthService) RevokeSessions(uid uint, current string, target uint, ip s
 }
 
 func (s *AuthService) ChangePassword(userID uint, current, next string) error {
+	if !utf8.ValidString(next) || utf8.RuneCountInString(next) < 10 || strings.TrimSpace(next) == "" {
+		return errors.New("use at least 10 characters for your new password")
+	}
+	if len(next) > 72 {
+		return errors.New("new password exceeds 72 bytes. Use a shorter password")
+	}
 	u, err := s.users.FindByID(userID)
 	if err != nil {
 		return err
@@ -201,11 +211,20 @@ func (s *AuthService) UpdateProfile(userID uint, name, email string) error {
 	if nextName == "" {
 		return fmt.Errorf("name is required")
 	}
-	if _, err := mail.ParseAddress(nextEmail); err != nil {
+	if !utf8.ValidString(nextName) || !utf8.ValidString(nextEmail) || strings.ContainsAny(nextName, "\x00\r\n") {
+		return errors.New("Enter a valid name and email address.")
+	}
+	if utf8.RuneCountInString(nextName) > 150 || utf8.RuneCountInString(nextEmail) > 150 {
+		return errors.New("name and email must each be 150 characters or fewer")
+	}
+	// Allow existing local bootstrap addresses when changing only the name.
+	_, domain, _ := strings.Cut(nextEmail, "@")
+	changed := !strings.EqualFold(nextEmail, strings.TrimSpace(u.Email))
+	if address, err := mail.ParseAddress(nextEmail); err != nil || address.Address != nextEmail || (changed && !strings.Contains(domain, ".")) {
 		return fmt.Errorf("valid email is required")
 	}
 	if existing, err := s.users.FindByEmail(nextEmail); err == nil && existing.ID != userID {
-		return fmt.Errorf("email already exists")
+		return errors.New("Another account uses this email address. Enter a different email address.")
 	} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}

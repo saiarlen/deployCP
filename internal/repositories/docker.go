@@ -6,14 +6,24 @@ import (
 )
 
 func (r *WebsiteRepository) DockerHistory(id uint, since time.Time) ([]models.DockerMetric, error) {
-	var data []models.DockerMetric
-	q := r.db.Where("at >= ?", since)
-	if id != 0 {
-		q = q.Where("website_id=?", id).Order("id desc").Limit(1440)
-	} else {
-		q = r.db.Where("id IN (?)", q.Model(&models.DockerMetric{}).Select("MAX(id)").Group("website_id"))
+	if id == 0 {
+		return r.LatestDocker(nil, since, time.Now())
 	}
-	return data, q.Find(&data).Error
+	var data []models.DockerMetric
+	err := r.db.Where("at >= ? AND website_id=?", since, id).Order("at desc, id desc").Limit(1440).Find(&data).Error
+	return data, err
+}
+func (r *WebsiteRepository) LatestDocker(ids []uint, since, until time.Time) ([]models.DockerMetric, error) {
+	var data []models.DockerMetric
+	ranked := r.db.Model(&models.DockerMetric{}).
+		Select("id, ROW_NUMBER() OVER (PARTITION BY website_id ORDER BY at DESC, id DESC) AS sample_rank").
+		Where("at BETWEEN ? AND ?", since, until)
+	if ids != nil {
+		ranked = ranked.Where("website_id IN ?", ids)
+	}
+	latest := r.db.Table("(?) AS recent", ranked).Select("id").Where("sample_rank = 1")
+	err := r.db.Where("id IN (?)", latest).Find(&data).Error
+	return data, err
 }
 func (r *WebsiteRepository) DockerSites() ([]models.Website, error) {
 	var sites []models.Website

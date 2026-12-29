@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"math/big"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/middleware"
 	"deploycp/internal/services"
 	"deploycp/internal/utils"
@@ -75,19 +78,32 @@ func (h *AuthHandler) SetupCreate(c *fiber.Ctx) error {
 }
 
 func (h *AuthHandler) LoginPage(c *fiber.Ctx) error {
+	if c.Locals("auth_user") != nil {
+		return c.Redirect("/")
+	}
 	theme := normalizeTheme(c.Locals("ui_theme"))
 	if theme == "" {
 		theme = "light"
 	}
-	captchaExpr, captchaTok, err := h.issueLoginCaptcha(c)
-	if err != nil {
-		return fiber.NewError(503, "Cannot create the login challenge. Please try again.")
+	c.Set("Cache-Control", "private, no-store")
+	title, verification := "Sign In", ""
+	var captchaExpr, captchaTok string
+	if p, ok := c.Locals(middleware.SessionKeyChallenge).(*services.LoginChallenge); ok {
+		title, verification = "Two-factor authentication", p.ID
+	} else {
+		var err error
+		captchaExpr, captchaTok, err = h.issueLoginCaptcha(c)
+		if err != nil {
+			return fiber.NewError(503, "Cannot create the login challenge. Please try again.")
+		}
 	}
 	notice, _ := h.base.Sessions.PullNotice(c)
 	return c.Render("auth_login", fiber.Map{
 		"Notice":            notice,
-		"Title":             "Sign In",
+		"Title":             title,
+		"Verification":      verification,
 		"AppName":           h.base.Config.App.Name,
+		"CurrentYear":       time.Now().Year(),
 		"Flash":             notice.Title,
 		"CSRFToken":         csrfTokenFromContext(c),
 		"Theme":             theme,
@@ -97,19 +113,20 @@ func (h *AuthHandler) LoginPage(c *fiber.Ctx) error {
 	})
 }
 
-// LoginCaptcha returns a fresh math expression for the login form (JSON: { "expression": "…" }).
+// LoginCaptcha refreshes an existing login form.
 func (h *AuthHandler) LoginCaptcha(c *fiber.Ctx) error {
+	sess, err := h.base.Sessions.Store.Get(c)
+	if err != nil {
+		return fiber.ErrServiceUnavailable
+	}
+	if sess.Get(loginCaptchaKey) == nil || c.Locals("auth_user") != nil {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Reload the sign-in page to get a new calculation."})
+	}
 	expr, tok, err := h.issueLoginCaptcha(c)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "captcha unavailable"})
 	}
 	return c.JSON(fiber.Map{"expression": expr, "token": tok})
-}
-
-func (h *AuthHandler) issueLoginCaptcha(c *fiber.Ctx) (expression, token string, err error) {
-	expr, ans := newLoginCaptcha()
-	tok, err := signLoginCaptchaToken(h.base.Config.Security.SessionSecret, expr, ans)
-	return expr, tok, err
 }
 
 func newLoginCaptcha() (expression, answer string) {
@@ -140,23 +157,118 @@ func randInt63n(n int64) int64 {
 }
 
 func (h *AuthHandler) Login(c *fiber.Ctx) error {
-	if !verifyLoginCaptchaToken(h.base.Config.Security.SessionSecret, c.FormValue("captcha_token"), c.FormValue("captcha_answer")) {
+	if c.Locals("auth_user") != nil {
+		return c.Redirect("/")
+	}
+	valid, err := h.consumeLoginCaptcha(c)
+	if err != nil {
+		return fiber.ErrServiceUnavailable
+	}
+	if !valid {
 		h.base.Sessions.SetFlash(c, "incorrect or expired captcha answer")
 		return c.Redirect("/login")
 	}
 	username := strings.TrimSpace(c.FormValue("username"))
 	password := c.FormValue("password")
-	u, err := h.auth.Authenticate(username, password, c.FormValue("verification_code"))
+	u, err := h.auth.Authenticate(username, password, "")
+	if p, ok := err.(*services.LoginChallenge); ok {
+		return h.saveLoginChallenge(c, p, "")
+	}
 	if err != nil {
 		h.auth.RecordLogin(nil, c.IP())
 		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/login")
 	}
-	if err := h.base.Sessions.SetUserID(c, u.ID); err != nil {
+	return h.completeLogin(c, u.ID)
+}
+
+// Rotate the anonymous session after the password check. Only completeLogin
+// can create a registered panel session.
+func (h *AuthHandler) saveLoginChallenge(c *fiber.Ctx, p *services.LoginChallenge, message string) error {
+	sess, err := h.base.Sessions.Store.Get(c)
+	if err != nil {
+		return fiber.ErrServiceUnavailable
+	}
+	next := "/login"
+	if p == nil {
+		sess.Delete(middleware.SessionKeyChallenge)
+	} else {
+		if p.Attempts == 0 {
+			if err := sess.Reset(); err != nil {
+				return fiber.ErrServiceUnavailable
+			}
+		}
+		data, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		sess.Set(middleware.SessionKeyChallenge, string(data))
+		next = "/login/verify"
+	}
+	if message != "" {
+		data, _ := json.Marshal(feedback.Notice{Kind: "error", Title: message})
+		sess.Set(middleware.SessionKeyFlash, string(data))
+	}
+	if err := sess.Save(); err != nil {
+		return fiber.ErrServiceUnavailable
+	}
+	return c.Redirect(next)
+}
+
+func (h *AuthHandler) PendingLogin(c *fiber.Ctx) error {
+	if c.Locals("auth_user") != nil {
+		return c.Redirect("/")
+	}
+	sess, err := h.base.Sessions.Store.Get(c)
+	if err != nil {
+		return fiber.ErrServiceUnavailable
+	}
+	raw, _ := sess.Get(middleware.SessionKeyChallenge).(string)
+	if raw == "" {
+		if c.Method() == fiber.MethodPost {
+			h.base.Sessions.SetFlash(c, services.ErrLoginExpired.Error())
+		}
+		return c.Redirect("/login")
+	}
+	var p services.LoginChallenge
+	if json.Unmarshal([]byte(raw), &p) != nil || !p.Valid() {
+		return h.saveLoginChallenge(c, nil, services.ErrLoginExpired.Error())
+	}
+	if c.Method() == fiber.MethodPost && c.FormValue("challenge_id") != p.ID {
+		h.base.Sessions.SetFlash(c, "This verification screen is out of date. Use the latest sign-in window.")
+		return c.Redirect("/login")
+	}
+	c.Locals(middleware.SessionKeyChallenge, &p)
+	c.Locals("pending_login_uid", p.UID)
+	return c.Next()
+}
+
+func (h *AuthHandler) VerifyLogin(c *fiber.Ctx) error {
+	p, _ := c.Locals(middleware.SessionKeyChallenge).(*services.LoginChallenge)
+	if p == nil || c.FormValue("cancel") == "1" {
+		return h.saveLoginChallenge(c, nil, "")
+	}
+	u, err := h.auth.VerifyLogin(p, c.FormValue("verification_code"))
+	if err == nil {
+		return h.completeLogin(c, u.ID)
+	}
+	h.auth.RecordLogin(nil, c.IP())
+	p.Attempts++
+	if err == services.ErrLoginExpired {
+		return h.saveLoginChallenge(c, nil, services.ErrLoginExpired.Error())
+	}
+	if !p.Valid() {
+		return h.saveLoginChallenge(c, nil, "Too many incorrect codes. Sign in again.")
+	}
+	return h.saveLoginChallenge(c, p, "That code is invalid or has already been used. Try a new code.")
+}
+
+func (h *AuthHandler) completeLogin(c *fiber.Ctx, uid uint) error {
+	if err := h.base.Sessions.SetUserID(c, uid); err != nil {
 		h.base.Sessions.SetFlash(c, "failed to create session")
 		return c.Redirect("/login")
 	}
-	h.auth.RecordLogin(&u.ID, c.IP())
+	h.auth.RecordLogin(&uid, c.IP())
 	return c.Redirect("/")
 }
 
@@ -168,7 +280,7 @@ func (h *AuthHandler) Logout(c *fiber.Ctx) error {
 }
 
 func (h *AuthHandler) PasswordPage(c *fiber.Ctx) error {
-	return c.Redirect("/profile")
+	return c.Redirect("/profile#security")
 }
 
 func (h *AuthHandler) ProfilePage(c *fiber.Ctx) error {
@@ -185,8 +297,8 @@ func (h *AuthHandler) ProfilePage(c *fiber.Ctx) error {
 		// The policy blocks all other panel actions until enrollment.
 		protectFactorPage(c)
 		return c.Render("auth_factor", fiber.Map{
-			"Approval": false, "EnrollmentRequired": true,
-			"CSRFToken": csrfTokenFromContext(c), "Theme": normalizeTheme(c.Locals("ui_theme")),
+			"Approval": false, "EnrollmentRequired": true, "Accent": c.Locals("ui_accent"),
+			"CSRFToken": csrfTokenFromContext(c), "Theme": c.Locals("ui_theme"),
 			"Message": h.base.Sessions.PullFlash(c),
 		})
 	}
@@ -196,15 +308,21 @@ func (h *AuthHandler) ProfilePage(c *fiber.Ctx) error {
 	}
 	current, _ := c.Locals("verified_login").(string)
 	type login struct {
-		ID                  uint
-		IP, Device, Expires string
-		Current             bool
+		ID                           uint
+		IP, Device, Started, Expires string
+		Current                      bool
 	}
 	rows := make([]login, 0, len(items))
 	for _, item := range items {
 		device := sessionDevice(item.UserAgent)
-		rows = append(rows, login{item.ID, item.IP, device, item.ExpiresAt.In(utils.PanelLocation()).Format("02 Jan 2006 15:04 MST"), current == item.SessionID})
+		const layout = "02 Jan 2006 15:04 MST"
+		row := login{ID: item.ID, IP: item.IP, Device: device, Expires: item.ExpiresAt.In(utils.PanelLocation()).Format(layout), Current: current == item.SessionID}
+		if !item.CreatedAt.IsZero() {
+			row.Started = item.CreatedAt.In(utils.PanelLocation()).Format(layout)
+		}
+		rows = append(rows, row)
 	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Current && !rows[j].Current })
 	return h.base.Render(c, "profile_index", fiber.Map{"Title": "Profile", "Logins": rows, "FactorRequired": required, "FactorEnabled": enabled})
 }
 
@@ -224,11 +342,11 @@ func (h *AuthHandler) RevokeSession(c *fiber.Ctx) error {
 	}
 	current, _ := c.Locals("verified_login").(string)
 	if err := h.auth.RevokeSessions(*uid, current, target, c.IP()); err != nil {
-		h.base.Sessions.SetFlash(c, "Could not revoke the selected session. Refresh and try again.")
+		h.base.Sessions.Failure(c, fmt.Errorf("could not revoke the selected session. Refresh and try again"))
 	} else {
 		h.base.Sessions.Success(c, "Session access revoked")
 	}
-	return c.Redirect("/profile")
+	return c.Redirect("/profile#active-sessions")
 }
 
 func (h *AuthHandler) ProfileUpdate(c *fiber.Ctx) error {
@@ -242,7 +360,7 @@ func (h *AuthHandler) ProfileUpdate(c *fiber.Ctx) error {
 		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/profile")
 	}
-	h.base.Sessions.Success(c, "profile updated successfully")
+	h.base.Sessions.Success(c, "Account details saved.")
 	return c.Redirect("/profile")
 }
 
@@ -254,17 +372,13 @@ func (h *AuthHandler) PasswordUpdate(c *fiber.Ctx) error {
 	current := c.FormValue("current_password")
 	next := c.FormValue("new_password")
 	confirm := c.FormValue("confirm_password")
-	if len(next) < 10 {
-		h.base.Sessions.SetFlash(c, "new password must be at least 10 characters")
-		return c.Redirect("/profile")
-	}
 	if next != confirm {
-		h.base.Sessions.SetFlash(c, "new password and confirmation do not match")
-		return c.Redirect("/profile")
+		h.base.Sessions.Failure(c, fmt.Errorf("new password and confirmation do not match"))
+		return c.Redirect("/profile#security")
 	}
 	if err := h.auth.ChangePassword(*uid, current, next); err != nil {
 		h.base.Sessions.Failure(c, err)
-		return c.Redirect("/profile")
+		return c.Redirect("/profile#security")
 	}
 	_ = h.base.Sessions.Clear(c)
 	return c.Redirect("/login")
@@ -297,7 +411,7 @@ func (h *AuthHandler) ThemeUpdate(c *fiber.Ctx) error {
 	} else if accent == "" {
 		h.setThemeCookie(c, theme)
 	}
-	return c.Redirect("/profile")
+	return c.Redirect("/profile#appearance")
 }
 func (h *AuthHandler) ThemeSwitch(c *fiber.Ctx) error {
 	theme := normalizeTheme(strings.TrimSpace(c.FormValue("theme")))
@@ -305,6 +419,9 @@ func (h *AuthHandler) ThemeSwitch(c *fiber.Ctx) error {
 		return c.Redirect("/login")
 	}
 	h.setThemeCookie(c, theme)
+	if c.FormValue("step") == "verify" {
+		return c.Redirect("/login/verify")
+	}
 	return c.Redirect("/login")
 }
 
@@ -355,6 +472,9 @@ func sessionDevice(ua string) string {
 	}
 	for _, os := range []string{"Android", "iPhone", "iPad", "Macintosh", "Windows", "Linux"} {
 		if strings.Contains(ua, os) {
+			if os == "Macintosh" {
+				os = "macOS"
+			}
 			return browser + " on " + os
 		}
 	}

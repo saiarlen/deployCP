@@ -1,4 +1,4 @@
-  <div class="surface p-5 mb-5">
+  <div data-pane="Git deploy" data-section="git-deploy" class="surface p-5 mb-5">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <div>
         <h3 class="text-sm font-semibold">Git Deploy</h3>
@@ -70,7 +70,7 @@
       {{ if ManagedRestore }}
       <div class="text-sm flex flex-wrap gap-2" role="status" aria-live="polite">
         <span id="git-progress"></span>
-        <a hidden id="git-result" class="underline" href="?tab=operations">View latest result</a>
+        <a hidden id="git-result" class="underline" href="?tab=git-deploy">View latest result</a>
       </div>
       {{ end }}
     </form>

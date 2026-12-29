@@ -1,6 +1,7 @@
 package services
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
@@ -18,6 +19,57 @@ import (
 )
 
 var errVerification = errors.New("Verification required. Enter a fresh authenticator code or an unused recovery code.")
+
+// LoginChallenge is an incomplete login, never an authenticated user. Only
+// its random ID travels in the form. The record stays in server-side storage.
+type LoginChallenge struct {
+	ID       string
+	UID      uint
+	Expires  int64
+	Proof    string
+	Attempts int
+}
+
+func (*LoginChallenge) Error() string { return errVerification.Error() }
+
+func (s *AuthService) newLoginChallenge(u *models.User, f *models.TwoFactor) *LoginChallenge {
+	p := &LoginChallenge{ID: rand.Text(), UID: u.ID, Expires: time.Now().Add(5 * time.Minute).Unix()}
+	p.Proof = s.loginProof(p, u, f)
+	return p
+}
+
+// Password changes, a replaced factor, a previously consumed code and
+// session key rotation all invalidate an outstanding challenge.
+func (s *AuthService) loginProof(p *LoginChallenge, u *models.User, f *models.TwoFactor) string {
+	mac := hmac.New(sha256.New, []byte(s.cfg.Security.SessionSecret))
+	fmt.Fprintf(mac, "deploycp/login/%s/%d/%d/%s/%s/%d/%s", p.ID, u.ID, p.Expires, u.PasswordHash, f.EncryptedSecret, f.LastCounter, f.RecoveryHashes)
+	return fmt.Sprintf("%x", mac.Sum(nil))
+}
+
+var ErrLoginExpired = errors.New("Verification expired. Sign in again.")
+
+func (p *LoginChallenge) Valid() bool {
+	return p != nil && p.UID != 0 && p.ID != "" && p.Expires > time.Now().Unix() && p.Attempts < 5
+}
+
+func (s *AuthService) VerifyLogin(p *LoginChallenge, code string) (*models.User, error) {
+	if !p.Valid() {
+		return nil, ErrLoginExpired
+	}
+	u, err := s.users.FindByID(p.UID)
+	if err != nil || !u.IsActive {
+		return nil, ErrLoginExpired
+	}
+	f, err := s.users.Factor(u.ID)
+	if err != nil || f == nil || !hmac.Equal([]byte(p.Proof), []byte(s.loginProof(p, u, f))) {
+		return nil, ErrLoginExpired
+	}
+	if err := s.verifyFactor(f, code); err != nil {
+		return nil, err
+	}
+	_ = s.users.UpdateLastLogin(u.ID)
+	return u, nil
+}
 
 type pendingFactor struct {
 	UID      uint

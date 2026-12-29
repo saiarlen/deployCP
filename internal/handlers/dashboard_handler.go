@@ -3,8 +3,6 @@ package handlers
 import (
 	"bufio"
 	"encoding/json"
-	"math"
-	"runtime"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -24,22 +22,15 @@ func NewDashboardHandler(cfg *config.Config, sessions *middleware.SessionManager
 }
 
 func (h *DashboardHandler) Index(c *fiber.Ctx) error {
-	metrics, err := h.dashboard.Build(c.Context())
+	admin := authUserRole(c) == "admin"
+	metrics, err := h.dashboard.Build(c.Context(), admin)
 	if err != nil {
 		h.base.Sessions.Failure(c, err)
 	}
-	vcpu := runtime.NumCPU()
-	if vcpu < 1 {
-		vcpu = 1
-	}
-	// Load bar: 1m load vs vCPU (100% ≈ load == vCPU), capped for display.
-	loadBarPct := (metrics.Load1 / float64(vcpu)) * 100
-	loadBarPct = math.Min(100, math.Max(0, loadBarPct))
 	return h.base.Render(c, "dashboard_index", fiber.Map{
-		"Title": "Dashboard", "DockerOverview": h.base.Config.App.Separated && authUserRole(c) == "admin",
-		"Metrics":    metrics,
-		"VCPUCount":  vcpu,
-		"LoadBarPct": loadBarPct,
+		"Title":            "Dashboard",
+		"Metrics":          metrics,
+		"ShowServerCounts": admin,
 	})
 }
 
@@ -53,14 +44,46 @@ func (h *DashboardHandler) Live(c *fiber.Ctx) error {
 
 func (h *DashboardHandler) History(c *fiber.Ctx) error {
 	rangeKey := c.Query("range", "1h")
-	points, err := h.dashboard.History(rangeKey)
+	history, err := h.dashboard.History(rangeKey)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(publicError(c, err))
 	}
 	return c.JSON(fiber.Map{
 		"range":  rangeKey,
-		"points": points,
+		"points": history.Points, "average": history.Average, "peak": history.Peak, "count": history.Count,
 	})
+}
+
+func platformScope(c *fiber.Ctx) ([]uint, error) {
+	var ids []uint
+	switch authUserRole(c) {
+	case "admin", "site_manager":
+	case "user":
+		ids = []uint{}
+		for id := range allowedPlatformIDSet(c) {
+			ids = append(ids, id)
+		}
+	default:
+		return nil, fiber.ErrForbidden
+	}
+	return ids, nil
+}
+func (h *DashboardHandler) Platforms(c *fiber.Ctx) error {
+	ids, err := platformScope(c)
+	if err != nil {
+		return err
+	}
+	rows, err := h.dashboard.Platforms(ids, h.base.Config.App.Separated && authUserRole(c) == "admin")
+	if err != nil {
+		return fiber.ErrServiceUnavailable
+	}
+	c.Set("Cache-Control", "private, no-store")
+	return c.JSON(rows)
+}
+
+func (h *DashboardHandler) Health(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
+	return c.JSON(h.dashboard.Health(c.Context()))
 }
 
 // Streams are deliberately short. Every reconnect re-enters the normal session,

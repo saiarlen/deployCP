@@ -48,6 +48,13 @@ type DashboardMetrics struct {
 }
 
 type DashboardLiveMetrics struct {
+	Uptime      string `json:"uptime"`
+	MemoryBytes uint64 `json:"memory_bytes"`
+	MemoryTotal uint64 `json:"memory_total"`
+	DiskBytes   uint64 `json:"disk_bytes"`
+	DiskFree    uint64 `json:"disk_free"`
+	DiskTotal   uint64 `json:"disk_total"`
+
 	Timestamp    int64     `json:"timestamp"`
 	CPUUsage     float64   `json:"cpu_usage"`
 	CPUCoreUsage []float64 `json:"cpu_core_usage"`
@@ -73,6 +80,13 @@ type DashboardHistoryPoint struct {
 }
 
 type DashboardService struct {
+	historyMu      sync.Mutex
+	history        map[time.Duration]cachedHistory
+	healthMu       sync.Mutex
+	health         DashboardHealth
+	Firewall       *FirewallService
+	WebsiteService *WebsiteService
+
 	DockerMonitor func(<-chan struct{})
 	monitor       sync.WaitGroup
 	services      *ServiceService
@@ -109,39 +123,36 @@ func (s *DashboardService) StartCollector() {
 	})
 }
 
-func (s *DashboardService) Build(ctx context.Context) (DashboardMetrics, error) {
-	websites, _ := s.repos.Websites.Count()
-	apps, _ := s.repos.GoApps.Count()
-	// A slow host helper must not hold the dashboard open for a full
-	// socket timeout per optional unit.
-	inventoryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	inventory, inventoryErr := s.services.systemInventory(inventoryCtx, false)
-	cancel()
-	db, _ := s.repos.Databases.Count()
-	redis, _ := s.repos.Redis.Count()
-	siteUsers, _ := s.repos.SiteUsers.Count()
+// Reuse the last inventory without blocking page renders behind a host check.
+func (s *DashboardService) serviceCount(ctx context.Context) (int, error) {
+	if !s.healthMu.TryLock() {
+		return 0, context.DeadlineExceeded
+	}
+	h := s.health
+	s.healthMu.Unlock()
+	if h.Services != nil && time.Since(time.Unix(h.Checked, 0)) < time.Minute {
+		return h.inventoryCount, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	inventory, err := s.services.systemInventory(ctx, false, false)
+	return len(inventory), err
+}
 
+func (s *DashboardService) Build(ctx context.Context, admin bool) (DashboardMetrics, error) {
+	var websites, apps, db, redis, siteUsers int64
+	var serviceCount int
+	var inventoryErr error
+	if admin {
+		websites, _ = s.repos.Websites.Count()
+		apps, _ = s.repos.GoApps.Count()
+		serviceCount, inventoryErr = s.serviceCount(ctx)
+		db, _ = s.repos.Databases.Count()
+		redis, _ = s.repos.Redis.Count()
+		siteUsers, _ = s.repos.SiteUsers.Count()
+	}
 	live, _ := s.Live()
-	cpuUsage := live.CPUUsage
-	memoryPct := 0.0
-	memoryTotal := uint64(0)
-	if m, err := mem.VirtualMemory(); err == nil {
-		memoryPct = m.UsedPercent
-		memoryTotal = m.Total
-	}
-	diskPct := 0.0
-	diskTotal := uint64(0)
-	diskFree := uint64(0)
-	if d, err := disk.Usage("/"); err == nil {
-		diskPct = d.UsedPercent
-		diskTotal = d.Total
-		diskFree = d.Free
-	}
-	load1 := 0.0
-	if l, err := load.Avg(); err == nil {
-		load1 = l.Load1
-	}
-	uptime := "unknown"
+	uptime := live.Uptime
 	osName := "unknown"
 	hostname := "unknown"
 	if h, err := host.Info(); err == nil {
@@ -150,8 +161,8 @@ func (s *DashboardService) Build(ctx context.Context) (DashboardMetrics, error) 
 		osName = stringsTrim(fmt.Sprintf("%s %s", h.Platform, h.PlatformVersion))
 	}
 	sizeCPU := fmt.Sprintf("%d", runtime.NumCPU())
-	sizeRAM := compactHumanBytes(memoryTotal)
-	sizeDisk := compactHumanBytes(diskTotal)
+	sizeRAM := compactHumanBytes(live.MemoryTotal)
+	sizeDisk := compactHumanBytes(live.DiskTotal)
 	size := strings.Join([]string{
 		fmt.Sprintf("%s vCPU", sizeCPU),
 		fmt.Sprintf("%s RAM", sizeRAM),
@@ -167,7 +178,7 @@ func (s *DashboardService) Build(ctx context.Context) (DashboardMetrics, error) 
 	return DashboardMetrics{
 		WebsitesCount:       websites,
 		AppsCount:           apps,
-		ServicesCount:       len(inventory),
+		ServicesCount:       serviceCount,
 		ServicesUnavailable: inventoryErr != nil,
 		DatabasesCount:      db,
 		RedisCount:          redis,
@@ -179,12 +190,12 @@ func (s *DashboardService) Build(ctx context.Context) (DashboardMetrics, error) 
 		SizeCPU:             sizeCPU,
 		SizeRAM:             sizeRAM,
 		SizeDisk:            sizeDisk,
-		DiskTotal:           humanBytes(diskTotal),
-		DiskAvailable:       humanBytes(diskFree),
-		CPUUsage:            cpuUsage,
-		MemoryUsedPct:       memoryPct,
-		DiskUsedPct:         diskPct,
-		Load1:               load1,
+		DiskTotal:           humanBytes(live.DiskTotal),
+		DiskAvailable:       humanBytes(live.DiskFree),
+		CPUUsage:            live.CPUUsage,
+		MemoryUsedPct:       live.MemoryUsed,
+		DiskUsedPct:         live.DiskUsed,
+		Load1:               live.Load1,
 		Uptime:              uptime,
 	}, nil
 }
@@ -206,35 +217,71 @@ func (s *DashboardService) Live() (DashboardLiveMetrics, error) {
 	return result, nil
 }
 
-func (s *DashboardService) History(rangeKey string) ([]DashboardHistoryPoint, error) {
-	if s.repos.SystemData == nil {
-		return []DashboardHistoryPoint{}, nil
-	}
-	window, maxPoints := resolveHistoryRange(rangeKey)
-	since := time.Now().Add(-window)
+// Summary values come from the stored minute samples before the chart is
+// reduced to a few hundred points. Older records have no per-core history.
+type DashboardHistory struct {
+	Points  []DashboardHistoryPoint `json:"points"`
+	Count   int                     `json:"count"`
+	Average map[string]float64      `json:"average,omitempty"`
+	Peak    map[string]float64      `json:"peak,omitempty"`
+}
 
-	rows, err := s.repos.SystemData.ListSince(since, 0)
-	if err != nil {
-		return nil, err
-	}
-	points := downsampleHistory(rows, maxPoints)
-	if len(points) == 0 {
-		live, liveErr := s.Live()
-		if liveErr == nil {
-			points = append(points, DashboardHistoryPoint{
-				Timestamp:    live.Timestamp,
-				CPUUsage:     live.CPUUsage,
-				MemoryUsed:   live.MemoryUsed,
-				DiskUsed:     live.DiskUsed,
-				Load1:        live.Load1,
-				Load5:        live.Load5,
-				Load15:       live.Load15,
-				NetworkRxBps: live.NetworkRxBps,
-				NetworkTxBps: live.NetworkTxBps,
-			})
+type cachedHistory struct {
+	at     time.Time
+	result DashboardHistory
+}
+
+func (s *DashboardService) History(rangeKey string) (DashboardHistory, error) {
+	window, maxPoints := resolveHistoryRange(rangeKey)
+	// Up to 129,600 rows per 90-day query. Share the reduced, read-only
+	// result across tabs for one sampling interval. Short reads stay independent.
+	long := window > 24*time.Hour
+	if long {
+		s.historyMu.Lock()
+		defer s.historyMu.Unlock()
+		if entry, ok := s.history[window]; ok && time.Since(entry.at) < time.Minute {
+			return entry.result, nil
 		}
 	}
-	return points, nil
+	now := time.Now()
+	rows, err := s.repos.SystemData.ListSince(now.Add(-window), 0)
+	if err != nil {
+		return DashboardHistory{}, err
+	}
+	// Ignore future rows after a server clock correction.
+	for len(rows) > 0 && rows[len(rows)-1].CreatedAt.After(now) {
+		rows = rows[:len(rows)-1]
+	}
+	result := summarizeHistory(rows, maxPoints)
+	if long {
+		if s.history == nil {
+			s.history = make(map[time.Duration]cachedHistory)
+		}
+		s.history[window] = cachedHistory{now, result}
+	}
+	return result, nil
+}
+
+func summarizeHistory(rows []models.SystemMetricSnapshot, limit int) DashboardHistory {
+	out := DashboardHistory{Points: downsampleHistory(rows, limit), Count: len(rows)}
+	if len(rows) == 0 {
+		return out
+	}
+	keys := [...]string{"cpu_usage", "memory_used", "disk_used", "load_1", "load_5", "load_15", "network_rx_bps", "network_tx_bps"}
+	var totals, peaks [len(keys)]float64
+	for _, r := range rows {
+		for i, v := range [...]float64{r.CPUUsage, r.MemoryUsed, r.DiskUsed, r.Load1, r.Load5, r.Load15, r.NetworkRxBps, r.NetworkTxBps} {
+			totals[i] += v
+			peaks[i] = max(peaks[i], v)
+		}
+	}
+	out.Average = make(map[string]float64, len(keys))
+	out.Peak = make(map[string]float64, len(keys))
+	for i, k := range keys {
+		out.Average[k] = totals[i] / float64(len(rows))
+		out.Peak[k] = peaks[i]
+	}
+	return out
 }
 
 func (s *DashboardService) StopCollector() { close(s.stop); <-s.done; s.monitor.Wait() }
@@ -271,13 +318,20 @@ func (s *DashboardService) sampleLive() (DashboardLiveMetrics, error) {
 		perCore = values
 		total = avg(values)
 	}
+	var memoryBytes, memoryTotal, diskBytes, diskFree, diskTotal uint64
+	uptime := ""
+	if up, err := host.Uptime(); err == nil {
+		uptime = humanUptime(up)
+	}
 	memoryPct := 0.0
 	if m, err := mem.VirtualMemory(); err == nil {
 		memoryPct = m.UsedPercent
+		memoryBytes, memoryTotal = m.Used, m.Total
 	}
 	diskPct := 0.0
 	if d, err := disk.Usage("/"); err == nil {
 		diskPct = d.UsedPercent
+		diskBytes, diskFree, diskTotal = d.Used, d.Free, d.Total
 	}
 	load1 := 0.0
 	load5 := 0.0
@@ -311,6 +365,8 @@ func (s *DashboardService) sampleLive() (DashboardLiveMetrics, error) {
 	}
 
 	return DashboardLiveMetrics{
+		Uptime: uptime, MemoryBytes: memoryBytes, MemoryTotal: memoryTotal,
+		DiskBytes: diskBytes, DiskFree: diskFree, DiskTotal: diskTotal,
 		Timestamp:    now.Unix(),
 		CPUUsage:     total,
 		CPUCoreUsage: perCore,
@@ -456,6 +512,8 @@ func resolveHistoryRange(rangeKey string) (time.Duration, int) {
 	switch rangeKey {
 	case "1h":
 		return 1 * time.Hour, 360
+	case "6h":
+		return 6 * time.Hour, 360
 	case "7d":
 		return 7 * 24 * time.Hour, 320
 	case "30d":

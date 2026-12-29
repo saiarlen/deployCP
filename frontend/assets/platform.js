@@ -3,27 +3,199 @@ document.addEventListener('DOMContentLoaded',()=>{
   const one=(sel,root=document)=>root.querySelector(sel);
   const all=(sel,root=document)=>Array.from(root.querySelectorAll(sel));
   const show=(element,on)=>{if(element) element.style.display=on?'':'none'};
+  function openDialog(dialog){
+    const event=new CustomEvent('platform-dialog',{cancelable:true,detail:dialog});
+    if(document.dispatchEvent(event))dialog.showModal();
+  }
+  for(const b of all('[data-close-dialog]'))b.onclick=()=>b.closest('dialog')?.close();
+  function dialogFor(title){
+    const dialog=document.createElement('dialog');
+    dialog.className='pm-dialog pm-form-dialog';
+    dialog.setAttribute('aria-label',title);
+    const close=document.createElement('button'),heading=document.createElement('h3');
+    close.type='button';
+    close.className='btn pm-close';
+    close.textContent='Close';
+    close.dataset.closeDialog='';
+    close.onclick=()=>dialog.close();
+    heading.textContent=title;
+    dialog.append(close,heading);
+    return dialog;
+  }
+  // Use the same forms (and their original targets and CSRF fields) in dialogs.
+  const db=one('[data-panel="databases"]');
+  const additions=all('.db-add-section',db);
+  if(additions.length){
+    const dialog=dialogFor('Add connection'),engine=document.createElement('select');
+    engine.className='field';
+    engine.setAttribute('aria-label','Database engine');
+    dialog.append(engine);
+    const add=document.createElement('button');
+    add.type='button';
+    add.className='btn btn-primary';
+    add.textContent='Add connection';
+    add.onclick=()=>openDialog(dialog);
+    additions.forEach((details,i)=>{
+      engine.add(new Option(one('h3',details.closest('.surface')).textContent.trim(),String(i)));
+      details.open=true;
+      one('summary',details).hidden=true;
+      dialog.append(details);
+    });
+    engine.onchange=()=>additions.forEach((d,i)=>d.hidden=i!==engine.selectedIndex);
+    engine.onchange();
+    dialog.addEventListener('close',()=>{
+      for(const field of all('input[name=password]',dialog))field.value='';
+    });
+    const toolbar=document.createElement('div'),heading=document.createElement('h3');
+    heading.textContent='Database connections';
+    toolbar.className='pm-toolbar';
+    toolbar.append(heading,add);
+    db.prepend(toolbar,dialog);
+  }
+  for(const summary of all('[data-panel=ssh] summary,.db-card-expand summary')){
+    const title=summary.textContent.trim();
+    if(!/password|credentials/i.test(title))continue;
+    const details=summary.parentElement,dialog=dialogFor(title);
+    while(summary.nextSibling)dialog.append(summary.nextSibling);
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='pm-link';
+    button.textContent=title;
+    button.onclick=()=>openDialog(dialog);
+    dialog.addEventListener('close',()=>one('form',dialog)?.reset());
+    details.replaceWith(button,dialog);
+  }
+  for(const forwarding of all('[data-forwarding]')){
+    const form=one('form',forwarding);
+    const filter=document.createElement('input');
+    filter.type='search';
+    filter.className='field mt-3';
+    filter.placeholder='Filter destinations';
+    filter.setAttribute('aria-label',filter.placeholder);
+    form.before(filter);
+    filter.oninput=()=>{
+      for(const field of all('input[type=checkbox]',form)){
+        if(!field.name||field.name==='enabled')continue;
+        const label=field.closest('label');
+        if(label)label.hidden=!label.textContent.toLowerCase().includes(filter.value.trim().toLowerCase());
+      }
+    };
+    forwarding.addEventListener('toggle',()=>{filter.value='';filter.oninput()});
+  }
+  // Only load Monaco on demand. Keep the named textarea as the payload.
+  const directives=one('#site-directives');
+  if(directives&&window.require){
+    const toggle=document.createElement('button'),host=document.createElement('div'),error=document.createElement('p');
+    toggle.type='button';
+    toggle.className='pm-link mt-3';
+    toggle.textContent='Open code editor';
+    host.className='pm-editor';
+    host.hidden=true;
+    error.className='pm-editor-error';
+    error.setAttribute('role','alert');
+    directives.after(host,error,toggle);
+    const theme=()=>document.body.classList.contains('light-theme')?'vs':'vs-dark';
+    let editor;
+    function sync(){
+      directives.value=editor.getValue();
+      const tooLong=directives.value.length>directives.maxLength;
+      error.textContent=tooLong?'Shorten these directives to '+directives.maxLength+' characters.':'';
+      directives.setCustomValidity(error.textContent);
+      directives.hidden=!host.hidden;
+    }
+    function flip(){
+      host.hidden=!host.hidden;
+      directives.hidden=!host.hidden;
+      toggle.textContent=host.hidden?'Open code editor':'Use plain text';
+      toggle.disabled=false;
+      if(host.hidden)directives.focus();
+      else {editor.setValue(directives.value);editor.layout();editor.focus()}
+    }
+    directives.addEventListener('input',()=>{directives.setCustomValidity('');error.textContent=''});
+    directives.addEventListener('invalid',e=>{if(directives.hidden){e.preventDefault();editor.focus()}});
+    toggle.onclick=()=>{
+      if(editor)return flip();
+      toggle.disabled=true;
+      window.require(['vs/editor/editor.main'],()=>{
+        editor=monaco.editor.create(host,{language:'plaintext',theme:theme(),automaticLayout:true,
+          fontSize:13,wordWrap:'on',minimap:{enabled:false},scrollBeyondLastLine:false,ariaLabel:'Server directives'});
+        editor.onDidChangeModelContent(sync);
+        addEventListener('dc-theme',()=>monaco.editor.setTheme(theme()));
+        flip();
+      },()=>{error.textContent='Editor unavailable. Continue in the text field.';toggle.disabled=false});
+    };
+  }
   const pageKey='deploycp_manage_tab_'+location.pathname;
-  const tabs=all('#manage-tabs .manage-tab')
+  const tabs=all('#manage-tabs .manage-tab');
+  const panels=all('.manage-panel');
+  // Only register destinations actually rendered for this platform and role.
+  const destinations=new Map();
+  function tabKeys(buttons,vertical=false){
+    buttons.forEach((button,i)=>button.addEventListener('keydown',e=>{
+      const count=buttons.length;
+      const next={Home:0,End:count-1,[vertical?'ArrowUp':'ArrowLeft']:(i+count-1)%count,[vertical?'ArrowDown':'ArrowRight']:(i+1)%count}[e.key];
+      if(next===undefined)return;
+      e.preventDefault();
+      buttons[next].focus();
+      buttons[next].click();
+    }));
+  }
+  tabKeys(tabs,true);
+  for(const tab of tabs){
+    const key=tab.dataset.tab;
+    const panel=one('[data-panel="'+key+'"]');
+    tab.id='section-'+key;
+    tab.setAttribute('role','tab');
+    panel.id='panel-'+key;
+    panel.tabIndex=0;
+    panel.setAttribute('role','tabpanel');
+    panel.setAttribute('aria-labelledby',tab.id);
+    tab.setAttribute('aria-controls',panel.id);
+  }
+  for(const section of all('.manage-panel [data-section]')){
+    destinations.set(section.dataset.section,section.closest('.manage-panel').dataset.panel);
+  }
+  document.addEventListener('platform-navigate',event=>navigate(event.detail));
   function activateTab(name){
-    if(!tabs.some(tab=>tab.dataset.tab===name))return;
+    const destination=name;
+    name=destinations.get(name)||name;
+    if(!tabs.some(tab=>tab.dataset.tab===name))name='settings';
+    // A hidden modal still makes the document inert on hash navigation.
+    for(const dialog of all('.manage-panel dialog[open]')){
+      if(dialog.closest('.manage-panel').dataset.panel!==name)dialog.close();
+    }
     for(const tab of tabs){
       const active=tab.dataset.tab===name;
       tab.classList.toggle('manage-tab-active',active);
       tab.setAttribute('aria-selected',String(active));
+      tab.tabIndex=active?0:-1;
     }
-    for(const panel of all('.manage-panel'))panel.classList.toggle('manage-panel-active',panel.dataset.panel===name);
+    for(const panel of panels)panel.classList.toggle('manage-panel-active',panel.dataset.panel===name);
+    one('.manage-panel-active').dataset.destination=destination;
     if(name==='logs'||name==='file-manager')document.dispatchEvent(new Event(name==='logs'?'deploycp:logs':'deploycp:files'));
+    document.dispatchEvent(new Event('platform-section'));
     try{localStorage.setItem(pageKey,name)}catch{}
   }
-  for(const tab of tabs)tab.addEventListener('click',()=>{
-    history.replaceState(null,'','#'+tab.dataset.tab);
-    activateTab(tab.dataset.tab);
-  });
+  function navigate(name){
+    history.replaceState(history.state,'','#'+name);
+    activateTab(name);
+    if(!one('.manage-tab-active').getClientRects().length&&document.activeElement?.matches('.manage-tab'))one('#pm-switch button')?.focus({preventScroll:true});
+    if(one('.manage-panel-active').getBoundingClientRect().top<0)one('.manage-shell').scrollIntoView({block:'start'});
+  }
+  for(const tab of tabs)tab.addEventListener('click',()=>navigate(tab.dataset.tab));
+  for(const link of all('.manage-shell a[href^="#"]')){
+    const key=link.hash.slice(1);
+    if(destinations.has(key)||tabs.some(tab=>tab.dataset.tab===key))link.addEventListener('click',e=>{
+      if(e.metaKey||e.ctrlKey||e.shiftKey)return;
+      e.preventDefault();
+      navigate(key);
+    });
+  }
   let saved='';
   try{saved=localStorage.getItem(pageKey)||''}catch{}
-  activateTab(location.hash.slice(1)||new URLSearchParams(location.search).get('tab')||saved||'settings');
-  window.addEventListener('hashchange',()=>activateTab(location.hash.slice(1)));
+  function readLocation(){activateTab(location.hash.slice(1)||new URLSearchParams(location.search).get('tab')||saved||'settings')}
+  readLocation();
+  window.addEventListener('hashchange',readLocation);
   document.addEventListener('click',async e=>{
     const button=e.target.closest('.manage-header-copy,.platform-copy-action');
     if(!button)return;
@@ -40,7 +212,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       }
       button.classList.add('is-copied');
       setTimeout(()=>button.classList.remove('is-copied'),900);
-      window.panel.tell({kind:'success',title:button.dataset.copySuccess||(button.matches('.manage-header-copy')?'Server IP copied':'Copied')});
+      window.panel.tell({kind:'success',title:button.dataset.copySuccess||(button.matches('.manage-header-copy')?'Server address copied':'Copied')});
     }catch{window.panel.tell({kind:'error',title:'Could not copy. Select the text and copy it manually.'})}
   });
   for(const port of all('[data-redis-port]')){
@@ -50,7 +222,9 @@ document.addEventListener('DOMContentLoaded',()=>{
       port.placeholder=local?'Automatic (6380+)':'6379';
       const database=one('[name=db]',form);
       if(local)database.max='255';else database.removeAttribute('max');
-      one('[name=password]',form).required=local;
+      const password=one('[name=password]',form);
+      password.required=local;
+      password.placeholder=local?'Required':'Optional';
       one('[data-redis-help]',form).textContent=local?'Local instances use an available port from 6380 and a private DB number from 0 to 255.':'External connections default to port 6379. A used DB number advances to the next free number.';
     };
     host.addEventListener('input',sync);sync();
@@ -134,6 +308,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         if (!data.enabled && !data.choices.length) return;
         form.elements.revision.value = data.revision;
         enabled.checked = data.enabled;
+        document.dispatchEvent(new Event('platform-fields'));
         box.querySelector('[data-reconnect]').hidden = !data.enabled;
         for (const choice of data.choices) {
           const label = document.createElement('label'), input = document.createElement('input');
@@ -234,6 +409,23 @@ document.addEventListener('DOMContentLoaded',()=>{
       one('#cron-human-preview').textContent=preview;
     }
     for(const ev of ['input','change','submit'])cronForm.addEventListener(ev,refreshCron);
+    function editCron(button){
+      cronForm.reset();
+      const row=button?.closest('.cron-job-card');
+      cronForm.elements.job_id.value=button?.dataset.cronEdit||'';
+      one('#cron-heading').textContent=row?'Edit cron job':'Create Cron Job';
+      one('[type=submit]',cronForm).textContent=row?'Save changes':'Add Cron Job';
+      if(row){
+        one('#cron-builder-mode').value='custom';
+        one('#cron-custom').value=one('[data-schedule]',row).dataset.schedule;
+        cronForm.elements.command.value=one('.cron-job-command',row).dataset.command;
+      }
+      refreshCron();
+      document.dispatchEvent(new Event('platform-fields'));
+      openDialog(one('#cron-dialog'));
+    }
+    one('[data-cron-new]').onclick=()=>editCron();
+    for(const b of all('[data-cron-edit]'))b.onclick=()=>editCron(b);
     refreshCron();
   }
 
@@ -248,6 +440,15 @@ document.addEventListener('DOMContentLoaded',()=>{
   function manager(prefix){
     const pm=one('#'+prefix+'-pm');
     if(!pm)return;
+    if(pm.options.length===1){
+      if(!pm.nextElementSibling?.classList.contains('pm-fixed'))pm.after(document.createElement('code'));
+      pm.nextElementSibling.textContent=pm.value;
+      pm.nextElementSibling.classList.add('pm-fixed');
+      pm.hidden=true;
+    }else if(pm.hidden&&pm.nextElementSibling?.classList.contains('pm-fixed')){
+      pm.nextElementSibling.remove();
+      pm.hidden=false;
+    }
     const fork=pm.value==='pm2'&&one('[name=exec_mode]',pm.form)?.value==='fork';
     for(const group of all('.'+prefix+'-pm-field')){
       const active=group.classList.contains(prefix+'-pm-'+pm.value)&&!(fork&&one('[name=workers]',group));

@@ -241,13 +241,19 @@ document.addEventListener('DOMContentLoaded', () => {
       return fmCwd;
     }
 
+    for(const button of fm.querySelectorAll('.fm-toolbar button[title]')){
+      button.setAttribute('aria-label',button.title);
+      button.removeAttribute('title');
+    }
     function fmShowOverlay(selector) {
       one(selector).style.display='flex';
+      if(selector!=='#fm-editor-overlay')document.dispatchEvent(new CustomEvent('platform-dialog',{detail:one(selector)}));
       if (typeof lucide !== 'undefined') lucide.createIcons();
     }
 
     function fmHideOverlay(selector) {
       one(selector).style.display='none';
+      document.dispatchEvent(new CustomEvent('platform-dialog-close',{detail:one(selector)}));
     }
 
     function fmShowModal(options) {
@@ -524,7 +530,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
           }
 
-      xhr.onload = function() {
+      xhr.onload = async function() {
         const data = xhr.response;
         if (xhr.status < 200 || xhr.status >= 300 || !data) return fmUploadFailed(item, data?.error);
         if (chunk && end < item.file.size && data && data.next === end) {
@@ -534,7 +540,8 @@ document.addEventListener('DOMContentLoaded', () => {
         item.offset = 0;
         if (data && data.conflict && !item.overwrite) {
           var dest = item.path.replace(/\/$/, '') + '/' + item.file.name;
-          if (window.confirm('Replace “' + dest + '”? The existing contents will be lost. Cancel to skip this file.')) {
+          const prompt='Replace “' + dest + '”? The existing contents will be lost. Cancel to skip this file.';
+          if (window.panel.ask ? await window.panel.ask(prompt,{title:'Replace file?',cta:'Replace'}) : window.confirm(prompt)) {
             item.overwrite = true;
             return fmUploadNext(index);
           }
@@ -556,7 +563,24 @@ document.addEventListener('DOMContentLoaded', () => {
     function fmUpdateLocationPath() {
       var fullPath = String(fmRootPath || '').replace(/\/$/, '');
       if (fmCwdPath && fmCwdPath !== '/') fullPath += fmCwdPath;
-      one('#fm-location-path').textContent = fullPath || '/';
+      const bar=one('#fm-location-path');
+      bar.title=fullPath;
+      bar.replaceChildren();
+      const segments=[fmRootPath,...fmCwdPath.split('/').filter(Boolean)];
+      segments.forEach((name,index)=>{
+        if(index)bar.append(' / ');
+        const part=document.createElement(index===segments.length-1?'span':'button');
+        part.textContent=name;
+        if(part.tagName==='BUTTON'){
+          part.type='button';
+          part.disabled=!fmRootHash&&index===0;
+          part.dataset.depth=index;
+          if(index===0)part.onclick=()=>fmOpen(fmRootHash);
+          else part.disabled=true;
+        }
+        bar.append(part);
+      });
+      bar.scrollLeft=bar.scrollWidth;
     }
 
     var treeRequest = 0;
@@ -588,6 +612,8 @@ document.addEventListener('DOMContentLoaded', () => {
             var onActiveBranch = remainingParts.length > 0 && entry.name === remainingParts[0];
             appendItem(entry, depth, onActiveBranch && remainingParts.length === 1);
             if (onActiveBranch) {
+              const crumb=one('#fm-location-path [data-depth="'+depth+'"]');
+              if(crumb){crumb.disabled=false;crumb.onclick=()=>fmOpen(entry.hash);}
               loadLevel(entry.hash, depth + 1, remainingParts.slice(1));
             }
           });
@@ -642,10 +668,10 @@ document.addEventListener('DOMContentLoaded', () => {
           '<div class="fm-file-perms">' + fmEscape(f.perms || '—') + '</div>' +
           '<div class="fm-file-date">' + fmFormatDate(f.ts) + '</div>' +
           '<div class="fm-file-actions">' +
-            ((!isDir && fmIsText(f.name, f.mime)) ? '<button class="fm-file-action fm-action-edit" title="Edit"><i data-lucide="pencil"></i></button>' : '') +
-            (!isDir ? '<button class="fm-file-action fm-action-download" title="Download"><i data-lucide="download"></i></button>' : '') +
-            '<button class="fm-file-action fm-action-rename" title="Rename"><i data-lucide="type"></i></button>' +
-            '<button class="fm-file-action fm-action-delete" title="Delete"><i data-lucide="trash-2"></i></button>' +
+            ((!isDir && fmIsText(f.name, f.mime)) ? '<button class="fm-file-action fm-action-edit" aria-label="Edit"><i data-lucide="pencil"></i></button>' : '') +
+            (!isDir ? '<button class="fm-file-action fm-action-download" aria-label="Download"><i data-lucide="download"></i></button>' : '') +
+            '<button class="fm-file-action fm-action-rename" aria-label="Rename"><i data-lucide="type"></i></button>' +
+            '<button class="fm-file-action fm-action-delete" aria-label="Delete"><i data-lucide="trash-2"></i></button>' +
           '</div>'
         );
         row.addEventListener('dblclick', function() {
@@ -981,9 +1007,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     one('#fm-editor-close').addEventListener('click', fmCloseEditor);
-    function fmCloseEditor() {
+    async function fmCloseEditor() {
       if (one('#fm-editor-save').disabled) return;
-      if (hasEdits() && !window.confirm('Discard your unsaved changes?')) return;
+      const prompt='Discard your unsaved changes?';
+      if (hasEdits() && !(window.panel.ask ? await window.panel.ask(prompt,{cta:'Discard changes'}) : window.confirm(prompt))) return;
       if (fmMonaco) { fmMonaco.dispose(); fmMonaco = null; }
       fmHideOverlay('#fm-editor-overlay');
       one('#fm-editor-body').replaceChildren();
@@ -999,8 +1026,12 @@ document.addEventListener('DOMContentLoaded', () => {
       if (e.target === this) fmCloseEditor();
     });
     document.addEventListener('keydown', function(e) {
-      if (e.key === 'Escape') {
-        if (one('#fm-editor-overlay').getClientRects().length) fmCloseEditor();
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.pm-dialog[role], dialog[open]')) {
+        if (one('#fm-editor-overlay').getClientRects().length) {
+          // Finish the Escape event before mounting the discard alert.
+          e.preventDefault();
+          setTimeout(fmCloseEditor,0);
+        }
         else if (one('#fm-modal').getClientRects().length) fmHideModal();
         else if (one('#fm-upload-modal').getClientRects().length) fmHideUploadModal();
       }

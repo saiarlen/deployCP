@@ -107,16 +107,16 @@ func cacheService(cache models.RedisConnection) models.ManagedService {
 }
 
 func (s *ServiceService) ListSystem(ctx context.Context) ([]ServiceEntry, error) {
-	out, err := s.systemInventory(ctx, true)
+	out, err := s.systemInventory(ctx, true, true)
 	sort.Slice(out, func(i, j int) bool {
 		return strings.ToLower(out[i].Record.Name) < strings.ToLower(out[j].Record.Name)
 	})
 	return out, err
 }
 
-// The dashboard only needs membership. Only untracked optional units need
-// a status lookup to decide whether they belong in the inventory.
-func (s *ServiceService) systemInventory(ctx context.Context, details bool) ([]ServiceEntry, error) {
+// Membership checks only probe optional units. The read-only health view
+// needs unit states, but only Settings needs dependency checks for changes.
+func (s *ServiceService) systemInventory(ctx context.Context, details, dependencies bool) ([]ServiceEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (s *ServiceService) systemInventory(ctx context.Context, details bool) ([]S
 		}
 		entry.State = serviceEntryState(status, entry.Installed)
 		entry.CanToggle = !s.cfg.App.Separated || s.cfg.Features.PlatformMode == "dryrun" || status.UnitFileState == "enabled" || status.UnitFileState == "disabled"
-		if details && s.cfg.App.Separated && entry.Installed && entry.Problem == "" {
+		if dependencies && s.cfg.App.Separated && entry.Installed && entry.Problem == "" {
 			entry.Protected, err = s.serviceDependency(strings.TrimSuffix(target, ".service"))
 			if err != nil {
 				entry.Protected = "dependencies could not be checked"

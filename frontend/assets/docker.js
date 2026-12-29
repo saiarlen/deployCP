@@ -6,6 +6,7 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
   const admin = setup || settings || root.dataset.role === 'admin';
   const url = site ? '/websites/' + root.dataset.id + '/docker' : '/settings/docker';
   let busy = false, reading = false, loaded = false, last = 0, logs = '', logging = false, dirty = false, queued = false;
+  let ready = !site;
   const node = (tag, text, cls) => {
     const el = document.createElement(tag);
     if (text != null) el.textContent = text;
@@ -19,6 +20,9 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
   }
   const fail = err => message(err.message, true);
   const request = window.panel.request;
+  const ask=(message,cta,expected)=>window.panel.ask
+    ? window.panel.ask(message,{cta,expected})
+    : expected ? prompt(message+' Type '+expected+' to continue.')===expected : confirm(message);
   const command = (label, action, service='', revision='') => {
     const b = node('button',label,'btn btn-ghost');
     Object.assign(b.dataset,{action,service,revision});
@@ -55,38 +59,31 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
       else fail(e);
     } finally { reading=false; }
   }
+  function stamp(id){
+    // Current IDs are decimal nanoseconds. Keep the original string for every action.
+    if(!/^\d{13}(\d{6})?$/.test(id))return '';
+    return new Date(Number(id.slice(0,13))).toLocaleString();
+  }
   function versions(sel, ids, active, op, exported) {
-    $(sel).replaceChildren(...(ids||[]).map(id => {
+    const target=$(sel),key=JSON.stringify([ids,active,exported]);
+    if(target.dataset.revisionsKey===key)return;
+    target.dataset.revisionsKey=key;
+    target.replaceChildren(...(ids||[]).map(id => {
       const line=node('div',null,'dc-row dc-bar');
-      line.append(node('span',(op==='restore'?'Backup ':'Release ')+id));
+      const label=node('span');
+      if(stamp(id))label.append(node('strong',stamp(id)));
+      label.append(node('small',(op==='restore'?'Backup ':'Release ')+id));
+      line.append(label);
       line.append(id===active ? node('strong','Active') : command(op==='restore'?'Restore':'Roll back',op,'',id));
       if(op==='restore' && id!==exported)line.append(command('Delete backup','forget','',id));
       return line;
     }));
   }
-  function row(r,active) {
-    const line=node('div',null,'dc-row');
-    const bar=node('div',null,'dc-bar');
-    bar.append(node('strong',r.Name),node('span',r.State+' · '+r.Health,'badge '+(r.State==='running'&&r.Health!=='unhealthy'?'badge-ok':'badge-neutral')));
-    if(r.Engine && active && r.State==='running' && root.dataset.tools?.split(' ').includes(r.Engine)){
-      const manage=node('a',r.Engine==='redis'?'Redis diagnostics':'Manage database','btn btn-primary');
-      manage.href=url+'/'+r.Engine+'/'+encodeURIComponent(r.Name)+'/'+active;
-      bar.append(manage);
-    }
-    if (root.dataset.role!=='user' && !r.Job) {
-      if(r.State==='running') {
-        bar.append(command('Restart','restart',r.Name),command('Stop','stop',r.Name));
-      } else bar.append(command('Start','start',r.Name));
-      if(admin) bar.append(command('Recreate','recreate',r.Name));
-    }
-    line.append(bar,node('small',[r.Image,r.Job?'Job':r.Required?'Required':'Optional',r.Restarts+' restarts',r.OOM?'Out of memory':'',r.Exit?'Exit '+r.Exit:'',r.Started?'Started '+new Date(r.Started).toLocaleString():''].filter(Boolean).join(' · ')));
-    line.append(node('small',[r.CPU?'CPU '+r.CPU:'',r.Memory?'RAM '+r.Memory:'',r.Network?'Network '+r.Network:'',r.IO?'Disk I/O '+r.IO:'',r.Pids?'PIDs '+r.Pids:'',r.Size?(Number(r.Size)/1048576).toFixed(2)+' MiB writable':''].filter(Boolean).join(' · ')));
-    return line;
-  }
   const relayBox=$('[data-relays]'), relayForm=$('[data-relay-form]');
+  const relayDialog=$('[data-relay-dialog]');
   let relayRows=[], relayActive='', relayVersion=0, portTimer, editing, checkingPort=Promise.resolve();
   function relayMessage(text,error=false){message(text,error,$('[data-relay-message]'));}
-  function portCheck(text,error=false){message(text,error,$('[data-port-check]'));}
+  function portCheck(text,error=false){message(text,error,relayForm.querySelector('[data-port-check]'));}
   function relayButton(text,click){
     const button=node('button',text,'btn btn-ghost');
     button.type='button';
@@ -94,6 +91,8 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     return button;
   }
   function closeRelay(){
+    if(relayDialog.open)relayDialog.close();
+    document.dispatchEvent(new CustomEvent('platform-dialog-close',{detail:relayDialog}));
     clearTimeout(portTimer);
     relayForm.hidden=true;
     relayForm.reset();
@@ -105,11 +104,12 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     const {local,sources}=relayForm.elements;
     const privateOnly=local.value==='on';
     sources.disabled=privateOnly;
-    $('[data-public-access]').hidden=privateOnly;
-    $('[data-local-help]').hidden=!privateOnly;
+    relayForm.querySelector('[data-public-access]').hidden=privateOnly;
+    relayForm.querySelector('[data-local-help]').hidden=!privateOnly;
   }
   function editRelay(service,existing){
-    closeRelay();
+    if(!ready||busy||editing)return;
+    relayMessage('');
     const ports=relayRows.find(r=>r.Name===service)?.TCPPorts||[];
     editing={service,existing,active:relayActive};
     $('[data-relay-title]').textContent=(existing?'Edit relay for ':'Add relay for ')+service;
@@ -124,7 +124,11 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     sources.value=existing?.Sources?.join('\n')||'';
     relayForm.querySelector('[type=submit]').textContent=existing?'Save changes':'Enable relay';
     relayForm.hidden=false;
-    (existing?(existing.Local?target:sources):target.value?port:target).focus();
+    document.dispatchEvent(new Event('platform-fields'));
+    const focus=existing?(existing.Local?target:sources):target.value?port:target;
+    relayDialog.setAttribute('aria-label',$('[data-relay-title]').textContent);
+    if(document.dispatchEvent(new CustomEvent('platform-dialog',{detail:relayDialog,cancelable:true})))relayDialog.showModal();
+    requestAnimationFrame(()=>focus.focus());
   }
   function relayPost(action,fields){
     const body=new URLSearchParams(fields);
@@ -139,24 +143,28 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
       relayMessage('Destination unchanged. SSH permissions were preserved.');
       return;
     }
-    if(action==='remove' && !confirm('Remove the relay on port '+fields.port+'? This closes connections, revokes associated SSH access and firewall rules and releases the port.'))return;
-    if(action==='disable' && !confirm('Close active connections and revoke associated SSH access and firewall rules? Port '+fields.port+' stays reserved.'))return;
-    if(action==='edit' && editing.existing.Enabled && !confirm(editing.existing.Local?'Changing this destination revokes its SSH permissions and closes affected sessions. Continue?':'Apply the new settings and reconnect the relay? Existing connections will close.'))return;
+    const edit=editing;
+    if(action==='remove' && !await ask('Remove the relay on port '+fields.port+'? This closes connections, revokes associated SSH access and firewall rules and releases the port.'))return;
+    if(action==='disable' && !await ask('Close active connections and revoke associated SSH access and firewall rules? Port '+fields.port+' stays reserved.'))return;
+    if(action==='edit' && editing.existing.Enabled && !await ask(editing.existing.Local?'Changing this destination revokes its SSH permissions and closes affected sessions. Continue?':'Apply the new settings and reconnect the relay? Existing connections will close.'))return;
+    if(!ready||busy||edit!==editing)return;
     clearTimeout(portTimer);
     busy=true;
     relayVersion++;
     last++;
-    relayBox.inert=true;
+    relayBox.inert=relayForm.inert=true;
     relayMessage('Applying relay settings…');
+    if(editing)portCheck('Applying relay settings…');
     try{
       await checkingPort;
       await relayPost(action,fields);
       closeRelay();
       relayMessage('Port '+fields.port+' · '+({add:'Relay enabled',edit:'Changes saved',enable:'Relay enabled',disable:'Disabled, port reserved',remove:'Relay removed'})[action]);
-    }catch(e){relayMessage(e.message,true);}
-    finally{busy=false;relayBox.inert=false;loadRelays();}
+    }catch(e){if(editing)portCheck(e.message,true);else relayMessage(e.message,true);}
+    finally{busy=false;relayBox.inert=relayForm.inert=false;loadRelays();}
   }
   if(relayBox){
+    relayDialog.addEventListener('close',()=>{if(editing)closeRelay()});
     $('[data-relay-cancel]').onclick=closeRelay;
     relayForm.elements.local.onchange=()=>{relayAccess();relayForm.elements.port.oninput();};
     relayForm.elements.port.oninput=()=>{
@@ -188,6 +196,7 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
       saveRelay(editing.existing?'edit':'add',fields);
     };
   }
+  let relayKey='';
   async function loadRelays(){
     if(!relayBox || busy)return;
     const version=++relayVersion;
@@ -203,6 +212,9 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
       relayBox.hidden=!services.length && !relays.length && !editing;
       $('[data-relay-count]').textContent=relays.length?relays.filter(r=>r.Status==='Active').length+' active · '+relays.length+' configured':'';
       const list=$('[data-relay-list]');
+      const key=JSON.stringify([relayActive,services.map(r=>[r.Name,r.State,r.TCPPorts]),relays]);
+      if(key===relayKey)return;
+      relayKey=key;
       list.replaceChildren();
       if(services.length){
         const table=node('table',null,'dc-ports');
@@ -235,6 +247,11 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
           else if(relayActive)actions.append(relayButton('Enable',()=>saveRelay('enable',{port:r.Port,revision:r.Revision,active:relayActive})));
         }
         actions.append(relayButton('Remove',()=>saveRelay('remove',{port:r.Port,revision:r.Revision})));
+        const endpoint=(r.Local?'127.0.0.1':location.hostname)+':'+r.Port;
+        const copy=relayButton('Copy address',()=>{});
+        copy.classList.add('platform-copy-action');
+        copy.dataset.copyValue=endpoint;
+        actions.append(copy);
         block.append(actions);
         list.append(block);
       }
@@ -242,6 +259,7 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     }catch(e){
       if(version!==relayVersion)return;
       relayBox.hidden=false;
+      relayKey='';
       $('[data-relay-count]').textContent='Unavailable';
       $('[data-relay-list]').replaceChildren(node('p',e.message));
     }
@@ -321,19 +339,63 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     directory.disabled=directory.parentElement.hidden=$('[data-discovery]').hidden=isImage;
     manual.disabled=manual.parentElement.hidden=isImage||directory.value!=='*';
     manual.required=!manual.disabled;
+    document.dispatchEvent(new Event('platform-fields'));
+  }
+  // Preserve drafts and keep the refresh control available while operations are paused.
+  function availability(stage,detail=''){
+    ready=!stage;
+    root.querySelectorAll('[data-action],[data-plan] [type=submit]').forEach(b=>b.disabled=!ready);
+    if(relayBox){
+      relayBox.inert=!ready;
+      relayForm.querySelector('[type=submit]').disabled=!ready;
+      if(editing)portCheck(stage?detail||stage:'',!!stage);
+    }
+    if(!stage)return;
+    root.snapshot={...root.snapshot,Stage:stage};
+    root.dispatchEvent(new Event('docker-status'));
+    const badge=document.querySelector('[data-docker-status]');
+    if(badge)badge.textContent=stage;
+    $('[data-release]').textContent=detail||stage;
   }
   function draw(s) {
-    if(s.Stage){$('[data-state]').textContent=s.Stage;return;}
-    $('[data-state]').textContent=s.Stage||s.Status;
+    if(s.Stage)return availability(s.Stage);
+    if(!s.Status)throw Error('No Docker status received. Refresh to retry.');
+    if(!ready)availability('');
+    const status=document.querySelector('[data-docker-status]');
+    if(root.snapshot?.Active!==s.Active&&$('[data-output]')){
+      logs=''; $('[data-output]').textContent='';
+    }
+    root.snapshot={Rows:s.Rows,Status:s.Status,Active:s.Active};
+    root.dispatchEvent(new Event('docker-status'));
+    if(status)status.textContent=s.Status;
     const interrupted=s.Status==='Interrupted';
     $('[data-release]').textContent=interrupted?'Check Backups and recovery before resuming.':s.Active?s.Primary+' · localhost '+(s.Port||'offline')+' → '+s.Target:'';
     root.querySelectorAll('[data-live]').forEach(el=>el.hidden=!s.Active||interrupted);
     const rows=s.Rows||[];
-    $('[data-rows]').replaceChildren(...rows.map(r=>row(r,interrupted?null:s.Active)));
+    const running=rows.filter(r=>r.State==='running'&&!r.Job).length;
+    const total=rows.filter(r=>!r.Job).length;
+    if($('[data-running]')){
+      $('[data-running]').textContent=running+' / '+total+' running';
+      $('[data-live] [data-action=start]').hidden=total>0&&running===total;
+    }
+    if(s.Active||interrupted)delete root.closest('.manage-panel').dataset.deployment;
+    if(admin&&!loaded&&!s.Active&&!interrupted){
+      const panel=root.closest('.manage-panel');
+      panel.dataset.deployment='empty';
+      panel.dispatchEvent(new Event('docker-setup'));
+    }
     if ($('[data-log]')) {
-      const sel=$('[data-log]'), prev=sel.value;
-      sel.replaceChildren(new Option('Deployment',''),...rows.map(r=>new Option(r.Name,r.Name)));
-      if(rows.some(r=>r.Name===prev))sel.value=prev;
+      const sel=$('[data-log]');
+      const prev=initialLog||sel.value;
+      initialLog='';
+      if(rows.length!==sel.options.length-1||rows.some((r,i)=>sel.options[i+1].value!==r.Name)){
+        sel.replaceChildren(new Option('Deployment',''),...rows.map(r=>new Option(r.Name,r.Name)));
+        if(rows.some(r=>r.Name===prev))sel.value=prev;
+        logs=''; $('[data-output]').textContent='';
+        document.dispatchEvent(new Event('platform-fields'));
+      }
+      logsReady=true;
+      if(logsVisible()&&!logs)tail();
     }
     if (!admin) {loaded=true;return;}
     relayActive=interrupted?'':s.Active||'';
@@ -344,7 +406,18 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     relayRows=interrupted?[]:rows;
     loadRelays();
     $('[data-config]').hidden=interrupted;
-    $('[data-action=resume]').hidden=!!s.Restoring;
+    $('[data-action=resume]').hidden=!!s.Restoring||(!interrupted&&!s.Active);
+    const resume=$('[data-action=resume]');
+    resume.textContent=interrupted?'Resume interrupted operation':'Reapply service state and routing';
+    $('[data-repair]').hidden=interrupted||!s.Active;
+    const home=interrupted?$('[data-backup-actions]'):$('[data-repair]');
+    if(resume.parentElement!==home)home.append(resume);
+    $('[data-deploy-title]').textContent=s.Active?'Active deployment':'Set up deployment';
+    const source=s.Options?.File==='image'?s.Options.Image:'htdocs/'+(s.Options?.Directory?s.Options.Directory+'/':'')+(s.Options?.File||s.File||'');
+    $('[data-active-release]').textContent=s.Active?[source,s.Primary,stamp(s.Active)].filter(Boolean).join(' · '):'Choose your source, validate a snapshot and review it before deploying.';
+    $('[data-revisions-title]').hidden=interrupted||!s.History?.length;
+    $('[data-routing]').textContent=s.Active?'Nginx → '+s.Primary+' · localhost '+(s.Port||'offline')+' → '+s.Target:'Deploy a service to view routing and available TCP ports.';
+    $('.dk-danger').hidden=interrupted;
     $('[data-action=remove]').hidden=interrupted||!s.Active;
     $('[data-action=purge]').hidden=interrupted||!!s.Active;
     if(s.Restoring){
@@ -365,6 +438,7 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
       }
       $('[data-config]').open=!s.Active&&!s.Pending;
       imageMode(); loaded=true;
+      document.dispatchEvent(new Event('platform-fields'));
     }
     $('[data-env]').textContent='Service overrides · '+((s.EnvKeys||[]).join(', ')||'none')+'   /   Compose variables · '+((s.VarKeys||[]).join(', ')||'none');
     $('[data-review]').hidden=!s.Pending||dirty||interrupted;
@@ -375,7 +449,8 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     versions('[data-revisions]',interrupted?[]:s.History,s.Active,'rollback');
     const backups=interrupted?(s.Backups||[]).filter(id=>id===s.Restoring||id===s.RestoreSafety):s.Backups;
     versions('[data-backups]',backups,null,'restore',s.Exported);
-    if(interrupted)root.querySelectorAll('[data-action=forget]').forEach(b=>b.hidden=true);
+    if(!backups?.length)$('[data-backups]').textContent=interrupted?'':'No application backups yet.';
+    root.querySelectorAll('[data-action=forget]').forEach(b=>b.hidden=interrupted);
   }
   async function refresh(view='status') {
     if (busy) return;
@@ -385,64 +460,65 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     try {
       const s=await request(url+'?view='+view);
       if(stamp===last)draw(s);
-    }catch(e){if(stamp===last){$('[data-state]').textContent='Unavailable';fail(e);relayActive='';relayRows=[];loadRelays();}}
+    }catch(e){
+      if(stamp===last)availability('Unavailable',e.message+' Refresh to check the current state.');
+    }
     finally{reading=false;if(queued){queued=false;refresh();}}
   }
-  async function history() {
-    const data=(await request(url+'?view=history')).reverse().filter(m=>m.Available);
-    const el=$('[data-history]');
-    el.textContent=data.length?'Samples from '+new Date(data[0].At).toLocaleString()+' to '+new Date(data.at(-1).At).toLocaleString():'Waiting for a running container sample.';
-    for (const key of ['CPU','Memory']) {
-      if(!data.length)break;
-      const vals=data.map(m=>m[key]), max=Math.max(...vals), unit=key==='CPU'?'%':' MiB';
-      const canvas=node('canvas');canvas.width=960;canvas.height=120;
-      const ctx=canvas.getContext('2d');ctx.fillStyle=getComputedStyle(el).getPropertyValue('--primary');
-      vals.forEach((v,i)=>ctx.fillRect(960*i/vals.length,120,Math.ceil(960/vals.length),-Math.max(1,118*v/(max||1))));
-      el.append(node('p',key+' · '+vals.at(-1).toFixed(1)+unit+' now · peak '+max.toFixed(1)+unit),canvas);
-    }
-  }
+  let initialLog=location.hash==='#docker-logs'?new URLSearchParams(location.search).get('service'):'';
+  let logsReady=false;
+  function logsVisible(){return logsReady&&panel?.dataset.destination==='docker-logs'&&$('[data-logbox]')?.getClientRects().length>0;}
   function filter(){
     const q=$('[data-filter]').value.toLowerCase(), pre=$('[data-output]');
-    pre.textContent=logs.split('\n').filter(l=>l.toLowerCase().includes(q)).join('\n')||'No matching lines';
-    if($('[data-follow]').checked)pre.scrollTop=pre.scrollHeight;
+    const follow=$('[data-follow]').checked&&pre.scrollHeight-pre.scrollTop-pre.clientHeight<24;
+    const y=pre.scrollTop;
+    pre.textContent=logs.split('\n').filter(l=>l.toLowerCase().includes(q)).join('\n')||(logs?'No matching lines':'No log lines yet.');
+    pre.scrollTop=follow?pre.scrollHeight:y;
   }
   async function tail(){
-    if(logging||!$('[data-logbox]')?.open)return;
-    const name=$('[data-log]').value, lines=$('[data-lines]').value;
+    if(logging||!logsVisible())return;
+    const name=$('[data-log]').value, lines=$('[data-lines]').value,release=root.snapshot?.Active;
     logging=true;
     try{
       const s=await request(url+'?view=logs&service='+encodeURIComponent(name)+'&lines='+lines);
-      if(name===$('[data-log]').value && lines===$('[data-lines]').value && !s.Stage){logs=s.Logs||'';filter();}
+      if(name===$('[data-log]').value && lines===$('[data-lines]').value && !s.Stage&&release===root.snapshot?.Active){logs=s.Logs||'';filter();}
     }catch(e){fail(e);}
-    finally{logging=false;if(name!==$('[data-log]').value||lines!==$('[data-lines]').value)tail();}
+    finally{logging=false;if(name!==$('[data-log]').value||lines!==$('[data-lines]').value||release!==root.snapshot?.Active)tail();}
   }
   async function run(action,fields) {
-    if(busy)return;
+    if(busy||!ready)return;
+    const active=root.snapshot?.Active;
     const data=new URLSearchParams(fields);
     data.set('action',action);data.set('_csrf',root.dataset.token);
     const headers={Accept:'application/json'};
     if(settings && action!=='install'){
       const ids=Array.from(root.querySelectorAll('input:checked'),el=>el.value);
       if(!ids.length)return message('Select at least one application.',true);
-      if(!confirm(action+' all services in '+ids.length+' selected applications?'))return;
+      if(!await ask(action+' all services in '+ids.length+' selected applications?'))return;
       data.set('ids',ids.join(','));data.set('confirm','BULK');
     } else if (['purge','remove','restore','install','forget'].includes(action)) {
       const word=action.toUpperCase();
       const why={forget:'Permanently delete backup '+data.get('revision')+'.',purge:'Permanently delete project volumes and backups.',remove:'Remove project containers, networks, TCP relays and their firewall rules.',restore:'Replace application data from backup '+data.get('revision')+'.',install:'Set up a dedicated rootless engine. DeployCP may add Docker’s signed repository and install Docker CE, Compose and Buildx.'};
-      if(prompt(why[action]+' Type '+word+' to continue.')!==word)return;
+      if(!await ask(why[action],word,word))return;
       data.set('confirm',word);
     } else if(!['validate','pull','start'].includes(action)) {
-      if(!confirm(action+' '+(data.get('service')||'the application')+'? This can interrupt traffic. Rollback leaves volume data unchanged.'))return;
+      const impact={backup:'Services stop briefly while named volumes are copied.',rollback:'Roll back to release '+data.get('revision')+'? Volume data will not change.',resume:'Reapply the saved service state and routing. This may interrupt traffic.',deploy:'Deploy the validated snapshot? Traffic may be interrupted.'};
+      const verb=action[0].toUpperCase()+action.slice(1);
+      if(!await ask(impact[action]||verb+' '+(data.get('service')||'all services')+'? This may interrupt traffic.',verb))return;
     }
+    if(busy||!ready)return;
+    if(site&&active!==root.snapshot?.Active)return message('The deployment changed. Review it before retrying.',true);
     if(admin && ['install','deploy','rebuild','redeploy','pull','backup','restore','rollback','resume','recreate'].includes(action))headers.Prefer='respond-async';
     clearTimeout(portTimer);
     busy=true;last++;
     let complete=false;
     if(setup){
-      root.setAttribute('aria-busy','true');
+      root.closest('form').querySelector('#sa-tiles').disabled=true;
       root.closest('form').querySelector('[type=submit]').disabled=true;
     }
     if(plan)plan.inert=true;
+    root.setAttribute('aria-busy','true');
+    root.dispatchEvent(new Event('docker-busy'));
     const validation=action==='validate' ? $('[data-validation]') : null;
     if(validation){
       dirty=true;
@@ -451,7 +527,8 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
       message('');
       message('Validating snapshot…',false,validation);
     }else message('Working on '+action+'…');
-    root.querySelectorAll('button').forEach(b=>b.disabled=true);
+    const buttons=Array.from(root.querySelectorAll('button:enabled:not([role=switch],[role=combobox],[role=tab])'));
+    buttons.forEach(b=>b.disabled=true);
     try{
       await checkingPort;
       const result=await request(url,{method:'POST',body:data,headers});
@@ -482,21 +559,27 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
         message('',false,$('[data-validation]'));
       }
       complete=true;
-      message('Completed · '+action);
+      const done={validate:'Snapshot validated. Review the services before deploying.',deploy:'Snapshot deployed.',backup:'Application backup created.',rollback:'Release restored. Volume data is unchanged.',resume:'Service state and routing reapplied.'};
+      message(site?(done[action]||action[0].toUpperCase()+action.slice(1)+' completed.'):'Completed · '+action);
     }catch(err){
-      if(admin && action==='stop' && err.message.includes('required by') && confirm(err.message+' Override and stop this dependency?')){
+      if(admin && action==='stop' && data.get('service') && err.status===422 && err.message.includes('required by') && await ask(err.message+' Override and stop this dependency?','Override and stop')){
         data.set('override','yes');
         try{await request(url,{method:'POST',body:data,headers});message('Dependency stopped.');}catch(e){fail(e);}
       }else if(validation)message(err.message,true,validation);
       else fail(err);
     }finally{
       busy=false;if(plan)plan.inert=false;
-      root.querySelectorAll('button').forEach(b=>b.disabled=false);
+      root.removeAttribute('aria-busy');
+      root.dispatchEvent(new Event('docker-busy'));
+      buttons.forEach(b=>b.disabled=false);
       if(setup){
-        root.removeAttribute('aria-busy');
+        root.closest('form').querySelector('#sa-tiles').disabled=false;
         root.closest('form').querySelector('[type=submit]').disabled=false;
       }
-      if(site)refresh();
+      if(site){
+        availability('Refreshing');
+        refresh();
+      }
       else if(action==='install'){if(complete)engine();}
       else overview().catch(fail);
     }
@@ -508,7 +591,7 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
   if (!site) {
     $('[data-engine]')?.addEventListener('click',engine);
     if(setup){
-      document.querySelector('.sa-tile[data-kind=docker]')?.addEventListener('click',engine);
+      document.querySelector('.sa-tile[data-kind=docker]')?.addEventListener('change',engine);
     }else{
       overview().catch(fail);
       if(settings && root.closest('.settings-panel-active'))engine();
@@ -520,6 +603,8 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     plan.elements.Vars.value='';
   });
   plan?.addEventListener('input',e=>{
+    // Reka's search text is temporary. Only submitted options and the manual path change the snapshot.
+    if(!e.target.name&&e.target!==manual)return;
     dirty=true;
     if(folders.has(directory.value))autoDirectory=false;
     edited.add(e.target.name);
@@ -538,7 +623,10 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
       imageMode();
       sourceHint();
     };
-    manual.oninput=projectDefaults;
+    manual.oninput=()=>{
+      projectDefaults();
+      document.dispatchEvent(new Event('platform-fields'));
+    };
     plan.elements.File.onchange=()=>{
       imageMode();
       if(!directory.disabled){
@@ -553,12 +641,36 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
       run('validate',data);
     });
   }
+  root.addEventListener('docker-action',e=>{
+    const {action,service}=e.detail;
+    if(['start','stop','restart','recreate'].includes(action)&&service)run(action,{service});
+  });
   $('[data-refresh]').onclick=()=>refresh();
   if($('[data-storage]'))$('[data-storage]').onclick=()=>refresh('storage');
-  $('[data-history]').parentElement.ontoggle=e=>{if(e.target.open)history().catch(fail);};
   if($('[data-logbox]')){
-    $('[data-logbox]').ontoggle=tail;
-    $('[data-log]').onchange=$('[data-lines]').onchange=()=>{logs='';filter();tail();};
+    document.addEventListener('platform-section',()=>requestAnimationFrame(()=>{if(logsVisible())tail()}));
+    document.addEventListener('docker-logs',event=>{
+      const sel=$('[data-log]');
+      sel.value=event.detail;
+      sel.dispatchEvent(new Event('change'));
+      document.dispatchEvent(new CustomEvent('platform-navigate',{detail:'docker-logs'}));
+    });
+    $('[data-follow]').onchange=()=>{if($('[data-follow]').checked){const pre=$('[data-output]');pre.scrollTop=pre.scrollHeight;tail();}};
+    $('[data-copy-log]').onclick=async()=>{
+      try{
+        const text=logs.split('\n').filter(line=>line.toLowerCase().includes($('[data-filter]').value.toLowerCase())).join('\n');
+        if(!text)return message('No matching lines to copy.');
+        await navigator.clipboard.writeText(text);
+        message('Log copied.');
+      }catch{message('Select the log and copy it manually.',true);}
+    };
+    $('[data-log]').onchange=$('[data-lines]').onchange=()=>{
+      logs='';filter();tail();
+      const address=new URL(location.href);
+      if($('[data-log]').value)address.searchParams.set('service',$('[data-log]').value);
+      else address.searchParams.delete('service');
+      history.replaceState(history.state,'',address);
+    };
     $('[data-filter]').oninput=filter;
     $('[data-download]').onclick=()=>{
       const a=node('a');a.href=URL.createObjectURL(new Blob([logs],{type:'text/plain'}));a.download='docker.log';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);

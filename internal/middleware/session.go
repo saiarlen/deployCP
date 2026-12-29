@@ -19,6 +19,7 @@ const (
 	SessionKeyUserID    = "user_id"
 	SessionKeyCSRFToken = "csrf_token"
 	SessionKeyFlash     = "flash"
+	SessionKeyChallenge = "login_challenge"
 )
 
 type SessionManager struct {
@@ -50,6 +51,7 @@ func (m *SessionManager) SetUserID(c *fiber.Ctx, userID uint) error {
 	}
 	sess.Delete("issued_credential")
 	sess.Delete(SessionKeyFlash)
+	sess.Delete(SessionKeyChallenge)
 	sess.Set(SessionKeyUserID, fmt.Sprintf("%d", userID))
 	if m.Registry == nil {
 		return sess.Save()

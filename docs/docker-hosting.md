@@ -25,9 +25,9 @@ If the panel installer itself was interrupted, use its normal `--resume` procedu
 
 ## Deploy a project
 
-Choose **Platforms → Deploy New Platform → Docker**. Create a domain and site account. Upload source to `htdocs` through File Manager or Git, or use a public image. Source uploads do not activate a release. Configure DNS and certificates using the existing domain and SSL controls.
+Choose **Docker → New Docker app** or **Platforms → New platform → Docker**. Create a domain and site account. Upload source to `htdocs` through File Manager or Git, or use a public image. Source uploads do not activate a release. Configure DNS and certificates using the existing domain and SSL controls.
 
-Open **Docker → Source and configuration**. Use **Project directory** to choose the folder containing the configuration file. Existing deployments keep their saved directory. Projects from earlier versions use `htdocs/`. A new site selects a single detected folder automatically. When several folders match, choose one explicitly, even if one is `htdocs/`. Use **Rescan folders** after uploading files.
+Open **Docker → Deployment → Source and configuration**. Use **Project directory** to choose the folder containing the configuration file. Existing deployments keep their saved directory. Projects from earlier versions use `htdocs/`. A new site selects a single detected folder automatically. When several folders match, choose one explicitly, even if one is `htdocs/`. Use **Rescan folders** after uploading files.
 
 For example, if you uploaded `htdocs/apps/shop/compose.yaml`, select **htdocs/apps/shop** and leave **Source** on **Auto-detect**. A build path of `./api` then uses `htdocs/apps/shop/api/Dockerfile`. Only the selected folder is included in the Docker snapshot. Keep build contexts inside it. Rebuild and recovery use the saved snapshot.
 
@@ -110,13 +110,13 @@ Access requires website permission and the corresponding database tool policy in
 
 ## Docker TCP relays
 
-An administrator can open **Docker → Containers → TCP relays** on a managed Linux host. The service table lists TCP ports from the active Compose release and the container image. Services stay private until an administrator enables a relay. Keep secondary host port mappings out of Compose.
+An administrator can open **Docker → Networking → TCP relays** on a managed Linux host. The service table lists TCP ports from the active Compose release and the container image. Services stay private until an administrator enables a relay. Keep secondary host port mappings out of Compose.
 
 ### Localhost only with SSH
 
 1. Choose **Add relay** for a running service. For MySQL, choose `db`, use container port `3306` and set **Server port** to an unused port such as `13306`.
 2. Keep **Access → Localhost only** and select **Enable relay**. Check **Settings → Port Info** for `127.0.0.1:13306`. This mode creates no firewall rule. Keep the port closed on the provider firewall.
-3. Go to the same platform’s **SSH/FTP → SSH Users**. Expand **TCP forwarding** for the intended user, check **Allow local TCP forwarding**, select the Docker destination and save. Reconnect using a new SSH session.
+3. Go to the same platform’s **SSH & FTP → SSH users**. Expand **TCP forwarding** for the intended user, check **Allow local TCP forwarding**, select the Docker destination and save. Reconnect using a new SSH session.
 4. Expand **TCP forwarding** again and select **Copy tunnel**. Run the command on the client machine. The example below uses SSH port `7722` and a different client port `13307` in case `13306` is busy there. Replace the username, server and SSH port with your own values.
 
 ```sh
@@ -155,10 +155,20 @@ A suspended relay retries after a service restart or recreation. During automati
 
 Before production rollout, test an allowed client with a real query such as `SELECT 1` and check that an unlisted client cannot connect. Repeat after recreating the service and after a host reboot. Confirm that disabling closes a live session, that a stopped runtime still blocks its assigned port, and that unrelated firewall rules remain unchanged.
 
+## Docker workspace
+
+Open **Docker** in the sidebar. **Applications** lists the projects your account can access. The site check, TLS certificate and Docker status are separate. Totals exclude samples older than three minutes. Missing CPU or memory measurements display a dash. Use **Refresh Docker** to check the latest recorded samples.
+
+**Containers** loads live service information for up to eight projects per page. Expand a service for uptime, I/O and process details. Open its action menu to view its logs or manage its state. Use **Resources** to choose an application and view its last hour, six hours or day of CPU and memory samples.
+
+Select an application to manage it. The **Deployment**, **Networking** and **Recovery** tabs are available to administrators. **Logs** shows deployment output or one service at a time. **Copy** respects the current filter. **Download** saves the complete requested tail. Follow pauses scrolling when you scroll up. Return to the bottom to follow again. **Website logs** is separate.
+
+When a restore is interrupted, **Recovery** shows the eligible backups. After a routing or firewall cleanup failure, use **Repair routing** only after correcting the cause. Reapplying the saved state can restart services.
+
 ## Operate and monitor
 
 * Administrators manage deployment, recovery, logs and removal. Site managers can view logs and start, stop or restart services. Assigned users can view scoped status and history.
-* **Start all**, **Stop all** and **Restart all** apply to the current project. Restart skips intentionally stopped services and completed jobs. Stopping a dependency warns about active dependents and requires a separate admin override. In Settings, select up to 50 managed projects for a bulk action. Unregistered workloads stay outside these actions.
+* **Start all**, **Stop all** and **Restart all** apply to the current project. Restart skips intentionally stopped services and completed jobs. Stopping a dependency warns about active dependents and requires a separate admin override. In **Docker → Applications** or **Settings → Services**, administrators can select up to 50 managed projects for a bulk action. Unregistered workloads stay outside these actions.
 * **Pull images** refreshes the cache. **Rebuild** uses the active release’s frozen source with current cached images and preserves a separately validated snapshot. **Redeploy** reuses the pinned release. Use a new snapshot for changed source. Rollback selects a previous pinned deployment and keeps existing volume data. Retention covers the three most recent deployments. Schema changes need their own recovery plan.
 * **Running** indicates incomplete health coverage. **Healthy** requires configured checks for the required services. A missing or unhealthy required service blocks routing. A failed optional service degrades the project. Completed jobs must exit successfully. Intentional stops suppress primary-service recovery. Maintenance controls public traffic separately.
 * The controller checks projects on a 15-second scheduler with the configured minimum interval. The startup grace and consecutive failure and success counts govern alerts. Optional recovery restarts only a running stateless HTTP service, at most once per 15 minutes, with the required dependencies available. Keep it off for stateful applications.
@@ -167,13 +177,13 @@ Before production rollout, test an allowed client with a real query such as `SEL
 
 ## Back up and recover
 
-**Docker → Backups and recovery** saves the approved source, release configuration, pinned images and named volumes. Named-volume copies require the BusyBox 1.37.0 helper image and stop writers for a cold backup. Schedule downtime and pause external writes. Writable container layers and external databases are excluded. For important databases also keep tested application-native dumps. Website file backups cover the editable source tree separately.
+**Docker → Recovery → Backups and recovery** saves the approved source, release configuration, pinned images and named volumes. Named-volume copies require the BusyBox 1.37.0 helper image and stop writers for a cold backup. Schedule downtime and pause external writes. Writable container layers and external databases are excluded. For important databases also keep tested application-native dumps. Website file backups cover the editable source tree separately.
 
 Restore verifies the backup and stages a clean source copy before stopping the application. It preserves the service stops recorded at backup time. Restoring or reactivating a committed release skips one-time migration jobs. It takes a safety copy for an active release and replaces the selected volume data. If restore is interrupted, retry the original backup or its safety copy. Only those recovery choices are available until the restore completes. **Resume** is for interrupted deployments and routing repairs. If containers were removed while volumes remain, roll back to a retained release before restoring so a safety copy is possible. Delete older backups deliberately when reaching the manual backup limit.
 
 Server backups with `BACKUP_INCLUDE_SITE_CONTENT=true` run the configured pre-backup hook before any snapshots and produce a cold export for each active project. A missing export for an active registered Docker proxy prevents the server archive from being published. Use the offline archive checker to verify the volume inventory before recovery. Restore checks the complete project manifest before replacing data. Only the latest automatic export is retained locally. Protect the entire server archive with encryption and restrict access. Project keys, source, image layers and data are sensitive.
 
-For recovery on a fresh replacement server, keep external traffic paused. Restore the matching DeployCP database, verified site identities, site registry and vhost files using the [recovery runbook](upgrade-recovery.md). Enable the dedicated engine. For each previously active project, stage the matching `/var/lib/deploycp-docker/projects/dcp-ID` privately. In an empty project directory restore its `key`, its exported `backups/ID` directory identified by `Exported` in `recovery.json`, and a copy of `recovery.json` named `state.json`. Preserve the numeric platform ID. Set ownership to the dedicated engine account and restrict access to that account. Leave live routing and lock files behind. Select that export in **Docker → Backups and recovery → Restore**. Verify data, health, Nginx, certificates and restart behavior before cutover.
+For recovery on a fresh replacement server, keep external traffic paused. Restore the matching DeployCP database, verified site identities, site registry and vhost files using the [recovery runbook](upgrade-recovery.md). Enable the dedicated engine. For each previously active project, stage the matching `/var/lib/deploycp-docker/projects/dcp-ID` privately. In an empty project directory restore its `key`, its exported `backups/ID` directory identified by `Exported` in `recovery.json`, and a copy of `recovery.json` named `state.json`. Preserve the numeric platform ID. Set ownership to the dedicated engine account and restrict access to that account. Leave live routing and lock files behind. Select that export in **Docker → Recovery → Backups and recovery → Restore**. Verify data, health, Nginx, certificates and restart behavior before cutover.
 
 To retire a project, take an independent backup, remove the containers, then explicitly purge project data. Purge deletes named volumes, local backups and deployment files. Website retirement remains separate. Shared images and build cache are never globally pruned.
 

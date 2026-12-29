@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,7 @@ import (
 )
 
 type settingsEventView struct {
+	Stamp    int64
 	Time     string
 	Username string
 	Event    string
@@ -41,6 +43,7 @@ type settingsUserView struct {
 	Role        string
 	IsActive    bool
 	IsProtected bool
+	FilterActor bool
 	PlatformIDs []uint
 	PlatformCSV string
 }
@@ -83,6 +86,7 @@ type runtimeCard struct {
 	Kind, Name     string
 	Default        services.RuntimeDefaultStatus
 	Catalog        services.RuntimeCatalog
+	Assigned       map[string]int
 	DefaultChoices []string
 	Ready          int
 	Older          map[string]bool
@@ -201,16 +205,38 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 			Role:        role,
 			IsActive:    u.IsActive,
 			IsProtected: h.isProtectedUsername(u.Username),
+			FilterActor: c.Query("actor") == strconv.FormatUint(uint64(u.ID), 10),
 			PlatformIDs: ids,
 			PlatformCSV: strings.Join(csvParts, ","),
 		})
 	}
 
-	platformOptions := h.platformOptions()
+	filter := repositories.AuditFilter{Event: strings.TrimSpace(c.Query("event")), Actor: c.Query("actor")}
+	params := url.Values{}
+	if filter.Event != "" {
+		params.Set("event", filter.Event)
+	}
+	if filter.Actor != "" {
+		params.Set("actor", filter.Actor)
+	}
+	if date, err := time.ParseInLocation("2006-01-02", c.Query("date"), utils.PanelLocation()); err == nil {
+		filter.Start = date
+		filter.End = date.AddDate(0, 0, 1)
+		params.Set("date", c.Query("date"))
+	}
+	suffix := ""
+	if len(params) > 0 {
+		suffix = "&" + params.Encode()
+	}
 
 	eventsPage := parsePositiveInt(c.Query("events_page"), 1)
 	const eventsPerPage = 25
-	events, eventsTotal := h.eventsForView(users, eventsPage, eventsPerPage)
+	var events []settingsEventView
+	var eventsTotal int64
+	var eventsErr error
+	if activeTab == "events" {
+		events, eventsTotal, eventsErr = h.eventsForView(users, eventsPage, eventsPerPage, filter)
+	}
 	eventsPages := 0
 	if eventsTotal > 0 {
 		eventsPages = int((eventsTotal + int64(eventsPerPage) - 1) / int64(eventsPerPage))
@@ -218,9 +244,9 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	if eventsPages == 0 {
 		eventsPages = 1
 	}
-	if eventsPage > eventsPages {
+	if activeTab == "events" && eventsPage > eventsPages {
 		eventsPage = eventsPages
-		events, eventsTotal = h.eventsForView(users, eventsPage, eventsPerPage)
+		events, eventsTotal, eventsErr = h.eventsForView(users, eventsPage, eventsPerPage, filter)
 	}
 	eventsStart := 0
 	eventsEnd := 0
@@ -313,6 +339,7 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	if activeTab == "services" {
 		runtimeCards = h.runtimeCards()
 	}
+	platformOptions := h.platformOptions(runtimeCards)
 	portInfo := services.PortInfoView{}
 	if activeTab == "ports" && h.portInfoService != nil {
 		portInfo = h.portInfoService.View(c.Context(), c.Query("port"))
@@ -352,6 +379,10 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		"Users":                    userRows,
 		"PlatformOptions":          platformOptions,
 		"Events":                   events,
+		"EventsUnavailable":        eventsErr != nil,
+		"EventFilter":              filter,
+		"EventDate":                params.Get("date"),
+		"EventSuffix":              suffix,
 		"EventsPage":               eventsPage,
 		"EventsPages":              eventsPages,
 		"EventsTotal":              eventsTotal,
@@ -382,7 +413,6 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		"PanelRateLimitEnabled":    panelRateLimitEnabled,
 		"PanelRateLimitPerMinute":  panelRateLimitPerMinute,
 		"RuntimeCards":             runtimeCards,
-		"HostManaged":              h.base.Config.App.Separated,
 		"ServiceActions":           h.base.Config.Features.EnableServiceManage,
 		"GoVersions":               h.service.SiteRuntimeVersions("go"),
 		"NodeVersions":             h.service.SiteRuntimeVersions("node"),
@@ -1182,21 +1212,16 @@ func normalizedImportedFirewallName(rule models.PanelFirewallRule) string {
 	return fmt.Sprintf("%s-%s-%s", port, protocol, source)
 }
 
-func (h *SettingsHandler) eventsForView(users []models.User, page, perPage int) ([]settingsEventView, int64) {
+func (h *SettingsHandler) eventsForView(users []models.User, page, perPage int, filter repositories.AuditFilter) ([]settingsEventView, int64, error) {
 	if page < 1 {
 		page = 1
 	}
 	if perPage < 1 {
 		perPage = 25
 	}
-	total, err := h.auditRepo.Count()
+	items, total, err := h.auditRepo.FilterPage(filter, perPage, (page-1)*perPage)
 	if err != nil {
-		return []settingsEventView{}, 0
-	}
-	offset := (page - 1) * perPage
-	items, err := h.auditRepo.ListPage(perPage, offset)
-	if err != nil {
-		return []settingsEventView{}, total
+		return nil, total, err
 	}
 	usernameByID := make(map[uint]string, len(users))
 	for _, u := range users {
@@ -1221,13 +1246,14 @@ func (h *SettingsHandler) eventsForView(users []models.User, page, perPage int) 
 			eventText = strings.TrimSpace(item.Resource + " " + item.ResourceID)
 		}
 		out = append(out, settingsEventView{
+			Stamp:    item.CreatedAt.Unix(),
 			Time:     item.CreatedAt.In(utils.PanelLocation()).Format("2006-01-02 15:04:05"),
 			Username: username,
 			Event:    eventText,
 			Details:  prettyEventDetails(item),
 		})
 	}
-	return out, total
+	return out, total, nil
 }
 
 func (h *SettingsHandler) userPlatformAccessMap(users []models.User) map[uint][]uint {
@@ -1259,7 +1285,7 @@ func (h *SettingsHandler) userPlatformAccessMap(users []models.User) map[uint][]
 	return out
 }
 
-func (h *SettingsHandler) platformOptions() []settingsPlatformOption {
+func (h *SettingsHandler) platformOptions(cards []runtimeCard) []settingsPlatformOption {
 	options := []settingsPlatformOption{}
 	if h.websiteService == nil || h.appService == nil {
 		return options
@@ -1271,6 +1297,31 @@ func (h *SettingsHandler) platformOptions() []settingsPlatformOption {
 	apps, aErr := h.appService.List()
 	if aErr != nil {
 		return options
+	}
+
+	// Reuse the lists already loaded for user assignments. Removal still checks
+	// defaults, shell fallbacks and the privileged registry independently.
+	for i, card := range cards {
+		counts := make(map[string]int)
+		for _, entry := range card.Catalog.Entries {
+			ids := map[uint]bool{}
+			for _, site := range websites {
+				if siteUsesVersion(site, card.Kind, entry.Version) {
+					ids[site.ID] = true
+				}
+			}
+			for _, app := range apps {
+				if strings.EqualFold(app.Runtime, card.Kind) && strings.EqualFold(strings.TrimSpace(envVarValue(app.EnvVars, "RUNTIME_VERSION")), entry.Version) {
+					if app.WebsiteID != nil && *app.WebsiteID != 0 {
+						ids[*app.WebsiteID] = true
+					} else {
+						counts[entry.Version]++
+					}
+				}
+			}
+			counts[entry.Version] += len(ids)
+		}
+		cards[i].Assigned = counts
 	}
 
 	linkedWebsiteIDs := make(map[uint]struct{}, len(apps))

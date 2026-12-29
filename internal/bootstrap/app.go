@@ -199,6 +199,8 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 	siteUserService := services.NewSiteUserService(cfg, repos.SiteUsers, platformAdapter, auditService)
 	serviceService := services.NewServiceService(cfg, repos.Services, repos.Settings, platformAdapter, auditService, packageService)
 	dashboardService := services.NewDashboardService(repos, serviceService)
+	dashboardService.Firewall = firewallService
+	dashboardService.WebsiteService = websiteService
 
 	settingsService := services.NewSettingsService(cfg, repos.Settings, repos.UserPrefs, auditService)
 	if cfg.App.Separated {
@@ -369,6 +371,7 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 		}
 		return c.Next()
 	})
+	app.Use("/login", middleware.SerializeLogin(cfg.Security.SessionCookieName))
 	if cfg.Security.CSRFEnabled {
 		sm := sessionManager
 		app.Use(csrf.New(csrf.Config{
@@ -396,7 +399,7 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 					n := feedback.Failure("SESSION_EXPIRED", "Your security token expired or is invalid.", "Reload this page and submit again.")
 					return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": n.Title, "notice": n})
 				}
-				if c.Path() == "/login" && c.Method() == fiber.MethodPost {
+				if (c.Path() == "/login" || c.Path() == "/login/verify") && c.Method() == fiber.MethodPost {
 					sm.SetFlash(c, "Your session expired or the security check failed. Please sign in again.")
 					return c.Redirect("/login")
 				}
@@ -836,6 +839,8 @@ func (a *Application) registerRoutes() {
 	app.Get("/login", a.AuthHandler.LoginPage)
 	app.Get("/login/captcha", a.AuthHandler.LoginCaptcha)
 	app.Post("/login", middleware.LoginRateLimit(a.Config.Security.LoginRateLimitPerMin), middleware.AccountRateLimit(a.Config.Security.LoginRateLimitPerMin), a.AuthHandler.Login)
+	app.Get("/login/verify", a.AuthHandler.PendingLogin, a.AuthHandler.LoginPage)
+	app.Post("/login/verify", middleware.LoginRateLimit(a.Config.Security.LoginRateLimitPerMin), a.AuthHandler.PendingLogin, middleware.AccountRateLimit(a.Config.Security.LoginRateLimitPerMin), a.AuthHandler.VerifyLogin)
 	app.Post("/logout", a.AuthHandler.Logout)
 	app.Post("/theme", a.AuthHandler.ThemeSwitch)
 
@@ -855,6 +860,8 @@ func (a *Application) registerRoutes() {
 	dbGate := handlers.RequireDockerDatabase(a.SettingsService, a.Sessions)
 	secured.Get(dockerDB, dbGate, a.WebsiteHandler.DockerDatabase)
 	secured.Post(dockerDB, dbGate, a.WebsiteHandler.DockerDatabase)
+	secured.Get("/dashboard/health", adminOnly, a.DashboardHandler.Health)
+	secured.Get("/dashboard/platforms", a.DashboardHandler.Platforms)
 	secured.Get("/dashboard/live", a.DashboardHandler.Live)
 	secured.Get("/dashboard/stream", a.DashboardHandler.Stream)
 	secured.Get("/platforms/directory", a.AppHandler.Directory)
@@ -866,7 +873,7 @@ func (a *Application) registerRoutes() {
 	secured.Post("/profile/factor/:action", middleware.LoginRateLimit(10), a.AuthHandler.Factor)
 	secured.Post("/profile/sessions/:session/revoke", a.AuthHandler.RevokeSession)
 	secured.Get("/profile/password", a.AuthHandler.PasswordPage)
-	secured.Post("/profile/password", a.AuthHandler.PasswordUpdate)
+	secured.Post("/profile/password", middleware.LoginRateLimit(10), a.AuthHandler.PasswordUpdate)
 	secured.Post("/profile/theme", a.AuthHandler.ThemeUpdate)
 
 	secured.Post("/websites", provisioningAllowed, a.WebsiteHandler.Create)
@@ -934,6 +941,7 @@ func (a *Application) registerRoutes() {
 	secured.Get("/websites/:id/elfinder", a.ElfinderHandler.Connector)
 	secured.Post("/websites/:id/elfinder", a.ElfinderHandler.Connector)
 
+	secured.Get("/docker", a.AppHandler.DockerWorkspace)
 	secured.Get("/platforms", a.AppHandler.SitesApps)
 	secured.Get("/platforms/new", provisioningAllowed, a.AppHandler.SitesAppsNew)
 	secured.Get("/platforms/:ref", func(c *fiber.Ctx) error {

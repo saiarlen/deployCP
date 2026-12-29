@@ -1,106 +1,146 @@
 <script setup lang="ts">
-import {computed,ref,nextTick,onMounted} from 'vue'
-import {config,admin,directory,directoryState,list,dark,preference,saving,request} from './client'
+import {computed,ref,nextTick,onMounted,onUnmounted} from 'vue'
+import {DialogRoot,DialogPortal,DialogOverlay,DialogContent,DialogTitle,DialogTrigger,TooltipProvider,
+ DropdownMenuRoot,DropdownMenuTrigger,DropdownMenuPortal,DropdownMenuContent,DropdownMenuRadioGroup,DropdownMenuRadioItem} from 'reka-ui'
+import {config,admin,theme,preference,saving} from './client'
+import ShellNav from './ShellNav.vue'
+import ShellSearch from './ShellSearch.vue'
+import ShellJobs from './ShellJobs.vue'
+import PlatformHint from './PlatformHint.vue'
+
 const nav=[
-  {label:'Workspace',items:[
-    ['Dashboard','layout-dashboard','/'],
-    ['Platforms','globe','/platforms'],
-    ['Docker','container','/platforms?type=docker'],
-  ]},
-  ...(admin?[{label:'System',items:[
-    ['Services','server','/settings?tab=services'],
-    ['Firewall','shield','/settings?tab=firewall'],
-    ['Activity','activity','/settings?tab=events'],
-    ['Settings','settings','/settings'],
-    ['Updates','arrow-up-circle','/updates']
-  ]}]:[])
+ {label:'Workspace',items:[
+  ['Dashboard','layout-dashboard','/'],['Platforms','globe','/platforms'],['Docker','container','/docker']
+ ]},
+ ...(admin?[{label:'System',items:[
+  ['Services','server','/settings?tab=services'],['Firewall','shield','/settings?tab=firewall'],
+  ['Activity','activity','/settings?tab=events'],['Settings','settings','/settings'],['Updates','arrow-up-circle','/updates']
+ ]}]:[])
 ]
-const user=config.user||'Account'
-const initials=user.trim().split(/\s+/).map(s=>s[0]).slice(0,2).join('').toUpperCase()
-const search=ref<HTMLDialogElement>(),jobs=ref<HTMLDialogElement>()
-const query=ref(''),mobile=ref(false)
-const current=ref(location.pathname+location.search)
-const links=computed(()=>[
- ...nav.flatMap(group=>group.items),
- ['Profile','user','/profile'],
- ...directory.value.map(item=>[item.name,'globe',item.link])
-].filter(([name])=>name.toLowerCase().includes(query.value.trim().toLowerCase())))
-function updatePath(){
-  const url=new URL(location.href)
-  let path=url.pathname
-  if(path==='/settings' && ['events','firewall','services'].includes(url.searchParams.get('tab')!))path+='?tab='+url.searchParams.get('tab')
-  else if(path==='/platforms'&&url.searchParams.get('type')==='docker') path+='?type=docker'
-  else if(path.startsWith('/platforms/'))path='/platforms'
-  current.value=path
-}
+const pages=nav.flatMap(group=>group.items)
+const modes=[['light','sun','Light'],['dark','moon','Dark'],['system','monitor','System']]
+const shortcut=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘ K':'Ctrl K'
+const breakpoint=matchMedia('(max-width:900px)')
+const compact=ref(breakpoint.matches),folded=ref(false)
+const mobile=ref(false),search=ref(false),jobs=ref(false)
+const url=ref(new URL(location.href))
+const page=document.body.dataset.page
+const platform=page==='platforms_show'||page==='platforms_new'||!!document.getElementById('dc-database')
+const docker=(page==='platforms_new'&&url.value.searchParams.get('type')==='docker')||!!document.querySelector('[data-docker=site],#dc-database,.pm-back[href="/docker"]')
+const settings:Record<string,string>={general:'General',events:'Activity',ports:'Ports',firewall:'Firewall',services:'Services',users:'Users',security:'Security'}
+const profile:Record<string,string>={security:'Security','two-factor':'Two-factor authentication',appearance:'Appearance','active-sessions':'Sessions',sessions:'Sessions'}
+const tab=computed(()=>url.value.searchParams.get('tab')||'general')
+const current=computed(()=>{
+ if(platform)return docker?'/docker':'/platforms'
+ if(page==='settings_index')return ['events','firewall','services'].includes(tab.value)?'/settings?tab='+tab.value:'/settings'
+ if(page==='profile_index')return '/profile'
+ return pages.find(([name])=>name===config.title)?.[2]||url.value.pathname
+})
+const parent=computed(()=>{
+ if(platform)return docker?['Docker','/docker']:['Platforms','/platforms']
+ if(page==='settings_index')return ['Settings','/settings']
+ if(page==='profile_index')return ['Profile','/profile#account']
+})
+const title=computed(()=>{
+ if(page==='settings_index')return Object.hasOwn(settings,tab.value)?settings[tab.value]:'General'
+ if(page==='profile_index'){
+   const key=url.value.hash.slice(1)
+   return Object.hasOwn(profile,key)?profile[key]:'Account'
+ }
+ return config.title
+})
+function updatePath(){url.value=new URL(location.href)}
+function resize(){mobile.value=false;compact.value=breakpoint.matches}
 function fold(){
-  if(matchMedia('(max-width:900px)').matches){mobile.value=!mobile.value;return}
-  const flag=document.body.classList.toggle('folded')
-  try{localStorage.setItem('dc.fold',String(flag))}catch{}
+ folded.value=!folded.value
+ document.body.classList.toggle('folded',folded.value)
+ try{localStorage.setItem('dc.fold',String(folded.value))}catch{}
 }
-function openSearch(){
-  mobile.value=false;query.value=''
-  if(jobs.value?.open)jobs.value.close()
-  search.value?.showModal()
-  search.value?.querySelector('input')?.focus()
-  list()
+function keydown(e:KeyboardEvent){
+ if(!(e.metaKey||e.ctrlKey)||e.key.toLowerCase()!=='k'||e.isComposing||document.querySelector('.monaco-editor:focus-within'))return
+ e.preventDefault()
+ if(mobile.value&&!document.querySelector('.panel-popup')){
+   mobile.value=false
+   nextTick(()=>search.value=true)
+   return
+ }
+ if(!document.querySelector('dialog[open],[role=dialog],[role=alertdialog],.confirm-modal-open,.panel-popup'))search.value=true
 }
-const recent=ref<any[]>([]),loading=ref('')
-async function showJobs(){
-  jobs.value?.showModal()
-  loading.value='Loading activity…'
-  try{recent.value=await request<any[]>('/settings/jobs');loading.value=recent.value.length?'':'No jobs yet.'}
-  catch{loading.value='Activity is unavailable. Refresh the page to check your session.'}
-}
+function showJobs(){if(admin&&!mobile.value&&!search.value)jobs.value=true}
 onMounted(()=>{
-  updatePath()
-  try{document.body.classList.toggle('folded',localStorage.getItem('dc.fold')==='true')}catch{}
-  addEventListener('keydown',e=>{
-    if(e.key==='Escape')mobile.value=false
-    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&!document.querySelector('dialog[open],.confirm-modal-open,.monaco-editor:focus-within')){e.preventDefault();openSearch()}
-  })
-  addEventListener('dc-page',updatePath)
-  addEventListener('popstate',updatePath)
+ try{folded.value=localStorage.getItem('dc.fold')==='true'}catch{}
+ document.body.classList.toggle('folded',folded.value)
+ breakpoint.addEventListener('change',resize)
+ addEventListener('keydown',keydown)
+ if(admin)addEventListener('dc-jobs',showJobs)
+ addEventListener('dc-page',updatePath)
+ addEventListener('popstate',updatePath)
+ addEventListener('hashchange',updatePath)
+})
+onUnmounted(()=>{
+ breakpoint.removeEventListener('change',resize)
+ removeEventListener('keydown',keydown)
+ removeEventListener('dc-jobs',showJobs)
+ removeEventListener('dc-page',updatePath)
+ removeEventListener('popstate',updatePath)
+ removeEventListener('hashchange',updatePath)
 })
 </script>
+
 <template>
- <div class="dc" :class="{expanded:mobile}">
- <button v-if="mobile" class="scrim" aria-label="Close navigation" @click="mobile=false"></button>
- <aside>
-   <a class="brand" href="/" :aria-label="config.name">
-    <svg width="28" height="30" viewBox="0 0 30 32" fill="currentColor"><path d="M14 1h13L15 15H2z"/><path d="M13 12h15L8 32l5-14H1l2-3h8z"/></svg><span>{{config.name}}</span>
-   </a>
-   <nav v-for="group in nav" :key="group.label" :aria-label="group.label">
-    <p>{{group.label}}</p>
-    <a v-for="[label,icon,href] in group.items" :key="href" :href="href" :title="label" :aria-current="current===href?'page':undefined"><Icon :name="icon"/><span>{{label}}</span></a>
-   </nav>
-   <div class="foot">
-     <div class="version">{{config.version}}</div>
-     <a href="/profile" class="user" title="Profile and appearance"><b class="avatar">{{initials}}</b><span>{{user}}<small>{{config.role?.replace('_',' ')}}</small></span><Icon name="chevrons-up-down"/></a>
-     <form action="/logout" method="post"><input type="hidden" name="_csrf" :value="config.token"><button class="logout" title="Sign out"><Icon name="log-out"/><span>Sign out</span></button></form>
+ <TooltipProvider :delay-duration="300">
+  <ShellNav v-if="!compact" :groups="nav" :current="current" :folded="folded"/>
+  <header class="dc shell-bar">
+   <div class="shell-inner">
+    <DialogRoot v-if="compact" v-model:open="mobile">
+     <DialogTrigger class="plain" aria-label="Toggle sidebar"><Icon name="menu"/></DialogTrigger>
+     <DialogPortal>
+      <DialogOverlay class="pm-shade"/>
+      <DialogContent class="shell-drawer" :aria-describedby="undefined">
+       <DialogTitle class="sr-only">Navigation</DialogTitle>
+       <ShellNav :groups="nav" :current="current" drawer @navigate="mobile=false"/>
+      </DialogContent>
+     </DialogPortal>
+    </DialogRoot>
+    <PlatformHint v-else :label="folded?'Expand sidebar':'Collapse sidebar'">
+     <button class="plain" aria-label="Toggle sidebar" aria-controls="shell-nav" :aria-expanded="!folded" @click="fold"><Icon :name="folded?'panel-left-open':'panel-left-close'"/></button>
+    </PlatformHint>
+    <nav class="shell-path" aria-label="Breadcrumb">
+     <PlatformHint :label="config.host!"><a class="shell-host" href="/"><Icon name="server"/><span>{{config.host}}</span></a></PlatformHint>
+     <template v-if="parent"><Icon name="chevron-right"/><a :href="parent[1]">{{parent[0]}}</a></template>
+     <Icon name="chevron-right"/><span aria-current="page" :title="title">{{title}}</span>
+    </nav>
+    <div class="shell-tools">
+     <DialogRoot v-model:open="search">
+      <DialogTrigger class="finder" aria-label="Search" aria-keyshortcuts="Control+K Meta+K"><Icon name="search"/><span>Search…</span><kbd>{{shortcut}}</kbd></DialogTrigger>
+      <DialogPortal>
+       <DialogOverlay class="pm-shade"/>
+       <ShellSearch v-if="search" :pages="pages" @close="search=false"/>
+      </DialogPortal>
+     </DialogRoot>
+     <DropdownMenuRoot>
+      <PlatformHint label="Theme">
+       <DropdownMenuTrigger class="plain" aria-label="Theme" :aria-busy="saving"><Icon :name="modes.find(m=>m[0]===theme)?.[1]||'monitor'"/></DropdownMenuTrigger>
+      </PlatformHint>
+      <DropdownMenuPortal>
+       <DropdownMenuContent class="panel-popup pl-menu shell-menu" align="end" :side-offset="7" :collision-padding="10">
+        <DropdownMenuRadioGroup :model-value="theme" @update:model-value="value=>preference('theme',String(value))">
+         <DropdownMenuRadioItem v-for="[value,icon,label] in modes" :key="value" :value="value" :disabled="saving">
+          <Icon :name="icon"/>{{label}}<Icon v-if="theme===value" name="check"/>
+         </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+       </DropdownMenuContent>
+      </DropdownMenuPortal>
+     </DropdownMenuRoot>
+     <DialogRoot v-if="admin" v-model:open="jobs">
+      <PlatformHint label="Recent jobs"><DialogTrigger class="plain" aria-label="Recent jobs"><Icon name="bell"/></DialogTrigger></PlatformHint>
+      <DialogPortal>
+       <DialogOverlay class="pm-shade"/>
+       <ShellJobs v-if="jobs" @navigate="jobs=false"/>
+      </DialogPortal>
+     </DialogRoot>
+    </div>
    </div>
- </aside>
- <header class="between">
-  <div class="row path">
-    <button class="plain" @click="fold" aria-label="Toggle sidebar" :aria-expanded="mobile"><Icon name="panel-left"/></button>
-    <span class="divider"></span><a href="/" class="plain hostname"><Icon name="server"/>{{config.host}}</a><Icon class="crumb" name="chevron-right"/><span class="current">{{config.title}}</span>
-  </div>
-  <div class="row tools">
-    <button class="finder" aria-label="Search" @click="openSearch"><Icon name="search"/><span>Search…</span><kbd>⌘ K</kbd></button>
-    <button class="plain" :disabled="saving" @click="preference('theme',dark?'light':'dark')" title="Toggle theme" aria-label="Toggle theme"><Icon :name="dark?'sun':'moon'"/></button>
-    <button v-if="admin" class="plain" @click="showJobs" aria-label="Recent jobs" title="Recent jobs"><Icon name="bell"/></button>
-  </div>
- </header>
- <dialog ref="search" aria-label="Search" @click.self="search?.close()"><div class="popup">
-   <div class="row"><input v-model="query" placeholder="Search platforms and pages" aria-label="Search platforms and pages" @keydown.enter="links.length&&search?.querySelector('a')?.click()"/><button class="plain" @click="search?.close()" aria-label="Close search"><Icon name="x"/></button></div>
-   <div class="scroll"><a v-for="[name,icon,href] in links" :key="href" class="simple" :href="href" @click="search?.close()"><Icon :name="icon"/><span>{{name}}</span><Icon name="chevron-right"/></a>
-    <p v-if="directoryState==='unavailable'">Platform search unavailable</p><p v-else-if="!links.length">{{directoryState==='loading'?'Loading…':'No matches'}}</p>
-   </div>
- </div></dialog>
- <dialog ref="jobs" aria-label="Recent jobs" @click.self="jobs?.close()"><div class="popup">
-   <div class="between"><h2>Recent jobs</h2><button class="plain" @click="jobs?.close()" aria-label="Close"><Icon name="x"/></button></div>
-   <p v-if="loading">{{loading}}</p>
-   <div class="scroll"><div v-for="job in recent" :key="job.id" class="job"><b>#{{job.id}} · {{job.kind}} · {{job.state}}</b><p>{{job.stage}}</p><p>{{job.detail}}</p></div></div>
- </div></dialog>
- </div>
+  </header>
+ </TooltipProvider>
 </template>

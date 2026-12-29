@@ -1,4 +1,4 @@
-  <div class="surface platform-backups">
+  <div data-pane="Backups" data-section="backups" class="surface platform-backups">
     <div class="backup-heading">
       <div><h3 class="text-sm font-semibold">Backups</h3><p class="text-sm opacity-70">{{ if ManagedRestore }}Restore files replaces htdocs only. Databases, Redis and site settings stay unchanged.{{ else }}Backups are per-platform tar.gz archives with safe restore validation.{{ end }}</p></div>
       <form action="{{ OpsActionBase }}/backup" method="post" {{ if !ManagedRestore }}data-runtime-loading{{ end }}><input type="hidden" name="_csrf" value="{{ CSRFToken }}">{{ if ManagedRestore }}<select class="field" name="scope" aria-label="Backup contents"><option value="all">Files and attached data</option><option value="files">Files only</option></select>{{ end }}<button class="btn btn-primary" type="submit" data-loading-label="Backing up..."><i data-lucide="archive"></i> Create backup</button></form>
@@ -6,7 +6,7 @@
     {{ if ManagedRestore }}
     <div role="status" aria-live="polite" class="text-sm backup-status">
       <span id="backup-progress"></span>
-      <a hidden id="backup-result" class="underline" href="?tab=operations">Refresh backups</a>
+      <a hidden id="backup-result" class="underline" href="?tab=backups">Refresh backups</a>
     </div>
     {{ end }}
     {{ if len(Ops.Backups) > 0 }}
