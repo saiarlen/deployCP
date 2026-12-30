@@ -32,9 +32,9 @@ const account=[
 <template>
  <aside id="shell-nav" class="dc shell-nav" aria-label="Main navigation">
   <div class="shell-brand">
-   <a v-if="!folded" href="/" :aria-label="config.name">
-    <svg width="26" height="28" viewBox="0 0 30 32" aria-hidden="true" fill="currentColor"><path d="M14 1h13L15 15H2z"/><path d="M13 12h15L8 32l5-14H1l2-3h8z"/></svg>
-    <span>{{config.name}}</span>
+   <a v-if="!folded" href="/" :aria-label="config.logoName||config.name" :title="config.logoName||config.name">
+    <svg width="26" height="28" viewBox="0 0 32 32" aria-hidden="true" fill="currentColor"><path fill-rule="evenodd" :d="config.logoPath"/></svg>
+    <span>{{config.logoName||config.name}}</span>
    </a>
    <DialogClose v-if="drawer" class="plain" aria-label="Close navigation"><Icon name="x"/></DialogClose>
    <PlatformHint v-else :label="folded?'Expand sidebar':'Collapse sidebar'">

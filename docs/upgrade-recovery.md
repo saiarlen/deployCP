@@ -4,6 +4,8 @@ DeployCP v1.4.2 retains the managed v1.2 installation layout. Older v1.1 install
 
 ## Verify v1.4.2
 
+An upgrade leaves the existing panel address and firewall unchanged. To add HTTPS by IP, open **Settings → General → Panel access by IP**. Test a new login before retiring an old access route. If a backup was restored on a different server, check the configured IPv4, certificate, trusted CA and firewall sources. See [panel access by IP](panel-security.md#panel-access-by-ip).
+
 Check that existing sites and runtimes remain available. Upgrades leave Docker unchanged, even for an existing Full profile. Use Settings → Services → Docker hosting to enable its dedicated rootless engine. Check the [Docker hosting and recovery guide](docker-hosting.md) before enabling it. Recover the pre-upgrade database together with its matching binary if rolling back the migration.
 
 ## Verify the v1.2.9 fixes
@@ -35,10 +37,9 @@ For fresh installations started with v1.2.2 or newer, correct the error shown by
 ```bash
 sudo bash deploycp-install.sh --resume
 sudo deploycp verify-host
-sudo cat /var/lib/deploycp/db/setup-token
 ```
 
-The downloader verifies the original version again using the saved public key. With a verified extracted copy of the same release, run `sudo bash scripts/linux/install.sh --resume` from its root instead. After staging completes, `sudo bash /opt/deploycp/scripts/linux/install.sh --resume` works without downloading another archive. The one-time token is private and disappears after administrator setup.
+The downloader verifies the original version again using the saved public key. With a verified extracted copy of the same release, run `sudo bash scripts/linux/install.sh --resume` from its root instead. After staging completes, `sudo bash /opt/deploycp/scripts/linux/install.sh --resume` works without downloading another archive. If you still need the setup token, run `sudo deploycp setup-token` on the server. This replaces any previous token and works only before administrator setup.
 
 The root-only file `/etc/deploycp/install.pending` records the next step, original profile, selected components and release identity. The installer removes it after panel startup and host verification. It does not store passwords or the setup token. Do not edit it, delete the database or rerun a fresh install over a configured panel. If preflight failed before a checkpoint was created and the host remains fresh, retry the original install command. An older interrupted installation without a checkpoint requires individual review. Use the usual update procedure for a working v1.2.1 server.
 

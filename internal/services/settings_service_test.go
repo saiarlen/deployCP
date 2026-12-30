@@ -251,3 +251,25 @@ func TestPHPVersionBoundaries(t *testing.T) {
 		t.Fatal("PHP major and minor must match exactly")
 	}
 }
+
+func TestTimezoneFormScope(t *testing.T) {
+	s, r := testSettingsService(t)
+	s.cfg.App.Separated = true
+	s.cfg.Features.PlatformMode = "dryrun"
+	defer utils.SetPanelLocation(utils.PanelLocation())
+	zone, ip := "Asia/Kolkata", "192.0.2.123"
+	if err := s.ManagedGeneral(t.Context(), nil, &ip, &zone, nil, ""); err == nil {
+		t.Fatal("combined changes accepted")
+	}
+	if err := s.ManagedGeneral(t.Context(), nil, nil, &zone, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"Local", "../Europe/Paris", "", "unknown"} {
+		if err := s.ManagedGeneral(t.Context(), nil, nil, &bad, nil, ""); err == nil {
+			t.Errorf("accepted invalid zone %q", bad)
+		}
+	}
+	if saved, err := r.Settings.Get("panel_timezone"); err != nil || saved != zone || utils.PanelLocation().String() != zone {
+		t.Fatal("invalid request overwrote zone")
+	}
+}

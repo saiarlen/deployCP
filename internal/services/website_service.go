@@ -513,7 +513,7 @@ func (s *WebsiteService) ToggleEnabled(ctx context.Context, id uint, enabled boo
 	return nil
 }
 
-func (s *WebsiteService) UpdateClientMaxBodySize(ctx context.Context, id uint, value string, actor *uint, ip string) error {
+func (s *WebsiteService) UpdateClientMaxBodySize(ctx context.Context, id uint, value, revision string, actor *uint, ip string) error {
 	value = strings.ToUpper(strings.TrimSpace(value))
 	if !clientMaxBodySizePattern.MatchString(value) {
 		return fmt.Errorf("upload limit must be a positive size such as 5M or 1G")
@@ -524,6 +524,9 @@ func (s *WebsiteService) UpdateClientMaxBodySize(ctx context.Context, id uint, v
 	}
 	site.ClientMaxBodySize = value
 	if s.cfg.App.Separated {
+		if revision != fmt.Sprint(site.UpdatedAt.UnixNano()) {
+			return fmt.Errorf("platform changed. Refresh the Nginx tab before saving")
+		}
 		return s.editManaged(ctx, site, "site-limit", hostops.SiteEdit{Limit: value}, actor, ip)
 	}
 	// The structured setting owns this directive.  Remove a legacy value from

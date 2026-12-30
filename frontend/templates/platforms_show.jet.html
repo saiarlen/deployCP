@@ -33,18 +33,26 @@
 <!-- ═══════════ File Manager ═══════════ -->
 <div class="manage-panel" data-panel="file-manager">
   <div id="fm" class="fm" data-chunks="{{ if ManagedRestore }}yes{{ end }}" data-url="/websites/{{ Item.ID }}/elfinder" data-csrf="{{ CSRFToken }}" data-root-path="{{ FileManagerRoot }}">
+    <div class="fm-views" role="group" aria-label="Workspace">
+      <button type="button" id="fm-browse" aria-pressed="true"><i data-lucide="folder-closed"></i>File Manager</button>
+      <button type="button" id="fm-code" aria-pressed="false"><i data-lucide="code-xml"></i>Code Editor <span id="fm-tab-count" hidden></span></button>
+      <button type="button" id="fm-keys" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><i data-lucide="keyboard"></i></button>
+      <button type="button" data-pm-fullscreen aria-pressed="false" hidden>Fullscreen</button>
+    </div>
     <div class="fm-toolbar">
       <div class="fm-location">
         <button type="button" id="fm-toggle-tree" title="Folders" aria-controls="fm-sidebar" aria-pressed="true"><i data-lucide="panel-left"></i></button>
+        <button type="button" id="fm-history-back" title="Back" disabled><i data-lucide="arrow-left"></i></button>
+        <button type="button" id="fm-history-forward" title="Forward" disabled><i data-lucide="arrow-right"></i></button>
         <button type="button" id="fm-btn-back" title="Parent folder" disabled><i data-lucide="arrow-up"></i></button>
         <nav id="fm-location-path" aria-label="Folder path">{{ FileManagerRoot }}</nav>
+        <input id="fm-enter-path" aria-label="Folder path" autocomplete="off" spellcheck="false" hidden>
+        <button type="button" id="fm-edit-path" title="Enter folder path" disabled><i data-lucide="pencil"></i></button>
         <button type="button" id="fm-copy-path" title="Copy folder path" disabled><i data-lucide="copy"></i></button>
-        <button type="button" id="fm-btn-refresh" title="Refresh"><i data-lucide="refresh-cw"></i></button>
-        <button type="button" data-pm-fullscreen aria-pressed="false" hidden>Fullscreen</button>
       </div>
       <div class="fm-tools">
         <label class="fm-search"><i data-lucide="search"></i></label>
-        <button type="button" id="fm-sort" title="Sort files" aria-haspopup="menu"><i data-lucide="arrow-down-up"></i></button>
+        <button type="button" id="fm-sort" title="Filter and sort" aria-haspopup="menu"><i data-lucide="list-filter"></i></button>
         <button type="button" id="fm-new" aria-haspopup="menu" disabled><i data-lucide="plus"></i>New<i data-lucide="chevron-down"></i></button>
         <button type="button" id="fm-btn-upload" disabled><i data-lucide="upload"></i>Upload</button>
       </div>
@@ -62,9 +70,22 @@
         <button type="button" id="fm-cancel-paste" title="Cancel paste"><i data-lucide="x"></i></button>
       </div>
     </div>
+    <div class="fm-editor-head" hidden>
+      <button type="button" id="fm-editor-tree" aria-label="Toggle explorer" aria-controls="fm-sidebar"><i data-lucide="panel-left"></i></button>
+      <span id="fm-editor-subtitle"><bdi dir="ltr"></bdi></span>
+      <button type="button" id="fm-editor-path" title="Copy file path" aria-label="Copy file path"><i data-lucide="copy"></i></button>
+      <span id="fm-editor-status" role="status"></span>
+      <button type="button" id="fm-find" aria-label="Find and replace" title="Find and replace"><i data-lucide="search"></i></button>
+      <button type="button" id="fm-options" title="Editor options" aria-label="Editor options" aria-haspopup="menu"><i data-lucide="sliders-horizontal"></i></button>
+      <button type="button" id="fm-editor-save"><i data-lucide="save"></i> Save</button>
+      <button type="button" id="fm-editor-close" aria-label="Close active file" title="Close active file"><i data-lucide="x"></i></button>
+    </div>
     <div id="fm-warning" role="status" hidden><span></span><button type="button">Retry</button></div>
     <div class="fm-body">
-      <nav class="fm-sidebar" id="fm-sidebar" aria-label="Folders"></nav>
+      <nav class="fm-sidebar" id="fm-sidebar" aria-label="Explorer">
+        <div class="fm-tree-head">Explorer<button type="button" id="fm-collapse" aria-label="Collapse folders" title="Collapse folders"><i data-lucide="chevrons-down-up"></i></button></div>
+        <div id="fm-branches"></div>
+      </nav>
       <div class="fm-main">
         <div id="fm-filelist" class="fm-filelist">
           <div class="fm-filelist-head">
@@ -78,8 +99,23 @@
           <div id="fm-rows"></div>
         </div>
       </div>
+      <section id="fm-editor-overlay" hidden aria-label="File editor">
+        <div id="fm-tabs" role="group" aria-label="Open files"></div>
+        <div id="fm-editor-empty" class="fm-empty">Choose a text file from the explorer or File Manager to begin editing.</div>
+        <div id="fm-editor-body" hidden></div>
+      </section>
     </div>
-    <div id="fm-statusbar" role="status">Loading folder…</div>
+    <div class="fm-footer">
+      <div id="fm-statusbar" role="status">Loading folder…</div>
+      <button type="button" id="fm-hidden" aria-pressed="true"><i data-lucide="eye"></i>Hidden files</button>
+      <button type="button" id="fm-btn-refresh" title="Refresh folder" aria-label="Refresh folder" disabled><i data-lucide="refresh-cw"></i></button>
+    </div>
+    <div class="fm-footer" id="fm-editor-foot" hidden>
+      <span id="fm-language"></span>
+      <button type="button" id="fm-line" title="Go to line"></button>
+      <span id="fm-indent"></span><span>UTF-8</span><span id="fm-eol"></span>
+      <button type="button" id="fm-wrap" aria-label="Word wrap" title="Word wrap" aria-pressed="true"><i data-lucide="wrap-text"></i></button>
+    </div>
     <input type="file" id="fm-upload-input" multiple style="display:none">
   </div>
   <div id="fm-modal" class="fm-modal-overlay" style="display:none">
@@ -124,24 +160,7 @@
       </div>
     </div>
   </div>
-  <div id="fm-editor-overlay" style="display:none" aria-label="File editor" class="fm-editor-overlay">
-    <div class="fm-editor-shell">
-      <div class="fm-editor-head">
-        <div class="fm-editor-meta">
-          <span class="fm-editor-title" id="fm-editor-title"></span>
-          <span class="fm-editor-subtitle" id="fm-editor-subtitle"></span>
-          <span class="fm-editor-subtitle" id="fm-editor-status" role="status"></span>
-        </div>
-        <div class="fm-editor-actions">
-          <button class="btn btn-primary fm-btn" id="fm-editor-save"><i data-lucide="save"></i> Save</button>
-          <button class="btn fm-btn" id="fm-editor-close"><i data-lucide="x"></i> Close</button>
-        </div>
-      </div>
-      <div class="fm-editor-body-wrap">
-        <div class="fm-editor-body" id="fm-editor-body"></div>
-      </div>
-    </div>
-  </div>
+
 </div>
 
 {{ include "platform_cron" }}

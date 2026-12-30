@@ -120,6 +120,7 @@ add_path() {
 
 add_path "${ENV_FILE}"
 add_path /etc/deploycp/release-public.pem
+add_path /etc/deploycp/panel-ip
 add_path /var/lib/deploycp/recovery-public.pem
 add_path /var/lib/deploycp/deploycp-channel.json
 # Preserve supplemental files and never copy the live SQLite file or its journal.

@@ -16,53 +16,95 @@ type Retire struct {
 }
 
 func (r Retire) validate(op string) error {
-	if (op != "site-delete" && op != "site-delete-check" && op != "runtime-detach") || !r.valid() || r.UID < 1000 || r.GID < 1000 || !siteUserName.MatchString(r.User) || r.User == "root" || strings.HasPrefix(r.User, "deploycp") {
+	switch op {
+	case "site-purge", "site-purge-check", "site-purge-ack", "site-delete", "site-delete-check", "runtime-detach":
+	default:
+		return denied
+	}
+	if !r.valid() || !r.login().validName() || r.UID < 1000 || r.GID < 1000 {
 		return denied
 	}
 	return nil
 }
 
 func (r Retire) apply(ctx context.Context, op string) response {
+	purge := op == "site-purge" || op == "site-purge-check"
+	check := op == "site-purge-check" || op == "site-delete-check"
+	whole := op != "runtime-detach"
+	output := ""
 	err := withRegistry(func() error {
-		s, err := r.SiteRef.load()
-		if err != nil || s.User != r.User || s.UID != r.UID || s.GID != r.GID {
+		if r.validate(op) != nil {
 			return denied
 		}
-		if s.Kind == "docker" {
-			if _, e := os.Lstat("/var/lib/deploycp-docker/projects/" + s.name()); s.ContainerProxy || !os.IsNotExist(e) {
+		if op == "site-purge-ack" {
+			if !r.pending() || !missing(r.record()) || !missing(r.record()+".retired") || !missing(r.stagedHome()) {
 				return denied
 			}
+			return removeKnown(r.receipt())
 		}
-		if s.Port != 0 && !s.ownsUnit(ctx) || (s.Runtime == nil) != (s.Port == 0) {
-			return denied
-		}
-		if op == "site-delete-check" {
-			if !s.canRetire() {
-				return denied
-			}
-			for _, path := range []string{s.record() + ".retired", "/home/deploycp-sites/.retired/" + s.name()} {
-				if _, e := os.Lstat(path); !os.IsNotExist(e) {
-					return denied
+		if purge && r.pending() && (missing(r.record()) || !missing(r.stagedHome())) {
+			if !missing(r.stagedHome()) {
+				if err := r.resumeStage(ctx, check); err != nil {
+					return err
 				}
 			}
-			return nil
+			output = "resume"
+			if check {
+				return nil
+			}
+			return r.finish(ctx, false)
 		}
-		if op == "runtime-detach" && s.Runtime == nil {
+		s, err := r.SiteRef.load()
+		if err != nil || !r.matches(s) || s.Port != 0 && !s.ownsUnit(ctx) || (s.Runtime == nil) != (s.Port == 0) {
 			return denied
 		}
+		if whole {
+			if !s.canRetire() || !missing(s.record()+".retired") || !missing(r.stagedHome()) {
+				return denied
+			}
+			if purge && (!r.login().exclusive(s.Home()) || !unmounted(s.Home()) || !missing(r.receipt()) && !r.pending()) {
+				return denied
+			}
+		} else if s.Runtime == nil {
+			return denied
+		}
+		if s.Kind == "docker" && (s.ContainerProxy || !missing("/var/lib/deploycp-docker/projects/"+s.name())) {
+			if op != "site-purge-check" {
+				return denied
+			}
+			output = "docker"
+		}
+		if check {
+			return nil
+		}
 		if err := revokeForwards(ctx, func(g ForwardRequest, t ForwardTarget) bool {
-			return g.SiteRef == s.SiteRef && (op == "site-delete" || t.Kind == "runtime")
+			return g.SiteRef == s.SiteRef && (whole || t.Kind == "runtime")
 		}); err != nil {
 			return err
 		}
-		if s.Kind == "docker" && op == "site-delete" {
+		if s.Kind == "docker" && whole {
 			if err := changeSiteRelays(ctx, s.SiteRef, true, ""); err != nil {
 				return err
 			}
 		}
-		return s.retire(ctx, op == "site-delete")
+		if purge && !r.pending() {
+			if err = r.begin(false); err != nil {
+				return err
+			}
+		}
+		if err = s.retire(ctx, whole, purge); err != nil {
+			if purge && !missing(s.record()) {
+				_ = removeKnown(r.receipt())
+			}
+			return err
+		}
+		if purge {
+			output = "resume"
+			return r.finish(ctx, false)
+		}
+		return nil
 	})
-	return response{Failed: err != nil}
+	return response{Output: output, Failed: err != nil}
 }
 
 // Never retire a system login whose role has changed since provisioning.
@@ -70,9 +112,11 @@ func (s siteRecord) canRetire() bool {
 	if s.Cache != nil || len(s.Logins) > 0 || s.Kind == "php" && !s.ownsPool() {
 		return false
 	}
-	jobs, err := filepath.Glob(fmt.Sprintf("/etc/cron.d/deploycp-website-%d-*", s.ID))
-	if err != nil || len(jobs) > 0 {
-		return false
+	for _, dir := range []string{"/etc/cron.d", cronScripts} {
+		jobs, err := filepath.Glob(fmt.Sprintf("%s/deploycp-website-%d-*", dir, s.ID))
+		if err != nil || len(jobs) > 0 {
+			return false
+		}
 	}
 	ftp, err := os.ReadFile(ftpUsers)
 	if err != nil && !os.IsNotExist(err) || strings.Contains(string(ftp), ":"+s.name()+":") {
@@ -99,16 +143,20 @@ func (s siteRecord) canRetire() bool {
 	if err != nil {
 		return false
 	}
+	found := false
 	for _, line := range strings.Split(string(buf), "\n") {
 		f := strings.Split(line, ":")
-		if len(f) == 7 && f[0] == s.User && f[2] == u.Uid && f[3] == u.Gid && f[5] == s.Home() {
-			return f[6] == restricted || f[6] == "/usr/sbin/nologin"
+		if len(f) == 7 && f[5] == s.Home() {
+			if f[0] != s.User || f[2] != u.Uid || f[3] != u.Gid || f[6] != restricted && f[6] != "/usr/sbin/nologin" {
+				return false
+			}
+			found = true
 		}
 	}
-	return false
+	return found
 }
 
-func (s siteRecord) retire(ctx context.Context, whole bool) (err error) {
+func (s siteRecord) retire(ctx context.Context, whole, purge bool) (err error) {
 	var undo []func(context.Context)
 	defer func() {
 		if err != nil {
@@ -151,7 +199,7 @@ func (s siteRecord) retire(ctx context.Context, whole bool) (err error) {
 				_ = system(c, "start", s.unit())
 			}
 		})
-		if system(ctx, "disable", "--now", s.unit()) != nil || os.Remove(s.unitFile()) != nil || removeKnown(s.envFile()) != nil || system(ctx, "daemon-reload") != nil {
+		if system(ctx, "disable", "--now", s.unit()) != nil || purge && !stopped(ctx, s.unit()) || os.Remove(s.unitFile()) != nil || removeKnown(s.envFile()) != nil || system(ctx, "daemon-reload") != nil {
 			return denied
 		}
 	}
@@ -172,8 +220,7 @@ func (s siteRecord) retire(ctx context.Context, whole bool) (err error) {
 			return err
 		}
 	}
-	// A same-filesystem rename neither traverses tenant links nor erases
-	// content. Retain the locked UID to avoid reassigning archived ownership.
+	// Stage under a root-only parent for both recoverable teardown and purge.
 	const archive = "/home/deploycp-sites/.retired"
 	if e := os.Mkdir(archive, 0700); e != nil && !os.IsExist(e) {
 		return denied
@@ -185,6 +232,11 @@ func (s siteRecord) retire(ctx context.Context, whole bool) (err error) {
 	path := archive + "/" + s.name()
 	if _, e = os.Lstat(path); !os.IsNotExist(e) {
 		return denied
+	}
+	if purge {
+		if err = (Login{s.User, s.UID, s.GID}).drain(ctx, s.Home()); err != nil {
+			return err
+		}
 	}
 	if err = os.Rename(s.Home(), path); err != nil {
 		return err
@@ -199,8 +251,13 @@ func (s siteRecord) retire(ctx context.Context, whole bool) (err error) {
 	}
 	undo = append(undo, func(context.Context) { _ = os.Rename(retired, s.record()) })
 	err = command(ctx, "/usr/sbin/usermod", "-L", "-e", "1", "-d", path, "-s", "/usr/sbin/nologin", "--", s.User).Run()
-	if err == nil && s.Rules.AuthFile != "" {
+	if err == nil && !purge && s.Rules.AuthFile != "" {
 		_ = os.Remove(s.Rules.AuthFile)
 	}
 	return err
+}
+
+func stopped(ctx context.Context, unit string) bool {
+	data, e := command(ctx, "/usr/bin/systemctl", "show", "--property=ActiveState", "--value", unit).Output()
+	return e == nil && strings.TrimSpace(string(data)) == "inactive"
 }

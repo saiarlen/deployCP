@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {timeZone} from './timezone'
 import {computed,ref,onMounted,onUnmounted,watch} from 'vue'
 import {DropdownMenuRoot,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuPortal,DropdownMenuItem} from 'reka-ui'
 import PanelSelect from './PanelSelect.vue'
@@ -151,7 +152,7 @@ onUnmounted(()=>{
         </div>
        </td>
        <td><span class="pl-runtime">{{r.runtime}} {{r.version}}</span><small v-if="r.proxy&&r.kind!=='proxy'">Proxy</small></td>
-       <td><span class="pl-state" :class="r.status" :title="r.checked?'Checked '+new Date(r.checked*1000).toLocaleString():'No recent check'"><i class="dot"/>{{states[r.status]||'Unverified'}}</span></td>
+       <td><span class="pl-state" :class="r.status" :title="r.checked?'Checked '+new Date(r.checked*1000).toLocaleString(undefined,{timeZone}):'No recent check'"><i class="dot"/>{{states[r.status]||'Unverified'}}</span></td>
        <td><a class="pl-ssl" :class="r.ssl" :href="r.link+'#ssl'" :aria-label="'SSL for '+r.name+': '+(r.expiry_days?'expires in ':'')+sslLabel(r)">
         <Icon :name="r.ssl==='valid'?'shield-check':sslIssues.includes(r.ssl)?'shield-alert':'shield'"/>{{sslLabel(r)}}
        </a></td>

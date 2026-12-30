@@ -185,7 +185,7 @@ Server backups with `BACKUP_INCLUDE_SITE_CONTENT=true` run the configured pre-ba
 
 For recovery on a fresh replacement server, keep external traffic paused. Restore the matching DeployCP database, verified site identities, site registry and vhost files using the [recovery runbook](upgrade-recovery.md). Enable the dedicated engine. For each previously active project, stage the matching `/var/lib/deploycp-docker/projects/dcp-ID` privately. In an empty project directory restore its `key`, its exported `backups/ID` directory identified by `Exported` in `recovery.json`, and a copy of `recovery.json` named `state.json`. Preserve the numeric platform ID. Set ownership to the dedicated engine account and restrict access to that account. Leave live routing and lock files behind. Select that export in **Docker → Recovery → Backups and recovery → Restore**. Verify data, health, Nginx, certificates and restart behavior before cutover.
 
-To retire a project, take an independent backup, remove the containers, then explicitly purge project data. Purge deletes named volumes, local backups and deployment files. Website retirement remains separate. Shared images and build cache are never globally pruned.
+To retire a project, take an independent backup, remove the containers, then explicitly purge project data. Purge deletes named volumes, local backups and deployment files. Administrators can also remove the entire platform under **General → Delete platform**. Confirm Docker data removal and type the primary domain. This runs removal and purge before releasing the site login. The final platform file backup covers source files only. Shared images and build cache are never globally pruned.
 
 ## Verification boundary
 

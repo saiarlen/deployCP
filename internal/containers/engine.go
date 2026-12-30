@@ -144,7 +144,23 @@ func (p *project) output(args ...string) (string, error) {
 	return strings.TrimSpace(string(w.b)), nil
 }
 func (p *project) compose(r Release, args ...string) error {
-	b, e := r.config()
+	// Inspect pinned images once per creation. Return only IDs of images
+	// without a TZ default, never the image environment or its secrets.
+	var inherit []string
+	if len(r.Images) > 0 && (args[0] == "up" || args[0] == "create") {
+		inspect := []string{"image", "inspect", "--format", `{{.Id}}{{range .Config.Env}}{{if eq (printf "%.3s" .) "TZ="}}:TZ{{end}}{{end}}`}
+		for key := range r.Plan.Services {
+			if id := r.Images[key]; strings.HasPrefix(id, "sha256:") {
+				inspect = append(inspect, id)
+			}
+		}
+		if len(inspect) > 4 {
+			if ids, err := p.output(inspect...); err == nil {
+				inherit = strings.Fields(ids)
+			}
+		}
+	}
+	b, e := r.configWithZone(utils.HostZone(), inherit)
 	if e != nil {
 		return e
 	}

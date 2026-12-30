@@ -1,23 +1,38 @@
+{{ if !ManagedRestore || IsAdmin }}
 <section class="surface pm-danger">
-  <div class="pg-heading"><h3>Danger zone</h3></div>
+  <div class="pg-heading"><h3>Delete platform</h3></div>
   {{ if isset(DeletionBlocks) && len(DeletionBlocks) > 0 }}
   <div class="pg-blockers">
     <p>Resolve these items before deleting this platform.</p>
     <ul>{{ range _, dependency := DeletionBlocks }}<li><a class="pm-link" href="#{{ dependency.Tab }}">{{ dependency.Label }} <i data-lucide="arrow-right"></i></a></li>{{ end }}</ul>
   </div>
   {{ end }}
-  <div class="pg-actions">
+  <form class="pg-delete" action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/delete" method="post"
+    data-confirm-title="Permanently delete {{ Title }}?" data-confirm-cta="Delete Platform"
+    data-confirm-message="{{ if ManagedRestore }}This permanently removes site files, managed services, site logs and the primary account. No automatic archive will be kept.{{ if PlatformKind != "app" && Item.Type == "docker" }} Docker volumes and Docker backups will also be erased.{{ end }}{{ else }}This permanently removes the platform and its files.{{ end }}"
+    data-confirm-input-match="{{ if ManagedRestore }}{{ PrimaryDomain }}{{ else }}DELETE{{ end }}"
+    data-confirm-input-label="Type {{ if ManagedRestore }}{{ PrimaryDomain }}{{ else }}DELETE{{ end }} to confirm" data-confirm-input-hint="This cannot be undone.">
+    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
     {{ if ManagedRestore }}
-    <p>Deletion takes this site offline, removes panel records and backup history, locks the primary account and archives site files for root access only.</p>
+    <input type="hidden" name="confirm_domain">
+    <p>Permanently remove site files, services, logs and the site account. The username becomes available again. No automatic archive is created.</p>
+    <div class="pg-actions">
+      <label>Platform backups
+        <select class="field" name="backups" required>
+          <option value="keep">Keep existing backups</option>
+          <option value="final">Keep and add a file backup</option>
+          <option value="delete">Delete platform backups</option>
+        </select>
+      </label>
+      <p>Kept backups are available only on the server. Panel backup history is removed.</p>
+    </div>
+    {{ if PlatformKind != "app" && Item.Type == "docker" }}
+    <label class="pg-delete-docker"><input type="checkbox" name="purge_docker" value="yes" required> Delete this project's containers, networks, volumes and Docker backups, including database data.</label>
+    {{ end }}
     {{ else }}
     <p>Deletion permanently removes the platform, its managed runtime and files.</p>
     {{ end }}
-    <form action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/delete" method="post"
-      data-confirm-title="Delete {{ Title }}?" data-confirm-cta="Delete Platform"
-      data-confirm-message="{{ if ManagedRestore }}This takes the site offline and removes its panel records and backup history. The server locks the primary account and keeps the files in a root-only archive.{{ else }}This permanently removes the platform and its files.{{ end }}"
-      data-confirm-input-match="DELETE" data-confirm-input-label="Type DELETE to confirm" data-confirm-input-hint="You cannot undo this from the panel.">
-      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-      <button class="btn btn-danger" type="submit" {{ if isset(DeletionBlocks) && len(DeletionBlocks) > 0 }}disabled{{ end }}>Delete Platform</button>
-    </form>
-  </div>
+    <button class="btn btn-danger" type="submit" {{ if isset(DeletionBlocks) && len(DeletionBlocks) > 0 }}disabled{{ end }}>Delete Platform</button>
+  </form>
 </section>
+{{ end }}

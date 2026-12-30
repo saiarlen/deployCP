@@ -78,3 +78,24 @@
  .db-password input{grid-column:1/-1}
  .pm-form-dialog:has(.db-fields) h3{padding-right:0}
 }
+
+.ng-tools .pm-subnav{margin:14px 0}
+.ng-tools .pm-subnav [aria-selected=true]{background:color-mix(in srgb,var(--accent) 9%,var(--surface));color:var(--accent);box-shadow:none}
+.ng-tools .btn:disabled{opacity:.55;cursor:not-allowed}
+.ng-tools .pa-head,.ng-samples{margin:14px 0}
+.ng-samples{border-block:1px solid var(--line);padding:12px 0}
+.ng-samples summary{cursor:pointer;font-weight:500}
+.ng-samples p{margin:10px 0;color:var(--muted)}
+.ng-samples button{margin:8px 8px 0 0;vertical-align:top;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px;padding:8px;border:1px solid var(--line);max-width:100%}
+.ng-samples button:hover{color:var(--accent);background:var(--inset)}
+.ng-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.ng-pair.wide{grid-template-columns:minmax(0,1fr)}
+.ng-pair>*{min-width:0}
+.ng-pair .ng-code,.ng-output,.ng-samples pre{border:1px solid var(--line);border-radius:8px;width:100%;overflow:hidden}
+.ng-pair .ng-code,.ng-output{height:340px}
+.ng-pair.wide .ng-code{height:60dvh}
+.ng-pair textarea.ng-code,.ng-pair pre{font:400 13px/1.6 var(--font);padding:12px;overflow:auto;white-space:pre}
+.ng-output{background:var(--inset);display:flex;flex-direction:column}
+.ng-output strong{font-size:12px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.ng-samples pre{max-height:300px;margin-top:8px}
+@media(max-width:1050px){.ng-pair{grid-template-columns:minmax(0,1fr)}.ng-output{height:215px}}

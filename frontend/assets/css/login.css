@@ -45,6 +45,7 @@ body.login.light-theme { --stroke: #dfe1e6; --paper: #fff; }
 }
 .login .wordmark {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 10px;
   font-size: 21px;
@@ -52,6 +53,7 @@ body.login.light-theme { --stroke: #dfe1e6; --paper: #fff; }
   font-weight: 670;
   overflow-wrap: anywhere;
 }
+.login .wordmark > span:last-child { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .login .brand {
   display: grid;
   place-items: center;

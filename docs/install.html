@@ -131,7 +131,8 @@ sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal</code></
             </article>
             <article class="feature-card">
               <h3>First sign-in</h3>
-              <p>Read the token on the server with <code>sudo cat /var/lib/deploycp/db/setup-token</code>. On your workstation run <code>ssh -N -L 2024:127.0.0.1:2024 user@your-server</code>, open <code>http://127.0.0.1:2024/setup</code> locally and use the one-time token to create the administrator. Protect <code>/etc/deploycp/config.env</code> with your backups.</p>
+              <p>Open the installer’s HTTPS link at <code>https://SERVER_IP:8103/setup</code> from the allowed address. Enter the separate one-time token within 60 minutes. To replace it, run <code>sudo deploycp setup-token</code> on the server.</p>
+              <p>If HTTPS is unavailable, use the printed SSH tunnel command on your workstation and open <code>http://127.0.0.1:2024/setup</code> locally. Keep port 2024 private and protect <code>/etc/deploycp/config.env</code> with your backups.</p>
             </article>
           </div>
         </section>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {timeZone} from './timezone'
 import {computed,ref} from 'vue'
 import {DropdownMenuRoot,DropdownMenuTrigger,DropdownMenuPortal,DropdownMenuContent,DropdownMenuItem} from 'reka-ui'
 import {config} from './client'
@@ -61,7 +62,7 @@ function logs(name:string){
   <a v-if="database(r)" class="pm-link dk-db" :href="database(r)">{{r.Engine==='redis'?'Redis diagnostics':'Manage database'}} <Icon name="arrow-up-right"/></a>
   <div v-if="expanded.includes(r.Name)" class="dk-details">
    <span>{{r.Job?'Job':r.Required?'Required':'Optional'}}</span>
-   <span v-if="r.Started&&!r.Started.startsWith('0001-')">Started {{new Date(r.Started).toLocaleString()}}</span>
+   <span v-if="r.Started&&!r.Started.startsWith('0001-')">Started {{new Date(r.Started).toLocaleString(undefined,{timeZone})}}</span>
    <span v-if="r.Network">Network {{r.Network}}</span><span v-if="r.IO">Disk I/O {{r.IO}}</span>
    <span v-if="r.Pids">PIDs {{r.Pids}}</span><span v-if="r.Size">{{(Number(r.Size)/1048576).toFixed(2)}} MiB writable</span>
    <span v-if="r.Exit">Exit {{r.Exit}}</span>

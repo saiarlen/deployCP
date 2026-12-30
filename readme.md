@@ -28,20 +28,21 @@ New installations require a fresh Linux server with systemd. Managed v1.2 instal
    curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/saiarlen/deployCP/releases/download/$tag/deploycp-install.sh" -o deploycp-install.sh &&
    sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal
    sudo deploycp verify-host
-   sudo cat /var/lib/deploycp/db/setup-token
    ```
 
    For WordPress, select `--profile standard`. Starting with v1.2.1, fresh Debian and Ubuntu installs use the distribution's default PHP packages, including PHP-FPM and the matching CLI. On Ubuntu 26.04 this selects PHP 8.5. No separate PHP installation is needed. The installer checks the service and required extensions and registers the version in DeployCP. If the checks fail, resolve the reported package or service issue before continuing.
 
    From v1.2.2, if the installer reports a paused installation, fix the reported error and run `sudo bash deploycp-install.sh --resume` from the same private directory. It uses the original release and profile. See [interrupted installation recovery](docs/upgrade-recovery.md#resume-an-interrupted-installation) for offline recovery and AppArmor checks.
 
-3. Keep the one-time token private. On your workstation, replace `user@your-server` with your SSH destination and leave this tunnel open.
+3. Open the installer's **HTTPS setup link** at `https://SERVER_IP:8103/setup` from the allowed IPv4 address. Enter the separate one-time token shown in the terminal. It expires after 60 minutes. If it expired or output was redirected, run `sudo deploycp setup-token` on the server to replace it. Never bypass a certificate warning.
+
+   If direct HTTPS is unavailable, leave this tunnel open on your workstation and visit `http://127.0.0.1:2024/setup`. Use the SSH port shown in the installer output.
 
    ```bash
    ssh -N -L 2024:127.0.0.1:2024 user@your-server
    ```
 
-4. Open `http://127.0.0.1:2024/setup` locally and create the administrator. Review [panel security](docs/panel-security.md) and configure a tested independent backup before hosting data. Preview service additions in **Settings → Services**.
+4. Create the administrator and sign in. Keep the IP link or add a domain in **Settings → General**. Upgrades leave IP access off until you [enable it](docs/panel-security.md#panel-access-by-ip). Review [panel security](docs/panel-security.md) and configure a tested independent backup before hosting data. Preview service additions in **Settings → Services**.
 
 The [Debian 12 ARM64 lab report](docs/v1.2-systemd-readiness.md) covers fresh installation, recovery, load and certificate renewal on specific local builds. The earlier kernel panic did not recur and its cause remains unknown. The ACME tests used an isolated CA. Public issuance and renewal remain unverified.
 

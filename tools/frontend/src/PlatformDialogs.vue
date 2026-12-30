@@ -50,7 +50,7 @@ document.addEventListener('platform-dialog',event=>{
 function close(){
  const node=source.value
  if(node && !(node instanceof HTMLDialogElement)){
-   node.querySelector<HTMLButtonElement>('.fm-modal-close,#fm-editor-close')?.click()
+   node.querySelector<HTMLButtonElement>('.fm-modal-close')?.click()
    return
  }
  source.value=undefined
@@ -78,11 +78,7 @@ window.panel.ask=(message,options={})=>new Promise<boolean>(resolve=>{
 document.addEventListener('platform-section',()=>{
  // Back can open a discard prompt. Never answer it or a pending overwrite
  // prompt as a side effect of switching sections.
- if(source.value?.id==='fm-editor-overlay'){
-   if(!alert.value && !document.getElementById('fm')?.getClientRects().length)close()
-   return
- }
- if(source.value?.id==='fm-upload-modal' && alert.value)return
+ if(alert.value && (source.value?.id==='fm-upload-modal' || document.querySelector('#fm[data-discarding]')))return
  close()
  answer()
 })
@@ -91,7 +87,7 @@ document.addEventListener('platform-section',()=>{
  <DialogRoot :open="!!source" @update:open="v=>{if(!v)close()}">
   <DialogPortal>
    <DialogOverlay class="pm-shade"/>
-   <DialogContent class="pm-dialog" :class="{'pm-form-dialog':source?.classList.contains('pm-form-dialog'),'fm-editor-dialog':source?.id==='fm-editor-overlay'}" :aria-describedby="undefined"
+   <DialogContent class="pm-dialog" :class="{'pm-form-dialog':source?.classList.contains('pm-form-dialog')}" :aria-describedby="undefined"
      @close-auto-focus.prevent="focusBack" @pointer-down-outside.prevent>
     <DialogTitle class="sr-only">{{title}}</DialogTitle>
     <div v-if="source" v-body="source" @click="e=>{if((e.target as Element).closest('[data-close-dialog]'))close()}"/>

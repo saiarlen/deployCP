@@ -12,11 +12,12 @@ import (
 
 	jet "github.com/gofiber/template/jet/v2"
 
+	"deploycp/internal/branding"
 	"deploycp/internal/config"
 	"deploycp/internal/utils"
 )
 
-func NewEngine(_ *config.Config) *jet.Engine {
+func NewEngine(_ *config.Config, brand ...func() branding.Choice) *jet.Engine {
 	// Fiber loads the full set at startup. Reloading inside Render can expose
 	// a partially loaded set to another request. Air watches template edits.
 	engine := jet.New(resolveTemplateDir(), ".jet.html")
@@ -27,9 +28,12 @@ func NewEngine(_ *config.Config) *jet.Engine {
 		}
 		return net.JoinHostPort(host, strconv.Itoa(port))
 	})
-	// Cron follows the host clock, independently of the panel display timezone.
+	engine.AddFunc("panelZone", func() string { return utils.PanelLocation().String() })
+	engine.AddFunc("panelNow", func() string { return time.Now().In(utils.PanelLocation()).Format("15:04 MST (UTC-07:00)") })
+	engine.AddFunc("cronNext", func(spec string) string { return nextCron(spec, serverClock()) })
 	engine.AddFunc("serverZone", func() string {
-		return time.Now().Format("MST (UTC-07:00)")
+		now := serverClock()
+		return now.Location().String() + " · " + now.Format("15:04 MST (UTC-07:00)")
 	})
 	engine.AddFunc("backupSize", func(size int64) string {
 		if size < 1024 {
@@ -43,6 +47,16 @@ func NewEngine(_ *config.Config) *jet.Engine {
 			}
 		}
 		return fmt.Sprintf("%d B", size)
+	})
+	engine.AddFunc("panelDate", func(t *time.Time, iso bool) string {
+		if t == nil {
+			return ""
+		}
+		layout := "Jan 2, 2006"
+		if iso {
+			layout = "2006-01-02"
+		}
+		return t.In(utils.PanelLocation()).Format(layout)
 	})
 	engine.AddFunc("formatTime", func(t time.Time) string {
 		return t.In(utils.PanelLocation()).Format("2006-01-02 15:04:05")
@@ -66,7 +80,20 @@ func NewEngine(_ *config.Config) *jet.Engine {
 	engine.AddFunc("formatFloat1", func(v float64) string {
 		return fmt.Sprintf("%.1f", v)
 	})
-	engine.AddFunc("deployCPFaviconURL", DeployCPFaviconURL)
+	engine.AddFunc("panelFavicon", panelFavicon)
+	engine.AddFunc("accentVars", func(value any) string {
+		color, _ := value.(string)
+		if shades := branding.CustomAccent(color); shades != nil {
+			return "--custom-light:" + shades.Light + ";--custom-dark:" + shades.Dark
+		}
+		return ""
+	})
+	engine.AddFunc("brandIcons", brandIcons)
+	currentBrand := func() branding.Choice { return branding.Choice{Logo: "bolt"} }
+	if len(brand) > 0 {
+		currentBrand = brand[0]
+	}
+	engine.AddFunc("panelBrand", currentBrand)
 	engine.AddFunc("platformShowURL", func(kind string, id any) string {
 		v, ok := anyToUint(id)
 		if !ok {

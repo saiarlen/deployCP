@@ -39,6 +39,10 @@ func TestDockerAccessAndHistory(t *testing.T) {
 		t.Fatal(e)
 	}
 	manager, viewer := sessionFor(2), sessionFor(3)
+	for _, who := range []*http.Cookie{manager, viewer} {
+		request(who, "POST", "/websites/1/delete", "confirm_domain=wrong.test&backups=delete&purge_docker=yes", 403)
+	}
+	request(admin, "POST", "/websites/1/delete?confirm_domain=wrong.test", "backups=keep", 400)
 	path := "/websites/1/docker/postgres/db/1827791095001"
 	request(admin, "GET", path, "", 200)
 	request(admin, "GET", strings.Replace(path, "postgres", "shell", 1), "", 400)

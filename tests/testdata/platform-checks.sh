@@ -165,9 +165,10 @@ check_platform_runtime() {
     mv /site "/tmp/restored-$kind"
   fi
   page /profile
-  submit "/websites/$id/delete" /platforms
+  submit "/websites/$id/delete" /platforms -d "confirm_domain=$domain&backups=keep"
   [[ ! -e $site && ! -e /etc/nginx/sites-enabled/dcp-$id.conf ]]
-  [[ -f $SITES_DIR/.retired/dcp-$id/htdocs/check.txt && $(getent passwd "$user" | cut -d: -f7) == /usr/sbin/nologin ]]
+  [[ ! -e $SITES_DIR/.retired/dcp-$id && -s $archive ]]
+  if getent passwd "$user" || getent group "$user"; then return 1; fi
   echo "PASS $kind creation, SSH command, in-use refusal, backup, file restore and retirement"
 }
 

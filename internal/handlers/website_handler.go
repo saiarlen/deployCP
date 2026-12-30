@@ -549,6 +549,9 @@ func (h *WebsiteHandler) Delete(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
+	if h.base.Config.App.Separated {
+		return h.base.deleteManaged(c, id, h.service, h.ops)
+	}
 	if err := h.service.Delete(c.Context(), id, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.Failure(c, err)
 	}
@@ -2031,10 +2034,21 @@ func (h *WebsiteHandler) ManageSaveVhost(c *fiber.Ctx) error {
 		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.base.Config.App.Separated {
+		if submittedField(c, "vhost_action") {
+			c.Set("Cache-Control", "no-store")
+			view, err := h.service.VhostEditor(c.Context(), id, c.FormValue("vhost_action"), c.FormValue("draft"), c.FormValue("revision"), currentUserID(c), c.IP())
+			if err != nil {
+				return c.Status(422).JSON(fiber.Map{"error": err.Error()})
+			}
+			if c.FormValue("vhost_action") == "save" {
+				h.base.Sessions.Success(c, "Nginx configuration saved and reloaded")
+			}
+			return c.JSON(view)
+		}
 		if !submittedField(c, "directives") {
 			return fiber.ErrBadRequest
 		}
-		if err := h.service.UpdateVhost(c.Context(), id, c.FormValue("directives"), currentUserID(c), c.IP()); err != nil {
+		if err := h.service.UpdateVhost(c.Context(), id, c.FormValue("directives"), c.FormValue("revision"), currentUserID(c), c.IP()); err != nil {
 			h.base.Sessions.Failure(c, err)
 		} else {
 			h.base.Sessions.Success(c, "Nginx configuration saved")
@@ -2086,7 +2100,7 @@ func (h *WebsiteHandler) ManageUpdateUploadLimit(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
-	if err := h.service.UpdateClientMaxBodySize(c.Context(), id, c.FormValue("client_max_body_size"), currentUserID(c), c.IP()); err != nil {
+	if err := h.service.UpdateClientMaxBodySize(c.Context(), id, c.FormValue("client_max_body_size"), c.FormValue("revision"), currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
 		h.base.Sessions.Success(c, "Upload limit updated and nginx reloaded")
@@ -2926,4 +2940,24 @@ func redisNumbers(c *fiber.Ctx) (int, int, error) {
 	}
 	db, e := numberField(c, "db", 0, 0, 2147483647)
 	return port, db, e
+}
+
+func (b *BaseHandler) deleteManaged(c *fiber.Ctx, id uint, sites *services.WebsiteService, ops *services.PlatformOpsService) error {
+	if authUserRole(c) != "admin" {
+		return fiber.ErrForbidden
+	}
+	if len(c.Context().QueryArgs().QueryString()) != 0 {
+		return fiber.ErrBadRequest
+	}
+	options := services.DeleteOptions{Domain: c.FormValue("confirm_domain"), Backups: c.FormValue("backups"), Docker: c.FormValue("purge_docker") == "yes"}
+	if err := sites.DeletePermanent(c.Context(), id, options, ops, currentUserID(c), c.IP()); err != nil {
+		b.Sessions.Failure(c, err)
+	} else {
+		msg := "Platform deleted. The site username is available again."
+		if options.Backups == "final" {
+			msg += fmt.Sprintf(" File backup saved on the server in panel-backups/site-%d.", id)
+		}
+		b.Sessions.Success(c, msg)
+	}
+	return c.Redirect("/platforms")
 }

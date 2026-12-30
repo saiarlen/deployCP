@@ -6,6 +6,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 
+	"deploycp/internal/branding"
 	"deploycp/internal/repositories"
 )
 
@@ -37,7 +38,7 @@ func InjectTheme(sm *SessionManager, settings *repositories.SettingRepository, p
 		}
 
 		if uid != 0 {
-			if accent, err := prefs.Get(uid, "ui_accent"); err == nil {
+			if accent, err := prefs.Get(uid, "ui_accent"); err == nil && branding.ValidAccent(accent) {
 				c.Locals("ui_accent", accent)
 			}
 		}

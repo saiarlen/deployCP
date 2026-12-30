@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {timeZone} from './timezone'
 import {computed,reactive,ref,shallowRef,onMounted,onUnmounted,watch} from 'vue'
 import {admin,config,sslNames,directory,directoryState,request,tell,describeJob,type Job,type Item} from './client'
 import ServerHealth from './ServerHealth.vue'
@@ -91,7 +92,7 @@ function draw(){
   grid:{left:3,right:16,bottom:3,top:14,containLabel:true},
   tooltip:{trigger:'axis',confine:true,renderMode:'richText',valueFormatter:(v:number)=>v==null?'—':traffic?speed(v/factor):Number(v).toFixed(2)+unit},
   dataZoom:[{type:'inside',zoomOnMouseWheel:'ctrl',moveOnMouseMove:false}],
-  xAxis:{type:'time',min:end-windows[range.value]*1000,max:end,splitNumber:narrow?3:6,axisLabel:{color:color('muted'),fontSize:11,hideOverlap:true},axisLine:{show:false},axisTick:{show:false}},
+  xAxis:{type:'time',axisPointer:{label:{formatter:(p:{value:number})=>new Date(p.value).toLocaleString(undefined,{timeZone})}},min:end-windows[range.value]*1000,max:end,splitNumber:narrow?3:6,axisLabel:{color:color('muted'),fontSize:11,hideOverlap:true,formatter:(v:number)=>windows[range.value]>86400?new Date(v).toLocaleDateString(undefined,{timeZone,month:'short',day:'numeric'}):new Date(v).toLocaleTimeString(undefined,{timeZone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'})},axisLine:{show:false},axisTick:{show:false}},
   yAxis:{type:'value',min:0,max:percent?100:undefined,splitNumber:4,axisLabel:{color:color('muted'),fontSize:11,formatter:'{value}'+(percent?'%':'')},splitLine:{lineStyle:{color:color('line'),type:'dashed'}}},
   series:m.keys.map((k,i)=>({name:m.names[i],type:'line',smooth:0.18,smoothMonotone:'x',showSymbol:samples.length===1,lineStyle:{width:2},areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:color(m.colors[i])},{offset:1,color:color('surface')}]},opacity:.17},data:hidden.value.includes(m.names[i])?[]:samples.map(p=>[p.timestamp*1000,p[k as Field]*factor])}))
  },{replaceMerge:['series']})
@@ -253,7 +254,7 @@ function containerDetails(item:Item){
  const usage=sample.Available?' · '+sample.CPU.toFixed(1)+'% CPU · '+sample.Memory.toFixed(1)+' MiB':''
  const time=new Date(sample.At)
  const stats=sample.Status+' · '+sample.Running+'/'+sample.Total+' running'+usage
- return item.docker_historical?'Last recorded '+time.toLocaleString()+' · '+stats:stats+' · '+time.toLocaleTimeString()
+ return item.docker_historical?'Last recorded '+time.toLocaleString(undefined,{timeZone})+' · '+stats:stats+' · '+time.toLocaleTimeString(undefined,{timeZone})
 }
 const runtimeNames:Record<string,string>={php:'PHP',go:'Go',node:'Node.js',python:'Python',docker:'Docker',static:'Static',proxy:'Proxy',binary:'Binary'}
 </script>
@@ -304,7 +305,7 @@ const runtimeNames:Record<string,string>={php:'PHP',go:'Go',node:'Node.js',pytho
    </div>
    <div ref="graph" class="graph" role="img" :aria-label="metric.label+' over '+range"></div>
    <p v-if="chartError||historyError" class="chart-notice" role="status">{{chartError||historyError}}</p>
-   <p v-if="stale" class="chart-notice" role="status">{{(current?'Live data interrupted. Last reading at '+new Date(current.timestamp*1000).toLocaleTimeString():'Waiting for live data…')}}</p>
+   <p v-if="stale" class="chart-notice" role="status">{{(current?'Live data interrupted. Last reading at '+new Date(current.timestamp*1000).toLocaleTimeString(undefined,{timeZone}):'Waiting for live data…')}}</p>
    <div class="chart-stats">
     <div v-for="(title,i) in [stale?'Last reading':'Current','Average','Peak']" :key="title">
      <small :title="i===1?'Average of saved samples in this range':i===2?'Highest saved or recent live reading':''">{{title}}</small>
@@ -331,7 +332,7 @@ const runtimeNames:Record<string,string>={php:'PHP',go:'Go',node:'Node.js',pytho
     <div class="site-line labels"><span>Platform</span><span>Runtime</span><span>Health</span><span>SSL</span></div>
     <a v-for="item in directory.slice(0,5)" :key="item.link" class="site-line" :href="item.link">
      <b :title="item.name">{{item.name}}</b><span>{{runtimeNames[item.kind]||item.kind}} {{item.version}}</span>
-     <span class="condition" :class="item.enabled?item.health:'off'" :title="item.checked?'Checked '+new Date(item.checked*1000).toLocaleString():'No recent check'"><i class="dot"></i>{{item.enabled?(item.health==='setup'?'Setup needed':item.health||'Unverified'):'Maintenance'}}</span>
+     <span class="condition" :class="item.enabled?item.health:'off'" :title="item.checked?'Checked '+new Date(item.checked*1000).toLocaleString(undefined,{timeZone}):'No recent check'"><i class="dot"></i>{{item.enabled?(item.health==='setup'?'Setup needed':item.health||'Unverified'):'Maintenance'}}</span>
      <span class="condition" :class="item.ssl"><Icon name="shield"/>{{sslNames[item.ssl||'unknown']}}</span>
     </a>
    </template>
@@ -342,7 +343,7 @@ const runtimeNames:Record<string,string>={php:'PHP',go:'Go',node:'Node.js',pytho
    <a v-for="job in events" v-else :key="job.id" class="job-row" :href="job.link">
     <i class="tile" :class="job.state"><Icon :name="job.icon"/></i>
     <span>{{job.name}}<small>{{job.site?job.site+' · ':''}}{{job.state}}{{job.stage&&job.state==='running'?' · '+job.stage:''}}</small></span>
-    <time :datetime="job.updated_at" :title="new Date(job.updated_at).toLocaleString()">{{job.age}}</time>
+    <time :datetime="job.updated_at" :title="new Date(job.updated_at).toLocaleString(undefined,{timeZone})">{{job.age}}</time>
    </a>
   </section>
  </div>

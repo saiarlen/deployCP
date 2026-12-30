@@ -114,6 +114,9 @@ func (r *GoAppRepository) EditManaged(app *models.GoApp, env map[string]string, 
 
 // Reserve the database mutation first. Host refusal rolls back all related rows.
 func (r *WebsiteRepository) RetireManaged(site *models.Website, whole bool, change func() error) error {
+	if site == nil || site.SiteUser == nil || change == nil {
+		return errors.New("missing managed site or owner")
+	}
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		var current models.Website
 		if err := tx.Where("id=? AND updated_at=? AND site_user_id=? AND root_path=?", site.ID, site.UpdatedAt, site.SiteUser.ID, site.RootPath).First(&current).Error; err != nil {
@@ -150,11 +153,18 @@ func (r *WebsiteRepository) RetireManaged(site *models.Website, whole bool, chan
 
 // Repeat the batch preflight inside the deletion transaction.
 func (r *WebsiteRepository) CheckRetirement(site *models.Website) error {
-	if site.SiteUser == nil || site.SiteUser.WebsiteID == nil || *site.SiteUser.WebsiteID != site.ID {
+	if site == nil || site.SiteUser == nil || site.SiteUser.WebsiteID == nil || *site.SiteUser.WebsiteID != site.ID {
 		return errors.New("site owner association changed")
 	}
 	tx := r.db
 	var count int64
+	owner := site.SiteUser
+	if err := tx.Model(&models.SiteUser{}).Where("id = ? AND website_id = ? AND username = ? AND updated_at = ?", owner.ID, site.ID, owner.Username, owner.UpdatedAt).Count(&count).Error; err != nil {
+		return err
+	}
+	if count != 1 {
+		return errors.New("site owner changed, refresh before deleting")
+	}
 	for _, model := range []any{&models.DatabaseConnection{}, &models.RedisConnection{}, &models.FTPUser{}, &models.CronJob{}, &models.SiteUser{}} {
 		query := tx.Model(model).Where("website_id = ?", site.ID)
 		switch model.(type) {

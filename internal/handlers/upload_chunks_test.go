@@ -53,6 +53,7 @@ func TestEditorSave(t *testing.T) {
 			t.Fatalf("%s expected %q, got %.90s (%v)", cmd, expected, data, e)
 		}
 	}
+	call("put", "unversioned edit", "Missing file revision")
 	revision = editorRevision([]byte("previous"))
 	call("put", "stale edit", "File changed on disk")
 	revision = editorRevision([]byte("keep"))
@@ -93,6 +94,7 @@ func TestEditorSave(t *testing.T) {
 	if err = os.Link(path, path+".link"); err != nil {
 		t.Fatal(err)
 	}
+	revision = editorRevision([]byte(exact + "x"))
 	call("put", "other", "error")
 }
 

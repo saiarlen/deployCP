@@ -51,6 +51,9 @@ func TestSeparatedLifecycleRequests(t *testing.T) {
 		{Operation: "runtime-edit", Runtime: &a},
 		{Operation: "runtime-detach", Retire: &owner},
 		{Operation: "site-delete", Retire: &owner},
+		{Operation: "site-purge-check", Retire: &owner},
+		{Operation: "site-purge", Retire: &owner},
+		{Operation: "site-purge-ack", Retire: &owner},
 	} {
 		if r.validate() != nil {
 			t.Errorf("refused %s", r.Operation)
@@ -70,6 +73,8 @@ func TestSeparatedLifecycleRequests(t *testing.T) {
 		{Operation: "site-delete", Retire: &Retire{ref, "siteuser", 0, 1001}},
 		{Operation: "site-delete", Retire: &Retire{ref, "siteuser", 1001, 0}},
 		{Operation: "runtime-edit", Retire: &owner},
+		{Operation: "site-purge", Retire: &Retire{ref, "root", 1001, 1001}},
+		{Operation: "site-purge", Retire: &Retire{SiteRef{ID: 1, Domain: "../site.test"}, "testuser", 1001, 1002}},
 	} {
 		if r.validate() == nil {
 			t.Errorf("accepted malformed %s", r.Operation)

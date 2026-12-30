@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ Title }} - {{ AppName }}</title>
-  <link rel="icon" type="image/svg+xml" href="{{ deployCPFaviconURL() }}">
-  <link rel="apple-touch-icon" href="{{ deployCPFaviconURL() }}">
+  {{ marks := panelBrand() }}
+  {{ include "panel_icons" }}
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
   <link rel="stylesheet" href="/assets/vendor/auth.css?v={{ AssetVersion }}">
   <link rel="stylesheet" href="/assets/css/login.css?v={{ AssetVersion }}">
@@ -18,14 +18,20 @@
     try {
       const saved = localStorage.getItem('deploycp.loginAccent');
       if (['mint','violet','blue','rose','amber'].includes(saved)) document.body.dataset.accent = saved;
+      else if (saved?.startsWith('{')) {
+        const {color,light,dark} = JSON.parse(saved);
+        if ([color,light,dark].every(v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v))) {
+          document.body.style.setProperty('--custom-light', light);
+          document.body.style.setProperty('--custom-dark', dark);
+          document.body.dataset.accent = color;
+        }
+      }
     } catch {}
   </script>
   <header>
     <div class="wordmark">
-      <span class="brand" aria-hidden="true">
-        <svg viewBox="0 0 30 32" fill="currentColor"><path d="M14 1h13L15 15H2z"/><path d="M13 12h15L8 32l5-14H1l2-3h8z"/></svg>
-      </span>
-      {{ AppName }}
+      <span class="brand" aria-hidden="true"><svg viewBox="0 0 32 32" width="26" height="28" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="{{ marks.Mark().Path }}"/></svg></span>
+      <span>{{ if marks.Name != "" }}{{ marks.Name }}{{ else }}{{ AppName }}{{ end }}</span>
     </div>
     <div class="appearance" role="group" aria-label="Appearance">
       <form action="/theme" method="post">

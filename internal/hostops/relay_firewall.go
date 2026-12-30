@@ -221,7 +221,7 @@ func checkRelayReservations(ctx context.Context, port int) error {
 }
 
 func checkRelayPort(ctx context.Context, port int, local bool) error {
-	if forwardPortReserved(port) {
+	if panelIPReserved(port) || forwardPortReserved(port) {
 		return errRelayBusy
 	}
 	if err := checkRelayReservations(ctx, port); local || err != nil {

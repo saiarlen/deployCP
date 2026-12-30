@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {timeZone} from './timezone'
 import {ref,shallowRef,watch,onMounted,onUnmounted} from 'vue'
 import {request,accent,dark} from './client'
 const props=defineProps<{id:string}>()
@@ -20,7 +21,7 @@ watch([hours,samples,dark,accent],()=>{
  dispose=undefined
  chart.value.replaceChildren()
  const data=samples.value.filter(s=>Date.parse(s.At)>=Date.now()-hours.value*3600000)
- message.value=data.length?'Last sample '+new Date(data.at(-1)!.At).toLocaleString():'No measurements in this period.'
+ message.value=data.length?'Last sample '+new Date(data.at(-1)!.At).toLocaleString(undefined,{timeZone}):'No measurements in this period.'
  if(data.length)dispose=window.panel.historyChart(chart.value,data)
 },{flush:'post'})
 onMounted(load)

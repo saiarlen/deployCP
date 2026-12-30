@@ -152,7 +152,7 @@ func (l panelListener) Accept() (net.Conn, error) {
 }
 
 func panelProxyListener() (net.Listener, error) {
-	u, err := user.Lookup("www-data")
+	u, err := user.Lookup(panelidentity.NginxAccount())
 	if err != nil {
 		return nil, err
 	}

@@ -1,5 +1,5 @@
 <div class="st">
-  <div id="dc-settings" data-tab="{{ ActiveTab }}">
+  <div id="dc-settings" data-tab="{{ ActiveTab }}" data-icons="{{ brandIcons() }}">
     <div class="dc-preview" aria-hidden="true"><div class="boot-tabs"></div><div class="boot-list"></div></div>
   </div>
   <nav id="st-fallback" class="settings-tabs" aria-label="Settings">
@@ -36,21 +36,36 @@
         <form action="/settings/general" method="post" class="grid gap-4 lg:grid-cols-3 mt-5">
           <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
           {{ end }}
-          <label class="block text-sm font-medium">FTP public address
+          <label class="block text-sm font-medium {{ if HostManaged }}lg:col-span-2{{ end }}">FTP public address
             <input class="field mt-2" name="proftpd_masquerade_address" value="{{ ProftpdMasqueradeAddress }}" placeholder="203.0.113.10">
           </label>
-          <label class="block text-sm font-medium">Timezone
+          {{ if HostManaged }}
+          <div class="flex justify-end items-end"><button class="btn btn-primary" type="submit">Save FTP address</button></div>
+        </form>
+        <form action="/settings/general" method="post" class="grid gap-4 lg:grid-cols-3 mt-5">
+          <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+          {{ end }}
+          <label class="block text-sm font-medium">{{ if HostManaged }}System timezone{{ else }}Panel timezone{{ end }}
             <select class="field mt-2" data-searchable id="panel-timezone" name="panel_timezone" required>
               {{ range _, tz := SupportedTimezones }}
               <option value="{{ tz }}" {{ if PanelTimezone == tz }}selected{{ end }}>{{ tz }}</option>
               {{ end }}
             </select>
           </label>
+          {{ if HostManaged }}
+          <div class="text-sm self-end">Panel time · {{ panelNow() }}<br><span class="text-xs opacity-70">Server · {{ serverZone() }}</span></div>
+          {{ end }}
           <div class="flex justify-end {{ if HostManaged }}items-end{{ else }}lg:col-span-3{{ end }}">
-            <button class="btn btn-primary" type="submit">{{ if HostManaged }}Save FTP and timezone{{ else }}Save and Configure Panel Domain{{ end }}</button>
+            <button class="btn btn-primary" type="submit">{{ if HostManaged }}Save timezone{{ else }}Save and Configure Panel Domain{{ end }}</button>
           </div>
         </form>
+        {{ if HostManaged }}
+        <p class="text-xs mt-2 opacity-70">Cron and backup schedules follow server time. Check upcoming runs after saving. PHP and local database defaults update automatically. Apps and containers inherit the change on restart or redeploy. Existing database sessions may need to reconnect.</p>
+        {{ if isset(ZoneWarning) && ZoneWarning != "" }}<p class="mt-2 text-sm text-danger" role="alert">{{ ZoneWarning }}</p>{{ end }}
+        {{ end }}
       </section>
+
+      {{ if HostManaged && isset(PanelAccess) }}{{ include "panel_ip" }}{{ end }}
 
       <section class="surface p-5 sm:p-6">
         <div class="flex flex-wrap items-start justify-between gap-3">
@@ -763,6 +778,9 @@
   </dialog>
 
   <div id="panel-ports" class="settings-panel {{ if ActiveTab == "ports" }}settings-panel-active{{ end }}">
+    {{ if HostManaged && isset(PanelAccess) && PanelAccess.IP != "" }}
+    <p class="surface p-4 mb-4 text-sm"><a class="font-semibold" href="/settings?tab=general#panel-ip-access">Panel HTTPS</a> · TCP {{ PanelAccess.Port }} · {{ PanelAccess.Sources }} · Managed in General</p>
+    {{ end }}
     <section class="port-info-hero">
       <div class="port-info-check">
         <div class="port-info-section-head">
@@ -873,6 +891,9 @@
   </div>
 
   <div id="panel-firewall" class="settings-panel {{ if ActiveTab == "firewall" }}settings-panel-active{{ end }}">
+    {{ if HostManaged && isset(PanelAccess) && PanelAccess.IP != "" }}
+    <p class="surface p-4 mb-4 text-sm"><a class="font-semibold" href="/settings?tab=general#panel-ip-access">Panel HTTPS</a> · TCP {{ PanelAccess.Port }} · {{ PanelAccess.Sources }} · Managed in General</p>
+    {{ end }}
     <section class="surface fw-panel" data-ssh-ports="{{ FirewallSSHPorts }}">
       <div class="fw-toolbar">
         <div class="fw-actions">
@@ -906,7 +927,7 @@
       {{ if !HostManaged || !FirewallUnavailable }}
       <div id="fw-create" class="fw-editor" hidden>
         <h3 class="font-semibold">Add firewall rule</h3>
-        {{ if HostManaged }}<p class="text-sm mt-1">Use a specific IPv4 address or network and one port from 1024 to 65535. SSH, panel port 2024 and relay reservations are protected.</p>{{ end }}
+        {{ if HostManaged }}<p class="text-sm mt-1">Use a specific IPv4 address or network and one port from 1024 to 65535. SSH, panel ports and relay reservations are protected.</p>{{ end }}
         <form action="/settings/firewall" method="post" data-confirm-message="Apply this firewall rule? Check the source and port before continuing." class="grid gap-4 md:grid-cols-2 mt-4">
           <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
           <label class="block text-sm font-medium">Rule name *
@@ -1131,6 +1152,19 @@ document.addEventListener('DOMContentLoaded',function(){
     }
     if(msg)field.setAttribute('aria-invalid','true');else field.removeAttribute('aria-invalid');
     error.textContent=msg||'';
+  }
+  const panelScope = document.getElementById('panel-ip-scope');
+  if (panelScope) {
+    function syncPanelScope() {
+      const custom = panelScope.value === 'custom';
+      const sources = document.getElementById('panel-ip-sources');
+      sources.hidden = !custom;
+      sources.querySelector('input').disabled = !custom;
+      sources.querySelector('input').required = custom;
+      document.getElementById('panel-ip-public').hidden = panelScope.value !== 'any';
+    }
+    panelScope.addEventListener('change', syncPanelScope);
+    syncPanelScope();
   }
   function settingsValidateField(field) {
     if (!field || field.disabled) return true;

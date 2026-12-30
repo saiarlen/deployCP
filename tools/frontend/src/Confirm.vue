@@ -9,7 +9,7 @@ const enhanced=ref(false)
 function confirm(){
   const form=active.value
   if(!form || expected.value!==typed.value)return
-  const field=form.elements.namedItem('confirm_database')
+  const field=form.elements.namedItem('confirm_database') ?? form.elements.namedItem('confirm_domain')
   if(expected.value && field instanceof HTMLInputElement)field.value=typed.value
   modal.value?.close()
   form.dataset.confirmBypassed='true'
@@ -37,6 +37,12 @@ onMounted(()=>{
     cta.value=form.dataset.confirmCta||label||'Confirm'
     message.value=form.dataset.confirmOverride||trigger?.dataset.confirmMessage||form.dataset.confirmMessage||hints[reason?.[1]||'']||
       (label?'Are you sure you want to '+label.toLowerCase()+'?':'Continue with this action?')
+    if(form.matches('.pg-delete')){
+      const policy=form.querySelector<HTMLSelectElement>('select[name=backups]')?.value
+      if(policy==='delete')message.value+=' Existing platform backups will also be deleted.'
+      if(policy==='final')message.value+=' A final file backup must succeed first.'
+      if(policy==='keep')message.value+=' Existing platform backups will stay on the server.'
+    }
     expected.value=(form.dataset.confirmInputMatch||'').trim()
     typed.value=''
     if(window.panel.ask){

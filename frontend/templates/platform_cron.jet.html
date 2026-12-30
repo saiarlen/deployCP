@@ -7,7 +7,7 @@
     <p class="op-note">Server time {{ serverZone() }}{{ if Item.SiteUser }} · Runs as <code>{{ Item.SiteUser.Username }}</code>{{ end }}</p>
     {{ range _, cj := CronJobs }}
     <div class="cron-job-card">
-      <div><strong class="cron-human-label" data-schedule="{{ cj.Schedule }}">{{ cj.Schedule }}</strong><code>{{ cj.Schedule }}</code></div>
+      <div><strong class="cron-human-label" data-schedule="{{ cj.Schedule }}">{{ cj.Schedule }}</strong><code>{{ cj.Schedule }}</code><small class="op-note block">Next run · {{ cronNext(cj.Schedule) }}</small></div>
       <code class="cron-job-command">{{ cj.Command }}</code>
       <div data-pm-menu="Actions for job #{{ cj.ID }}">
         <button type="button" class="btn" data-cron-edit="{{ cj.ID }}">Edit</button>

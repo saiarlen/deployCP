@@ -65,23 +65,23 @@
   <div id="pm-switch" hidden></div>
   <button class="pm-scroll" type="button" aria-label="Scroll tabs left" aria-controls="manage-tabs" hidden><i data-lucide="chevron-left"></i></button>
   <div class="manage-tabs" id="manage-tabs" role="tablist" aria-label="Platform sections" aria-orientation="horizontal">
-    <button type="button" class="manage-tab manage-tab-active" data-tab="settings">General</button>
+    <button type="button" class="manage-tab manage-tab-active" data-tab="settings"><i data-lucide="sliders-horizontal" aria-hidden="true"></i>General</button>
     {{ if PlatformKind == "app" || RuntimeSetupLocked || ProxySite || Item.Type == "php" }}
-    <button type="button" class="manage-tab" data-tab="runtime">Runtime</button>
+    <button type="button" class="manage-tab" data-tab="runtime"><i data-lucide="cpu" aria-hidden="true"></i>Runtime</button>
     {{ end }}
-    {{ if PlatformKind != "app" && Item.Type == "docker" }}<button type="button" class="manage-tab" data-tab="docker">Docker</button>{{ end }}
-    <button type="button" class="manage-tab" data-tab="ssl">Domains &amp; SSL</button>
-    {{ if PlatformKind != "app" }}<button type="button" class="manage-tab" data-tab="security">Security</button>{{ end }}
-    <button type="button" class="manage-tab" data-tab="ssh">SSH &amp; FTP</button>
-    {{ if PlatformKind != "app" }}<button type="button" class="manage-tab" data-tab="file-manager">File Manager</button>{{ end }}
-    <button type="button" class="manage-tab" data-tab="databases">Databases</button>
-    {{ if PlatformKind != "app" }}<button type="button" class="manage-tab" data-tab="cron-jobs">Cron jobs</button>{{ end }}
+    {{ if PlatformKind != "app" && Item.Type == "docker" }}<button type="button" class="manage-tab" data-tab="docker"><i data-lucide="container" aria-hidden="true"></i>Docker</button>{{ end }}
+    <button type="button" class="manage-tab" data-tab="ssl"><i data-lucide="globe" aria-hidden="true"></i>Domains &amp; SSL</button>
+    {{ if PlatformKind != "app" }}<button type="button" class="manage-tab" data-tab="security"><i data-lucide="shield" aria-hidden="true"></i>Security</button>{{ end }}
+    <button type="button" class="manage-tab" data-tab="ssh"><i data-lucide="square-terminal" aria-hidden="true"></i>SSH &amp; FTP</button>
+    {{ if PlatformKind != "app" }}<button type="button" class="manage-tab" data-tab="file-manager"><i data-lucide="folder" aria-hidden="true"></i>File Manager</button>{{ end }}
+    <button type="button" class="manage-tab" data-tab="databases"><i data-lucide="database" aria-hidden="true"></i>Databases</button>
+    {{ if PlatformKind != "app" }}<button type="button" class="manage-tab" data-tab="cron-jobs"><i data-lucide="clock" aria-hidden="true"></i>Cron jobs</button>{{ end }}
     {{ if PlatformKind != "app" }}
-    <button type="button" class="manage-tab" data-tab="vhost">Nginx</button>
-    <button type="button" class="manage-tab" data-tab="varnish">Varnish Cache</button>
+    <button type="button" class="manage-tab" data-tab="vhost"><i data-lucide="server" aria-hidden="true"></i>Nginx</button>
+    <button type="button" class="manage-tab" data-tab="varnish"><i data-lucide="layers" aria-hidden="true"></i>Varnish Cache</button>
     {{ end }}
-    <button type="button" class="manage-tab" data-tab="operations">Operations</button>
-    <button type="button" class="manage-tab" data-tab="logs">{{ if PlatformKind != "app" && Item.Type == "docker" }}Website logs{{ else }}Logs{{ end }}</button>
+    <button type="button" class="manage-tab" data-tab="operations"><i data-lucide="history" aria-hidden="true"></i>Operations</button>
+    <button type="button" class="manage-tab" data-tab="logs"><i data-lucide="scroll-text" aria-hidden="true"></i>{{ if PlatformKind != "app" && Item.Type == "docker" }}Website logs{{ else }}Logs{{ end }}</button>
   </div>
   <button class="pm-scroll" type="button" aria-label="Scroll tabs right" aria-controls="manage-tabs" hidden><i data-lucide="chevron-right"></i></button>
 </div>

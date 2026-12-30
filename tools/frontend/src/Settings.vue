@@ -2,6 +2,7 @@
 import {ref,shallowRef,onMounted,nextTick} from 'vue'
 import {TabsRoot,TabsList,TabsTrigger,TabsContent,DialogRoot,DialogPortal,DialogOverlay,DialogContent,DialogTitle,DialogClose,TooltipProvider} from 'reka-ui'
 import Appearance from './Appearance.vue'
+import Branding from './Branding.vue'
 import PlatformFields from './PlatformFields.vue'
 import PlatformDialogs from './PlatformDialogs.vue'
 import PlatformMenu from './PlatformMenu.vue'
@@ -177,7 +178,7 @@ onMounted(async()=>{
     <TabsContent v-for="item in sections" :key="item.key" :value="item.key" :hidden="pane!==item.key" force-mount><div v-pane="item.panel"/></TabsContent>
    </TabsRoot>
   </Teleport>
-  <Teleport to="#dc-appearance"><Appearance/></Teleport>
+  <Teleport to="#dc-appearance"><Appearance/><Branding :data="data"/></Teleport>
   <PlatformFields settings/>
   <PlatformDialogs/>
   <SettingsFilters/>

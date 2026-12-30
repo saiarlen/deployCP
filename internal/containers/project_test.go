@@ -677,3 +677,76 @@ func TestSelectedProjectSnapshot(t *testing.T) {
 		t.Fatal("explicit Dockerfile selection", err)
 	}
 }
+
+func TestPurgeChecksEveryVolumeBeforeRemoval(t *testing.T) {
+	for _, issue := range []string{"owner", "attached", "invalid"} {
+		t.Run(issue, func(t *testing.T) {
+			p := project{root: t.TempDir(), name: "dcp-42", ctx: t.Context()}
+			p.state.Volumes = []string{"data", "cache"}
+			if issue == "invalid" {
+				p.state.Volumes[1] = "../bad"
+			}
+			p.run = func(_ io.Reader, out io.Writer, args ...string) error {
+				last := args[len(args)-1]
+				switch args[0] + " " + args[1] {
+				case "ps -aq":
+					if last == "volume=dcp-42_cache" && issue == "attached" {
+						fmt.Fprint(out, "foreign-container")
+					}
+				case "volume ls":
+					fmt.Fprint(out, strings.TrimSuffix(strings.TrimPrefix(last, "name=^"), "$"))
+				case "volume inspect":
+					if issue == "owner" && last == "dcp-42_cache" {
+						fmt.Fprint(out, "other")
+					} else {
+						fmt.Fprint(out, p.name)
+					}
+				default:
+					t.Fatalf("unexpected mutation or command %v", args)
+				}
+				return nil
+			}
+			if err := p.action(Request{ID: 42, Action: "purge"}, nil); err == nil {
+				t.Fatal("unsafe purge allowed")
+			}
+		})
+	}
+}
+
+func TestComposeInheritsTimezoneWithoutChangingSavedPlan(t *testing.T) {
+	r := Release{HostPort: 10244, Options: Options{Primary: "app", Port: 8080}, Plan: Plan{Services: map[string]*Service{
+		"app":    {Environment: map[string]string{"FOO": "example"}},
+		"db":     {Environment: map[string]any{"TZ": "UTC"}},
+		"worker": {},
+	}}}
+	r.Images = map[string]string{"app": "img", "db": "img", "worker": "worker"}
+	baked, e := r.configWithZone("Asia/Kolkata", []string{"worker:TZ"})
+	if e != nil || bytes.Contains(baked, []byte("Kolkata")) {
+		t.Fatal("image timezone overwritten")
+	}
+	for _, zone := range []string{"Asia/Kolkata", "America/New_York"} {
+		data, err := r.configWithZone(zone, []string{"img", "worker"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p Plan
+		if err := json.Unmarshal(data, &p); err != nil {
+			t.Fatal(err)
+		}
+		for name, s := range p.Services {
+			want := zone
+			if name == "db" {
+				want = "UTC"
+			}
+			if s.Environment.(map[string]any)["TZ"] != want {
+				t.Fatalf("wrong zone for %s", name)
+			}
+		}
+		if p.Services["app"].Environment.(map[string]any)["FOO"] != "example" || len(p.Services["app"].Ports) != 1 {
+			t.Fatal("lost environment or port")
+		}
+		if len(r.Plan.Services["app"].Environment.(map[string]string)) != 1 || r.Plan.Services["worker"].Environment != nil {
+			t.Fatal("mutated saved release")
+		}
+	}
+}

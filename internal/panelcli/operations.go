@@ -22,6 +22,7 @@ const installed = "/opt/deploycp/bin/deploycp"
 const Worker = "panel-operation"
 const RetireWorker = "retire-managed-resources"
 const RepairDefaults = "repair-panel-defaults"
+const SetupToken = "setup-token"
 const VerifyState = "verify-panel-state"
 const maxPayload = 64 << 10
 
@@ -37,7 +38,7 @@ func Supported(cmd string, selected uint) bool {
 
 func platformCommand(cmd string) bool {
 	switch cmd {
-	case "runtime", "deploy", "health-check", "reconcile-managed", "inventory", VerifyState, RepairDefaults:
+	case "runtime", "deploy", "health-check", "reconcile-managed", "inventory", SetupToken, VerifyState, RepairDefaults:
 		return true
 	}
 	return false

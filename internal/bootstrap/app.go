@@ -220,6 +220,7 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 				return nil, e
 			}
 		}
+		settingsService.StartTimezoneSync()
 		updateService.Start()
 	}
 	panelUserService := services.NewPanelUserService(repos.Users, repos.UserPlatformAccess, auditService)
@@ -240,7 +241,7 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 	}
 	portInfoService := services.NewPortInfoService(cfg, repos.GoApps, platformAdapter)
 
-	engine := views.NewEngine(cfg)
+	engine := views.NewEngine(cfg, settingsService.Branding)
 
 	store := session.New(session.Config{
 		Storage:        newSessionStorage(cfg.Database.SQLitePath),
@@ -538,7 +539,7 @@ func separatedOperations(c *fiber.Ctx) error {
 		return c.Next()
 	}
 	switch path {
-	case "/profile", "/settings/users", "/settings/security", "/settings/security/database-access", "/settings/security/factor-policy", "/settings/services/expand", "/updates/check", "/services":
+	case "/profile", "/settings/branding", "/settings/users", "/settings/security", "/settings/security/database-access", "/settings/security/factor-policy", "/settings/services/expand", "/updates/check", "/services":
 		return c.Next()
 	}
 	for _, prefix := range []string{"/profile/", "/services/", "/settings/users/"} {
@@ -985,6 +986,7 @@ func (a *Application) registerRoutes() {
 	secured.Get("/settings", adminOnly, a.SettingsHandler.Index)
 	secured.Post("/settings", adminOnly, a.SettingsHandler.Update)
 	secured.Post("/settings/general", adminOnly, a.SettingsHandler.UpdateGeneral)
+	secured.Post("/settings/branding", adminOnly, a.SettingsHandler.UpdateBranding)
 	secured.Post("/settings/services/expand", adminOnly, a.SettingsHandler.ExpandProfile)
 	secured.Post("/settings/security/factor-policy", adminOnly, a.SettingsHandler.UpdateFactorPolicy)
 	secured.Post("/settings/security/database-access", adminOnly, a.SettingsHandler.UpdateDatabaseAccess)

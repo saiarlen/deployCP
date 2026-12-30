@@ -12,9 +12,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"deploycp/internal/branding"
 	"deploycp/internal/config"
 	"deploycp/internal/hostops"
 	"deploycp/internal/models"
@@ -23,6 +25,10 @@ import (
 )
 
 type SettingsService struct {
+	zoneMu        sync.Mutex
+	zoneWarning   atomic.Value
+	brandMu       sync.Mutex
+	brand         *branding.Choice
 	profileActive atomic.Bool
 	cfg           *config.Config
 	repo          *repositories.SettingRepository
@@ -119,6 +125,12 @@ func (s *SettingsService) Combined() ([]models.Setting, error) {
 }
 
 func (s *SettingsService) Update(key, value string, actor *uint, ip string) error {
+	if key == "panel_timezone" && s.cfg.App.Separated {
+		return s.ManagedGeneral(context.Background(), nil, nil, &value, actor, ip)
+	}
+	if key == brandingKey {
+		return errors.New("use the panel branding form")
+	}
 	cleanValue := value
 	if key == "panel_timezone" {
 		normalizedTZ, err := s.NormalizeTimezone(value)
@@ -178,8 +190,7 @@ func (s *SettingsService) UserTheme(userID uint) string {
 }
 
 func (s *SettingsService) SetAccent(uid uint, accent string) error {
-	switch accent {
-	case "mint", "blue", "violet", "rose", "amber":
+	if branding.ValidAccent(accent) {
 		return s.userRepo.Set(uid, "ui_accent", accent)
 	}
 	return fmt.Errorf("invalid accent color")
@@ -929,7 +940,7 @@ func filterOutFullyInstalledPHPVersions(candidates, installedRuntime, installedF
 }
 
 func (s *SettingsService) SupportedTimezones() []string {
-	return []string{
+	zones := []string{
 		"UTC",
 		"Asia/Kolkata",
 		"Asia/Dubai",
@@ -951,6 +962,13 @@ func (s *SettingsService) SupportedTimezones() []string {
 		"America/Sao_Paulo",
 		"Pacific/Auckland",
 	}
+	current := utils.PanelLocation().String()
+	for _, z := range zones {
+		if z == current {
+			return zones
+		}
+	}
+	return append(zones, current)
 }
 
 func (s *SettingsService) NormalizeTimezone(value string) (string, error) {
@@ -958,7 +976,7 @@ func (s *SettingsService) NormalizeTimezone(value string) (string, error) {
 	if tz == "" {
 		tz = "UTC"
 	}
-	if _, err := time.LoadLocation(tz); err != nil {
+	if !utils.ValidZone(tz) {
 		return "", fmt.Errorf("invalid timezone")
 	}
 	return tz, nil
@@ -973,7 +991,6 @@ func (s *SettingsService) ApplyTimezone(value string) error {
 	if err != nil {
 		return fmt.Errorf("failed to load timezone: %w", err)
 	}
-	_ = os.Setenv("TZ", tz)
 	utils.SetPanelLocation(loc)
 	return nil
 }

@@ -52,6 +52,9 @@ func (r *SettingRepository) ManagedGeneral(domain, address, timezone *string, ap
 		if op != "" {
 			return apply(op, previous)
 		}
+		if timezone != nil && address == nil && domain == nil {
+			return apply("timezone", "")
+		}
 		if domain != nil && *domain != "" && timezone == nil && address == nil {
 			return apply("panel-domain", *domain)
 		}

@@ -12,6 +12,7 @@ require (
 	github.com/pkg/sftp v1.13.13
 	github.com/pquerna/otp v1.5.0
 	github.com/redis/go-redis/v9 v9.6.3
+	github.com/robfig/cron/v3 v3.0.1
 	github.com/shirou/gopsutil/v4 v4.26.3
 	github.com/valyala/fasthttp v1.70.0
 	golang.org/x/crypto v0.60.0

@@ -88,6 +88,7 @@ if(document.getElementById('dc-shell')){
   page('dc-settings',()=>import('./Settings.vue'))
   page('dc-docker',()=>import('./DockerWorkspace.vue'))
   page('dc-db-tabs',()=>import('./DockerDatabase.vue'))
+  page('dc-nginx',()=>import('./NginxEditor.vue'))
   page('pm-switch',()=>import('./Management.vue'))
   if(document.querySelector('#sa-form select')){
     import('./versions').then(({enhanceVersions})=>enhanceVersions(Icon))

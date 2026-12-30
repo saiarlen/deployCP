@@ -4,21 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ Title }} - {{ AppName }}</title>
+  {{ marks := panelBrand() }}
+  {{ include "panel_icons" }}
   {{ range _, module := PreloadModules }}
   <link rel="modulepreload" href="/assets/vendor/{{ module }}">
   {{ end }}
   <link rel="stylesheet" href="/assets/vendor/utilities.css?v={{ AssetVersion }}">
 
-  <link rel="icon" type="image/svg+xml" href="{{ deployCPFaviconURL() }}">
-  <link rel="shortcut icon" href="{{ deployCPFaviconURL() }}">
-  <link rel="apple-touch-icon" href="{{ deployCPFaviconURL() }}">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
   <meta name="csrf-token" content="{{ CSRFToken }}">
   <script defer src="/assets/vendor/lucide.min.js?v={{ AssetVersion }}"></script>
   <link rel="stylesheet" href="/assets/vendor/panel.css?v={{ AssetVersion }}">
   <script id="panel-entry" type="module" src="/assets/vendor/panel.js?v={{ AssetVersion }}"></script>
 </head>
-<body data-page="{{ Page }}" data-accent="{{ Accent }}" data-theme="{{ ThemeChoice }}" class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}">
+<body data-timezone="{{ panelZone() }}" data-page="{{ Page }}" data-accent="{{ Accent }}" data-theme="{{ ThemeChoice }}" class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}" style="{{ if isset(Accent) }}{{ accentVars(Accent) }}{{ end }}">
   <script>
     // Set the layout before the first visible element. Without JS the server
     // links and forms remain visible. A stalled module must never strand them.
@@ -46,12 +45,11 @@
   </script>
   <div id="ui-root" class="app-shell">
 
-    <div id="dc-shell" data-managed="{{ if HostManaged && CanAccessSettings }}true{{ else }}false{{ end }}" data-name="{{ AppName }}" data-token="{{ CSRFToken }}" data-host="{{ if isset(PanelHost) }}{{ PanelHost }}{{ end }}" data-title="{{ Title }}" data-role="{{ AuthUserRole }}" data-admin="{{ if CanAccessSettings }}true{{ else }}false{{ end }}" data-version="{{ AppVersion }}{{ if AppVersionIsDev && AppVersion!="dev" }} dev{{ end }}" data-user="{{ if AuthUser }}{{ authUserLabel(AuthUser) }}{{ else }}Account{{ end }}" data-theme="{{ if isset(ThemeChoice) }}{{ ThemeChoice }}{{ end }}" data-accent="{{ if isset(Accent) }}{{ Accent }}{{ end }}">
+    <div id="dc-shell" data-managed="{{ if HostManaged && CanAccessSettings }}true{{ else }}false{{ end }}" data-name="{{ AppName }}" data-logo-name="{{ marks.Name }}" data-logo-path="{{ marks.Mark().Path }}"{{ if Page == "settings_index" }} data-logo-id="{{ marks.Logo }}" data-favicon="{{ marks.Favicon }}"{{ end }} data-token="{{ CSRFToken }}" data-host="{{ if isset(PanelHost) }}{{ PanelHost }}{{ end }}" data-title="{{ Title }}" data-role="{{ AuthUserRole }}" data-admin="{{ if CanAccessSettings }}true{{ else }}false{{ end }}" data-version="{{ AppVersion }}{{ if AppVersionIsDev && AppVersion!="dev" }} dev{{ end }}" data-user="{{ if AuthUser }}{{ authUserLabel(AuthUser) }}{{ else }}Account{{ end }}" data-theme="{{ if isset(ThemeChoice) }}{{ ThemeChoice }}{{ end }}" data-accent="{{ if isset(Accent) }}{{ Accent }}{{ end }}">
       <div class="dc-preview" aria-hidden="true">
         <div class="dc shell-nav">
           <div class="shell-brand">
-            <svg width="26" height="28" viewBox="0 0 30 32" fill="currentColor"><path d="M14 1h13L15 15H2z"/><path d="M13 12h15L8 32l5-14H1l2-3h8z"/></svg>
-            <span>{{ AppName }}</span>
+            <svg viewBox="0 0 32 32" width="26" height="28" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="{{ marks.Mark().Path }}"/></svg><span>{{ if marks.Name != "" }}{{ marks.Name }}{{ else }}{{ AppName }}{{ end }}</span>
           </div>
           <div class="boot-links"></div>
         </div>

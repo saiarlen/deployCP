@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ Title }} - {{ AppName }}</title>
+  {{ marks := panelBrand() }}
+  {{ include "panel_icons" }}
   <link rel="stylesheet" href="/assets/vendor/utilities.css?v={{ AssetVersion }}">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
 
@@ -16,8 +18,8 @@
   <div class="auth-shell">
     <div class="auth-topbar">
       <div class="auth-brand">
-        <span class="auth-brand-mark"><i data-lucide="zap" style="width:14px;height:14px;stroke-width:2.5"></i></span>
-        <h1 class="auth-brand-title">{{ AppName }}</h1>
+        <span class="auth-brand-mark"><svg viewBox="0 0 32 32" width="16" height="16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="{{ marks.Mark().Path }}"/></svg></span>
+        <h1 class="auth-brand-title">{{ if marks.Name != "" }}{{ marks.Name }}{{ else }}{{ AppName }}{{ end }}</h1>
       </div>
     </div>
     <div class="auth-center">
@@ -35,6 +37,7 @@
           <label class="auth-label">
             Setup token
             <input class="field auth-input" type="password" name="setup_token" required autocomplete="off" placeholder="Token from the server installer">
+            <span class="block text-xs mt-1 opacity-80">Valid for 60 minutes. For a new token, run <code class="block">sudo deploycp setup-token</code></span>
           </label>
           {{ end }}
           <label class="auth-label">

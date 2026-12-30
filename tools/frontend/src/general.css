@@ -57,3 +57,9 @@
  .pg-heading .pm-link{font-size:12px}
  .pg-actions{align-items:start}
 }
+.pg-delete{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);justify-items:start}
+.pg-delete .pg-actions{width:100%;justify-content:flex-start;align-items:end}
+.pg-delete .pg-actions label{display:grid;gap:6px;max-width:100%;min-width:0}
+.pg-delete .pg-actions select{width:100%;min-width:0}
+.pg-delete .pg-actions p{font-size:13px;max-width:44ch}
+.pg-delete .pg-delete-docker{display:flex;align-items:baseline;gap:8px}

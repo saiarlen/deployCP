@@ -378,7 +378,7 @@ func (s *DashboardService) persistSnapshot(metrics DashboardLiveMetrics) error {
 		Load15:       metrics.Load15,
 		NetworkRxBps: metrics.NetworkRxBps,
 		NetworkTxBps: metrics.NetworkTxBps,
-		CreatedAt:    time.Now(),
+		CreatedAt:    time.Now().UTC(),
 	})
 }
 

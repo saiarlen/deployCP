@@ -30,6 +30,26 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "panel-ip-init" && panelcli.Installed() {
+		if e := hostops.EnableInitialPanelIP(hostops.PanelAccess{IP: os.Args[2], Port: hostops.DefaultPanelPort, Sources: strings.Split(os.Args[3], ",")}); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "purge-retired" {
+		if len(os.Args) != 5 || os.Args[4] != "--confirm" {
+			log.Fatal("usage: deploycp purge-retired SITE_ID PRIMARY_DOMAIN --confirm")
+		}
+		id, e := strconv.ParseUint(os.Args[2], 10, 32)
+		if e != nil || id == 0 {
+			log.Fatal("invalid site ID")
+		}
+		if e = hostops.PurgeRetired(context.Background(), uint(id), os.Args[3]); e != nil {
+			log.Fatalf("retired site purge refused or incomplete: %v", e)
+		}
+		log.Printf("Purged retired platform %d", id)
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "runtime-ready" {
 		if err := hostops.RuntimeReady(os.Args[2], os.Args[3]); err != nil {
 			log.Fatal(err)
@@ -66,6 +86,11 @@ func main() {
 	}
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
+		case "panel-ip-disable":
+			if e := hostops.DisablePanelIP(); e != nil {
+				log.Fatal(e)
+			}
+			return
 		case "refresh-runtime-catalogs":
 			if err := hostops.RefreshCatalogs(context.Background()); err != nil {
 				log.Fatal(err)
@@ -213,7 +238,7 @@ func main() {
 	if cmd == panelcli.RepairDefaults && !platformCLI {
 		log.Fatal("internal bootstrap operation requires the controller")
 	}
-	inspect := cmd == "inventory" || preview || cmd == panelcli.VerifyState || cmd == panelcli.RepairDefaults
+	inspect := cmd == panelcli.SetupToken || cmd == "inventory" || preview || cmd == panelcli.VerifyState || cmd == panelcli.RepairDefaults
 	batch := cmd == "reconcile-managed" && !preview && selected == 0
 	if platformCLI && !inspect && !batch && !panelcli.Supported(cmd, selected) {
 		log.Fatal("a single platform is required")
@@ -252,6 +277,15 @@ func main() {
 			log.Fatal(err)
 		}
 		cfg.App.Separated = platformCLI
+		if cmd == panelcli.SetupToken {
+			if len(os.Args) != 2 || !platformCLI {
+				log.Fatal("usage: sudo deploycp setup-token")
+			}
+			if e := bootstrap.RotateSetupToken(cfg, os.Stdout); e != nil {
+				log.Fatal(e)
+			}
+			return
+		}
 		if cmd == panelcli.VerifyState || cmd == panelcli.RepairDefaults {
 			if !platformCLI {
 				log.Fatal("panel state verification requires the controller")

@@ -30,8 +30,14 @@ func (s *WebsiteService) editManaged(ctx context.Context, site *models.Website, 
 		return err
 	}
 	edit.SiteRef = ref
+	if actor != nil && (op == "site-limit" || op == "site-vhost") {
+		edit.Actor = *actor
+	}
 	err = s.repo.EditManaged(site, func() error {
-		_, e := hostops.Call(ctx, hostops.Request{Operation: op, Edit: &edit}, nil)
+		result, e := hostops.Call(ctx, hostops.Request{Operation: op, Edit: &edit}, nil)
+		if e != nil && result == "invalid" {
+			return fmt.Errorf("rules conflict with the saved advanced configuration. Review both in Advanced")
+		}
 		return e
 	})
 	if err != nil {
@@ -297,7 +303,7 @@ func runtimeVariables(env map[string]string) map[string]string {
 	return vars
 }
 
-func (s *WebsiteService) UpdateVhost(ctx context.Context, id uint, input string, actor *uint, ip string) error {
+func (s *WebsiteService) UpdateVhost(ctx context.Context, id uint, input, revision string, actor *uint, ip string) error {
 	if !s.cfg.App.Separated {
 		return fmt.Errorf("managed site required")
 	}
@@ -308,6 +314,9 @@ func (s *WebsiteService) UpdateVhost(ctx context.Context, id uint, input string,
 	site, err := s.repo.Find(id)
 	if err != nil {
 		return err
+	}
+	if revision != strconv.FormatInt(site.UpdatedAt.UnixNano(), 10) {
+		return fmt.Errorf("platform changed. Refresh the Nginx tab before saving")
 	}
 	kind := site.Type
 	if site.UsesRuntimeProxy() {

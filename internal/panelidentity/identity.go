@@ -3,6 +3,7 @@ package panelidentity
 
 import (
 	"errors"
+	"os"
 	"os/user"
 	"strconv"
 )
@@ -24,4 +25,13 @@ func UID() (uint32, error) {
 		return 0, errors.New("invalid controller account")
 	}
 	return uint32(uid), nil
+}
+
+// NginxAccount is the distribution worker identity, used both for file
+// ownership and for authenticating the peer on the ingress socket.
+func NginxAccount() string {
+	if _, err := os.Stat("/etc/redhat-release"); err == nil {
+		return "nginx"
+	}
+	return "www-data"
 }

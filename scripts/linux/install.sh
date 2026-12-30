@@ -181,21 +181,21 @@ install_packages() {
         guard_new_proftpd
       fi
       apt_get_install update -y
-      apt_get_install install -y nginx certbot curl tar sqlite3 ca-certificates openssl procps cron sudo bubblewrap util-linux "${extra[@]}" ufw fail2ban logrotate acl
+      apt_get_install install -y nginx certbot curl tar sqlite3 ca-certificates tzdata openssl procps cron sudo bubblewrap util-linux "${extra[@]}" ufw fail2ban logrotate acl
       ;;
     dnf)
       # EL minimal images provide curl-minimal, which conflicts with curl.
       command -v curl >/dev/null || extra+=(curl)
-      dnf install -y nginx certbot tar sqlite sqlite-libs ca-certificates openssl procps-ng cronie openssh-clients sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
+      dnf install -y nginx certbot tar sqlite sqlite-libs ca-certificates tzdata openssl procps-ng cronie openssh-clients sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
       ;;
     yum)
-      yum install -y nginx certbot curl tar sqlite ca-certificates openssl procps-ng cronie openssh-clients sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
+      yum install -y nginx certbot curl tar sqlite ca-certificates tzdata openssl procps-ng cronie openssh-clients sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
       ;;
     zypper)
       zypper --non-interactive install nginx certbot curl tar sqlite3 ca-certificates openssl procps cron openssh sudo bubblewrap util-linux "${extra[@]}" firewalld fail2ban logrotate acl
       ;;
     pacman)
-      pacman -Sy --noconfirm nginx certbot curl tar sqlite ca-certificates openssl procps-ng cronie openssh sudo bubblewrap util-linux "${extra[@]}" ufw fail2ban logrotate acl
+      pacman -Sy --noconfirm nginx certbot curl tar sqlite ca-certificates tzdata openssl procps-ng cronie openssh sudo bubblewrap util-linux "${extra[@]}" ufw fail2ban logrotate acl
       ;;
     *)
       echo "unsupported package manager" >&2
@@ -595,10 +595,19 @@ read_env_value() {
 
 ensure_firewall_access() {
   # The panel listens only on loopback. Public HTTPS goes through Nginx.
-  local ssh_port ports port ufw_status
+  local ssh_port ports port ufw_status session_port
   local -a ssh_ports
   ports=$(bash "$CORE_DIR/scripts/linux/ssh-protection.sh" ports)
   IFS=, read -ra ssh_ports <<<"$ports"
+  # Refuse to activate a new firewall on an incomplete SSH inventory.
+  # The session port is evidence to check, never an instruction to open a port.
+  read -r _ _ _ session_port <<<"${SSH_CONNECTION:-}" || true
+  if [[ -n $session_port && ( ! $session_port =~ ^[1-9][0-9]{0,4}$ || ,$ports, != *",$session_port,"* ) ]]; then
+    install_error "SSH session port does not match the detected SSH listeners. Check the active SSH service and resume before enabling the firewall."
+  fi
+  if [[ ,$ports, == *,80,* || ,$ports, == *,443,* ]]; then
+    install_error "SSH already uses a web port. Resolve the conflict before enabling HTTP and HTTPS."
+  fi
   if command -v "$UFW_BINARY" >/dev/null 2>&1; then
     ufw_status=$(LC_ALL=C "$UFW_BINARY" status)
     # An active firewall may already restrict SSH by source. Leave those
@@ -1013,6 +1022,33 @@ DISPLAY_VERSION="$(read_env_value "${ENV_FILE}" "APP_VERSION")"
 DISPLAY_VERSION="${DISPLAY_VERSION:-$(resolved_release_version)}"
 DISPLAY_VERSION="${DISPLAY_VERSION:-dev}"
 PANEL_URL="http://${SERVER_IP}:${DISPLAY_PORT}"
+# Fresh install only. Never widen access when sudo stripped the SSH identity.
+setup_host=""
+ssh_port=""
+read -r ssh_client _ ssh_server ssh_port <<<"${SSH_CONNECTION:-}" || true
+if [[ -z $ssh_client && -t 1 ]]; then
+  ssh_client=$(who -m --ips 2>/dev/null | awk '{gsub(/[()]/,"",$NF); print $NF}' || true)
+fi
+if [[ ! $ssh_client =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || $ssh_client == 127.* || $ssh_client == 0.* ]]; then ssh_client=""; fi
+panel_allow="${DEPLOYCP_PANEL_ALLOW:-$ssh_client}"
+if [[ -f "$setup_path" && ${DEPLOYCP_PANEL_IP:-auto} != off && -n $panel_allow && $ssh_port != 8103 ]]; then
+  candidate="${DEPLOYCP_PANEL_IP:-}"
+  if [[ -z $candidate || $candidate == auto ]]; then
+    candidate=""
+    if is_public_ipv4 "$ssh_server"; then
+      candidate="$ssh_server"
+    elif [[ $ssh_server =~ ^[0-9.]+$ && -f /etc/deploycp/panel-ip/$ssh_server/fullchain.pem ]]; then
+      candidate="$ssh_server"
+    else
+      candidate=$(detected_external_ipv4 || true)
+    fi
+  fi
+  # The HTTP-01 challenge must reach this machine even behind NAT.
+  if [[ -n $candidate ]] && "$CORE_DIR/bin/deploycp" panel-ip-init "$candidate" "$panel_allow"; then
+    setup_host=$candidate
+    PANEL_URL="https://$setup_host:8103"
+  fi
+fi
 
 echo ""
 echo "╔══════════════════════════════════════════════════════════════╗"
@@ -1027,10 +1063,30 @@ print_summary_row "Service" "systemctl status ${SERVICE_NAME}"
 print_summary_row "Logs" "journalctl -u ${SERVICE_NAME} -f"
 echo "╠══════════════════════════════════════════════════════════════╣"
 if [[ -f "$setup_path" ]]; then
-  print_summary_row "Setup token" "sudo cat $setup_path"
-  echo "Open a tunnel from your computer, then visit the local panel URL"
-  echo "ssh -N -L $DISPLAY_PORT:127.0.0.1:$DISPLAY_PORT user@your-server"
-  echo "Configure a panel hostname in Settings for public HTTPS access."
+  if [[ -n $setup_host ]]; then
+    echo "Open $PANEL_URL/setup"
+    echo "Allowed IPv4 sources: $panel_allow"
+    echo "If needed, allow TCP 8103 from these sources in your cloud firewall."
+    echo "Keep this address or add a panel domain in Settings > General."
+  else
+    echo "Direct HTTPS was not configured. Use the SSH tunnel below."
+    if [[ -z $panel_allow ]]; then echo "No trusted SSH client IPv4 detected. Set allowed addresses in Settings > General."; fi
+    if [[ $ssh_port == 8103 ]]; then echo "Port 8103 is in use by SSH. Choose another HTTPS port in Settings > General."; fi
+  fi
+  set +x
+  if [[ -t 1 && -t 2 ]] && setup_secret=$("$CORE_DIR/bin/deploycp" setup-token) && [[ $setup_secret =~ ^[0-9a-f]{48}$ ]]; then
+    printf 'One-time setup token (60 minutes): %s\n' "$setup_secret"
+  fi
+  unset setup_secret
+  echo "Setup token recovery: sudo deploycp setup-token"
+  if [[ ! $ssh_port =~ ^[1-9][0-9]{0,4}$ ]]; then
+    ssh_port=$(bash "$CORE_DIR/scripts/linux/ssh-protection.sh" ports 2>/dev/null || true)
+    ssh_port=${ssh_port%%,*}
+  fi
+  echo "SSH fallback from your computer"
+  echo "ssh -N -p ${ssh_port:-22} -L $DISPLAY_PORT:127.0.0.1:$DISPLAY_PORT user@your-server"
+  echo "Then open http://127.0.0.1:$DISPLAY_PORT/setup"
+
 fi
 echo "╚══════════════════════════════════════════════════════════════╝"
 echo ""

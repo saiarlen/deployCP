@@ -859,7 +859,7 @@ SFTP
   appid=$(sql "select id from site_users where username='secondeditor' and website_id=3")
   [[ -n $appid ]]
   page /profile
-  submit /websites/1/delete /platforms
+  submit /websites/1/delete /platforms -d "confirm_domain=first.test&backups=keep"
   [[ $(sql 'select site_user_id from platforms where id=1') == "$owner" ]]
   page /profile
   local before=$(getent shadow editorone)
@@ -885,17 +885,12 @@ SFTP
   sleep 0.2
   page /profile
   submit "/apps/3/manage/site-user/$appid/delete" "$app#ssh"
-  [[ $(sql "select username from site_users where id=$appid") == secondeditor ]]
-  [[ $(passwd -S secondeditor) == "secondeditor P "* ]]
-  wait "$session"
-  page /profile
-  submit "/apps/3/manage/site-user/$appid/delete" "$app#ssh"
+  if wait "$session"; then echo 'Expected the removed login session to terminate'; return 1; fi
   page /profile
   submit "/websites/1/manage/site-user/$id/delete" "$web#ssh"
   [[ $(sql "select count(*) from site_users where id in ($id,$appid)") == 0 ]]
   for login in editorone secondeditor; do
-    [[ $(getent passwd "$login") == *:/nonexistent:/usr/sbin/nologin && $(passwd -S "$login") == "$login L "* ]]
-    [[ $(id -nG "$login") == "$login" ]]
+    if getent passwd "$login" || getent group "$login"; then return 1; fi
   done
   unset SSH_ASKPASS SSH_ASKPASS_REQUIRE DISPLAY LAB_PASSWORD
   [[ $(getent shadow firstuser) == "$p0" && $(sql 'pragma quick_check') == ok ]]
@@ -1012,6 +1007,7 @@ check_managed_general() {
   page /profile
   submit /settings/general '/settings?tab=general' -d panel_timezone=Asia/Kolkata
   [[ $(sql "select value from settings where key='panel_timezone'") == Asia/Kolkata ]]
+  [[ $(timedatectl show -p Timezone --value) == Asia/Kolkata && $(date +%z) == +0530 ]]
   [[ $(sha256sum "$path") == "$original" ]]
   for change in 'panel_custom_domain=first.test' 'proftpd_masquerade_address=bad%0ADefaultRoot%20/' 'proftpd_masquerade_address=127.0.0.1';do
     page /profile
@@ -1025,14 +1021,17 @@ check_managed_general() {
   cp -p "$path" /tmp/ftp-good
   echo '# preserved' >>"$path"
   page /profile
-  submit /settings/general '/settings?tab=general' -d 'proftpd_masquerade_address=&panel_timezone=UTC'
+  submit /settings/general '/settings?tab=general' -d 'proftpd_masquerade_address='
   grep -Fx '# preserved' "$path"
   [[ $(sql "select value from settings where key='proftpd_masquerade_address'") == 192.0.2.29 ]]
   [[ $(sql "select value from settings where key='panel_timezone'") == Asia/Kolkata ]]
   cp -p /tmp/ftp-good "$path"
   page /profile
-  submit /settings/general '/settings?tab=general' -d 'proftpd_masquerade_address=&panel_timezone=UTC'
+  submit /settings/general '/settings?tab=general' -d 'proftpd_masquerade_address='
   [[ $(sha256sum "$path") == "$original" ]]
+  page /profile
+  submit /settings/general '/settings?tab=general' -d panel_timezone=UTC
+  [[ $(timedatectl show -p Timezone --value) == UTC && $(date +%z) == +0000 ]]
   [[ $(sql "select value from settings where key='panel_timezone'") == UTC ]]
   systemctl is-active --quiet proftpd
   echo 'PASS panel timezone, scoped FTP changes, unchanged operator file and database rollback'
@@ -1744,14 +1743,20 @@ check_managed_edits() {
   page /profile
   submit /websites/1 "$first" -d "name=bad&type=static&root_path=$site/second.test/htdocs"
   [[ $(sql 'select name from platforms where id=1') == renamed ]]
-  page /profile
-  submit /websites/1/manage/vhost "$first#vhost" --data-urlencode 'directives=gzip on;'
+  page "$first#vhost"
+  original_revision=$(field revision)
+  [[ $original_revision =~ ^[0-9]+$ ]]
+  submit /websites/1/manage/vhost "$first#vhost" -d "revision=$original_revision" --data-urlencode 'directives=gzip on;'
   grep -q 'gzip on;' /etc/nginx/sites-enabled/dcp-1.conf
   page "$first#vhost"
-  submit /websites/1/manage/vhost "$first#vhost" --data-urlencode 'directives=include foo;'
+  [[ $(field revision) != "$original_revision" ]]
+  submit /websites/1/manage/vhost "$first#vhost" -d "revision=$original_revision" --data-urlencode 'directives=etag on;'
   [[ $(sql 'SELECT custom_directives FROM platforms WHERE id=1') == 'gzip on;' ]]
-  page /profile
-  submit /websites/1/manage/upload-limit "$first#vhost" -d client_max_body_size=22M
+  page "$first#vhost"
+  submit /websites/1/manage/vhost "$first#vhost" -d "revision=$(field revision)" --data-urlencode 'directives=include foo;'
+  [[ $(sql 'SELECT custom_directives FROM platforms WHERE id=1') == 'gzip on;' ]]
+  page "$first#vhost"
+  submit /websites/1/manage/upload-limit "$first#vhost" -d "revision=$(field revision)" -d client_max_body_size=22M
   grep -q 'gzip on;' /etc/nginx/sites-enabled/dcp-1.conf
   echo 'PASS validated vhost edits, invalid directive refusal and preservation'
   grep -q 'client_max_body_size 22M;' /etc/nginx/sites-enabled/dcp-1.conf
@@ -1818,7 +1823,7 @@ check_managed_removal() {
   cp "$unit" /tmp/original-unit
   echo '# operator edit' >>"$unit"
   page /profile
-  submit /apps/6/delete /platforms
+  submit /apps/6/delete /platforms -d "confirm_domain=python.test&backups=keep"
   [[ $(sql 'select count(*) from platforms where id=6') == 1 && -d $site/python.test ]]
   grep -q 'operator edit' "$unit"
   cp /tmp/original-unit "$unit"
@@ -1833,12 +1838,20 @@ check_managed_removal() {
   submit /websites/6/manage/create-app "$ref#runtime" -d port=19016
   sleep 0.5
   [[ $(curl -fsS -H 'Host: python.test' http://127.0.0.1/) == python ]]
+  # A wrapper can outlive its cron.d entry after interrupted job removal.
+  local wrapper
+  [[ -d /var/lib/deploycp/cron ]] || mkdir -m 0755 /var/lib/deploycp/cron
+  wrapper=$(mktemp /var/lib/deploycp/cron/deploycp-website-6-XXXXXXXX.sh)
   page /profile
-  submit /apps/6/delete /platforms
+  submit /apps/6/delete /platforms -d "confirm_domain=python.test&backups=keep"
+  [[ -f $wrapper && -f $unit && -d $site/python.test ]]
+  unlink "$wrapper"
+  page /profile
+  submit /apps/6/delete /platforms -d "confirm_domain=python.test&backups=keep"
   [[ $(sql 'select count(*) from platforms where id=6') == 0 && ! -e $site/python.test ]]
-  [[ ! -e $unit && -f $archive/dcp-6/htdocs/app.py && ! -e /etc/nginx/sites-enabled/dcp-6.conf ]]
+  [[ ! -e $unit && ! -e $archive/dcp-6 && ! -e /etc/nginx/sites-enabled/dcp-6.conf ]]
   [[ $(stat -c %a "$archive") == 700 ]]
-  if runuser -u deploycp-panel -- test -r "$archive/dcp-6/htdocs/app.py"; then return 1; fi
+  [[ ! -e /var/lib/deploycp/registry/dcp-6.json.retired && ! -e /var/lib/deploycp/registry/dcp-6.json.purge ]]
   # The host default Python version stays protected even without a site.
   runtime_action python remove python3.11.2 400
   runtime_action node add node18.20 200
@@ -1853,13 +1866,13 @@ check_managed_removal() {
   runtime_action node remove node18.20 200
   [[ ! -e /var/lib/deploycp/runtimes/node/node18.20 ]]
   page /profile
-  submit /websites/2/delete /platforms
-  [[ ! -e /etc/php/8.2/fpm/pool.d/dcp-2.conf && ! -e $site/second.test && -e $archive/dcp-2/htdocs/index.php ]]
+  submit /websites/2/delete /platforms -d "confirm_domain=second.test&backups=keep"
+  [[ ! -e /etc/php/8.2/fpm/pool.d/dcp-2.conf && ! -e $site/second.test && ! -e $archive/dcp-2 ]]
   ref="/platforms/$(printf website:1 | base64 | tr -d '=')"
   page /profile
   submit /websites/1/manage/ftp-users "$ref#ftp" -d 'username=protectftp&password=Virtual-Test-Only-567'
   page /profile
-  submit /websites/1/delete /platforms
+  submit /websites/1/delete /platforms -d "confirm_domain=first.test&backups=keep"
   [[ $(sql 'select count(*) from platforms where id=1') == 1 ]]
   [[ $(curl -fsS -H 'Host: first.test' http://127.0.0.1/) == preserved ]]
   local fid
@@ -1867,10 +1880,9 @@ check_managed_removal() {
   page /profile
   submit "/websites/1/manage/ftp-users/$fid/delete" "$ref#ftp"
   page /profile
-  submit /websites/1/delete /platforms
-  [[ $(sql 'select count(*) from platforms where id=1') == 0 && -f $archive/dcp-1/htdocs/index.html ]]
-  [[ $(getent passwd firstuser | cut -d: -f6) == "$archive/dcp-1" ]]
-  [[ $(passwd -S firstuser | awk '{print $2}') == L ]]
+  submit /websites/1/delete /platforms -d "confirm_domain=first.test&backups=keep"
+  [[ $(sql 'select count(*) from platforms where id=1') == 0 && ! -e $archive/dcp-1 ]]
+  if getent passwd firstuser || getent group firstuser; then return 1; fi
   [[ $(curl -fsS -H 'Host: node.test' http://127.0.0.1/) == node ]]
   [[ $(curl --resolve third.test:443:127.0.0.1 -kfsS https://third.test/) == go-fixture ]]
   [[ $(sql 'PRAGMA quick_check') == ok ]]

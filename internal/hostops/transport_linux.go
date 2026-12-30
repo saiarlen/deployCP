@@ -126,7 +126,10 @@ func Call(ctx context.Context, r Request, lock *os.File) (string, error) {
 	if r.Docker != nil {
 		timeout = 42 * time.Minute
 	}
-	if r.Operation == "panel-domain" || r.Operation == "tls-issue" || r.Operation == "tls-renew" || r.Operation == "site-git" {
+	if r.Operation == "site-purge" {
+		timeout = 6 * time.Minute
+	}
+	if r.Access != nil || r.Operation == "panel-domain" || r.Operation == "tls-issue" || r.Operation == "tls-renew" || r.Operation == "site-git" {
 		timeout = 4 * time.Minute
 	}
 	if r.Operation == "runtime-prepare" || r.Operation == "site-git" && r.Git != nil && r.Git.BuildPreset != "" {

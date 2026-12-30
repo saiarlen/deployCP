@@ -21,6 +21,7 @@ cp "$deps/reka-ui/NOTICE" "$out/reka-ui.notice.txt"
 for name in @floating-ui/{core,dom,utils,vue} @internationalized/{date,number} @swc/helpers @tanstack/{virtual-core,vue-virtual} @vueuse/{core,metadata,shared} aria-hidden defu ohash; do
   cp "$deps/$name/LICENSE" "$out/${name//\//-}.license.txt"
 done
+cp "$deps/@fontsource-variable/jetbrains-mono/LICENSE" "$out/jetbrains-mono.license.txt"
 cp "$deps/@fontsource-variable/inter/LICENSE" "$out/inter.license.txt"
 "$deps/.bin/vite" build --mode auth --config tools/frontend/vite.config.mjs --outDir "$PWD/$out"
 "$deps/.bin/vite" build --config tools/frontend/vite.config.mjs --outDir "$PWD/$out"

@@ -27,13 +27,18 @@ document.addEventListener('DOMContentLoaded', () => {
     var fmUploadQueue = [];
     var fmUploadBusy = false;
     var fmMonaco = null;
-    var fmKeyboardActive = false;
+    const documents = new Map();
+    let activeDoc = null, editing = false, openingEditor = null, closing = false;
+    let showHidden = true, fileFilter = 'all';
+    const history = [];
+    let historyIndex = -1;
+    const settings = {fontSize:13, wordWrap:'on', minimap:window.innerWidth>900};
     const editorTheme = () => document.body.classList.contains('light-theme') ? 'vs' : 'vs-dark';
     window.addEventListener('dc-theme', () => {
       if (fmMonaco) monaco.editor.setTheme(editorTheme());
     });
 
-    require.config({ paths: { vs: '/assets/vendor/vs' } });
+    require.config({ paths: { vs: new URL('/assets/vendor/vs', location.origin).href } });
     var extLangs = {
       js:'javascript',jsx:'javascript',mjs:'javascript',ts:'typescript',tsx:'typescript',json:'json',
       html:'html',htm:'html',css:'css',scss:'scss',less:'less',php:'php',py:'python',go:'go',
@@ -48,7 +53,8 @@ document.addEventListener('DOMContentLoaded', () => {
       var n = name.toLowerCase();
       if (n === 'dockerfile') return 'dockerfile';
       if (n === 'makefile') return 'makefile';
-      return extLangs[n.split('.').pop()] || 'plaintext';
+      const ext=n.split('.').pop();
+      return Object.hasOwn(extLangs,ext)?extLangs[ext]:'plaintext';
     }
 
     function fmToast(ok, msg) {
@@ -105,7 +111,10 @@ document.addEventListener('DOMContentLoaded', () => {
         var result = { rm: 'removed', chmod: 'changed', mkdir: 'added', mkfile: 'added', rename: 'added', paste: 'added', archive: 'added', extract: 'added' }[params.cmd];
         var error = data && data.error;
         const expected = ['rm','paste'].includes(params.cmd)?params['targets[]'].length:1;
-        if (!error && result && (!Array.isArray(data?.[result]) || data[result].length!==expected)) {
+        const removed=params.cmd==='rm' || (params.cmd==='paste' && params.cut==='1') ? params['targets[]'] : null;
+        if (!error && result && (!Array.isArray(data?.[result]) || data[result].length!==expected ||
+            (removed && (!Array.isArray(data.removed) || data.removed.length!==expected || removed.some((hash,i)=>hash!==data.removed[i]))) ||
+            (params.cmd==='chmod' && data.changed[0]?.hash!==params.target))) {
           error = 'Could not verify the operation. Refresh the folder.';
         }
         if (error) {
@@ -137,7 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function fmFormatDate(ts) {
       if (!ts) return '';
       var d = new Date(ts * 1000);
-      return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+      return d.toLocaleDateString(undefined,{timeZone:document.body.dataset.timezone}) + ' ' + d.toLocaleTimeString([], {timeZone:document.body.dataset.timezone,hour:'2-digit',minute:'2-digit'});
     }
 
     function fmIsText(name, mime) {
@@ -146,7 +155,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (lowerName === 'dockerfile' || lowerName === 'makefile') return true;
       if (mime && (mime.indexOf('text/') === 0 || mime === 'application/json' || mime === 'application/javascript' || mime === 'application/xml' || mime === 'application/x-httpd-php' || mime === 'application/x-sh')) return true;
       var ext = lowerName.indexOf('.') >= 0 ? lowerName.split('.').pop() : '';
-      return !!extLangs[ext];
+      return Object.hasOwn(extLangs,ext);
     }
 
     function fmIsArchive(file) {
@@ -219,7 +228,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const byID = name => document.getElementById('fm-'+name);
-    const rows = byID('rows'), tree = byID('sidebar'), warning = byID('warning');
+    const rows = byID('rows'), tree = byID('sidebar'), branches = byID('branches'), warning = byID('warning');
     const search = document.createElement('input');
     search.id = 'fm-search';
     search.type = 'search';
@@ -237,7 +246,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let sortBy = 'name', direction = 1, folderFiles = [];
     let opening = false, writing = false, retryFolder;
     const folderPath = () => (fmRootPath.replace(/\/$/, '') + (fmCwdPath === '/' ? '' : fmCwdPath)) || '/';
-    const canAct = () => fmCwd && warning.hidden && !opening && !writing && !fmUploadBusy && !openingEditor;
+    const canAct = () => fmCwd && warning.hidden && !opening && !writing && !fmUploadBusy && !openingEditor && !closing;
     const icon = name => '<i data-lucide="'+name+'"></i>';
 
     function fmSyncSelectionUI() {
@@ -265,7 +274,17 @@ document.addEventListener('DOMContentLoaded', () => {
       byID('btn-back').disabled = !fmCwdParent || writing || !!openingEditor;
       byID('btn-refresh').disabled = opening || writing || !!openingEditor;
       byID('copy-path').disabled = !fmCwd;
-      for (const button of fm.querySelectorAll('#fm-new,#fm-btn-upload,#fm-paste,[data-bulk],.fm-actions-menu')) button.disabled = disabled;
+      const navigating = opening || writing || fmUploadBusy || !!openingEditor || closing;
+      byID('history-back').disabled = navigating || historyIndex<=0;
+      byID('history-forward').disabled = navigating || historyIndex>=history.length-1;
+      byID('edit-path').disabled = navigating || !fmRootHash;
+      byID('hidden').disabled = navigating;
+      byID('code').disabled = navigating || (!fmCwd && !documents.size);
+      byID('browse').disabled = !!openingEditor || writing || closing;
+      byID('editor-save').disabled = disabled || !activeDoc;
+      byID('editor-close').disabled = navigating;
+      for(const btn of byID('tabs').querySelectorAll('button'))btn.disabled=navigating;
+      for (const button of fm.querySelectorAll('#fm-new,#fm-btn-upload,#fm-paste,[data-bulk],.fm-actions-menu,[data-quick]')) button.disabled = disabled;
       byID('clipboard').hidden = !fmClipboard;
       if (fmClipboard) {
         const label = byID('clipboard').querySelector('span');
@@ -275,9 +294,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const count = fmVisibleFiles.length;
       const folders = fmVisibleFiles.filter(f=>f.mime==='directory').length;
       const bytes = fmVisibleFiles.reduce((n,f)=>n+(f.mime==='directory'?0:Number(f.size)||0),0);
-      const total = search.value ? count+' of '+folderFiles.length : count;
+      const filtered = !!search.value || fileFilter!=='all' || !showHidden;
+      const total = filtered ? count+' of '+folderFiles.length : count;
       const summary = opening ? 'Opening folder…' : !fmCwd ? 'Folder unavailable' :
-        total+' item'+((search.value?folderFiles.length:count)===1?'':'s')+' · '+folders+' folder'+(folders===1?'':'s')+
+        total+' item'+((filtered?folderFiles.length:count)===1?'':'s')+' · '+folders+' folder'+(folders===1?'':'s')+
         ' · '+(count-folders)+' file'+(count-folders===1?'':'s')+' · '+fmFormatSize(bytes);
       if (byID('statusbar').textContent !== summary) byID('statusbar').textContent = summary;
     }
@@ -289,7 +309,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     for(const button of fm.querySelectorAll('.fm-toolbar button[title]')){
       button.setAttribute('aria-label',button.title);
-      button.removeAttribute('title');
     }
     function fmShowOverlay(selector) {
       one(selector).style.display='flex';
@@ -309,6 +328,7 @@ document.addEventListener('DOMContentLoaded', () => {
       one('#fm-modal-subtitle').hidden = !options.subtitle;
       one('#fm-modal-body').innerHTML = options.body || '';
       one('#fm-modal-confirm').textContent = options.confirmText || 'Save';
+      one('#fm-modal-cancel').hidden = options.cancelText===false;
       one('#fm-modal-cancel').textContent = options.cancelText || 'Cancel';
       modal.onSubmit = options.onSubmit || null;
       fmShowOverlay('#fm-modal');
@@ -363,6 +383,9 @@ document.addEventListener('DOMContentLoaded', () => {
         subtitle: 'Apply a Unix mode such as 0644 or 0755.',
         confirmText: 'Apply Permissions',
         body:
+          '<div class="fm-permissions"><span></span><span>Read</span><span>Write</span><span>Execute</span>'+
+          ['Owner','Group','Others'].map(who=>'<span>'+who+'</span>'+['read','write','execute'].map(bit=>
+            '<input type="checkbox" aria-label="'+who+' '+bit+'">').join('')).join('')+'</div>'+
           '<div class="fm-modal-field">' +
             '<label for="fm-perm-mode">Permission mode</label>' +
             '<input class="field" id="fm-perm-mode" name="mode" pattern="0?[0-7]{3}" title="Use 000 to 777, optionally prefixed with 0" value="' + fmEscape(file.perms || '0755') + '" placeholder="0755" required>' +
@@ -378,6 +401,16 @@ document.addEventListener('DOMContentLoaded', () => {
           }, null, { button: one('#fm-modal-confirm'), buttonText: 'Applying...', busyText: 'Updating permissions...' });
         }
       });
+      const mode=byID('perm-mode'), bits=[...byID('modal-body').querySelectorAll('.fm-permissions input')];
+      mode.oninput=()=>bits.forEach((box,i)=>{
+        box.disabled=box.indeterminate=!mode.validity.valid;
+        box.checked=mode.validity.valid && !!(parseInt(mode.value,8)&(256>>i));
+      });
+      for(const box of bits)box.onchange=()=>{
+        mode.value='0'+bits.reduce((value,b)=>value*2+Number(b.checked),0).toString(8).padStart(3,'0');
+        mode.oninput();
+      };
+      mode.oninput();
     }
 
     function fmShowCompressModal(files) {
@@ -414,8 +447,20 @@ document.addEventListener('DOMContentLoaded', () => {
       }, null, { busyText: 'Extracting archive...' });
     }
 
+    // Hashes address paths. Moving a folder would also invalidate its open descendants.
+    const itemPath = file => folderPath().replace(/\/$/,'')+'/'+file.name;
+    function needsClose(paths){
+      for(const doc of documents.values()){
+        if(paths.some(path=>doc.path===path || doc.path.startsWith(path+'/'))){
+          fmToast(false,'Close '+doc.path+' in Code Editor first.');
+          return true;
+        }
+      }
+      return false;
+    }
+
     async function fmConfirmDelete(files) {
-      if (!files.length || !canAct()) return;
+      if (!files.length || !canAct() || needsClose(files.map(itemPath))) return;
       const source = fmCwd;
       const label = files.length === 1 ? '“'+files[0].name+'”' : files.length+' selected items';
       const message = 'Permanently delete '+label+'? This cannot be undone.';
@@ -430,8 +475,14 @@ document.addEventListener('DOMContentLoaded', () => {
     function fmSetClipboard(files, cut) {
       files = Array.isArray(files) ? files.filter(Boolean) : (files ? [files] : []);
       if (!files.length) return;
+      const paths=files.map(itemPath);
+      if(cut && needsClose(paths)){
+        fmClipboard=null;
+        fmUpdateStatusbar();
+        return;
+      }
       fmClipboard = {
-        targets: fmTargetsPayload(files),
+        paths, targets: fmTargetsPayload(files),
         source: fmCwdPath,
         cut: !!cut,
         name: files.length === 1 ? (files[0].name || 'item') : files.length + ' items'
@@ -443,6 +494,10 @@ document.addEventListener('DOMContentLoaded', () => {
     function fmPaste(dstHash) {
       if (!canAct() || !fmClipboard || !fmClipboard.targets || !fmClipboard.targets.length) return;
       const wasCut = fmClipboard.cut;
+      if(wasCut && (!dstHash || dstHash===fmCwd) && fmClipboard.source===fmCwdPath){
+        return fmToast(false,'Choose a different destination folder to move these items.');
+      }
+      if(wasCut && needsClose(fmClipboard.paths))return;
       var payload = { cmd: 'paste', dst: dstHash || fmCwd, cut: fmClipboard.cut ? '1' : '0' };
       payload['targets[]'] = fmClipboard.targets;
       fmApi(payload, function() {
@@ -480,7 +535,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function fmQueueFiles(files) {
       if (fmUploadBusy || !one('#fm-upload-modal').getClientRects().length) return;
       Array.prototype.forEach.call(files || [], function(file) {
-        if (!file) return;
+        if (!file || needsClose([itemPath(file)])) return;
         if (file.size > 128 * 1024 * 1024) { fmToast(false, 'Maximum file size is 128 MiB'); return; }
         fmUploadQueue.push({ file: file, target: fmCwd, path: fmCwdPath, progress: 0, status: 'Queued' });
       });
@@ -671,7 +726,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // only on expansion, and ignore stale replies after changing directory.
     function fmRenderTree() {
       const parts = fmCwdPath.split('/').filter(Boolean);
-      tree.replaceChildren();
+      branches.replaceChildren();
       function branch(parent,entry,depth,onPath) {
         const item = div('fm-branch'), line = div('fm-tree-item'), children = div('fm-children');
         const toggle = document.createElement('button'), link = document.createElement('button');
@@ -695,9 +750,11 @@ document.addEventListener('DOMContentLoaded', () => {
           loaded = true;
           fmApi({cmd:'tree',target:entry.hash}, data=>{
             if (!item.isConnected) return;
-            const dirs = (data.tree||[]).filter(f=>f.mime==='directory' && f.hash && f.hash!==entry.hash);
+            const dirs = (data.tree||[]).filter(f=>f.mime==='directory' && f.hash && f.hash!==entry.hash && (showHidden || !f.name.startsWith('.') || onPath && f.name===parts[depth]));
             dirs.sort(byName);
-            if (!dirs.length) toggle.disabled = true;
+            const currentFiles = editing && entry.hash===fmCwd ? folderFiles.filter(f=>
+              f.mime!=='directory' && fmIsText(f.name,f.mime) && (showHidden || !f.name.startsWith('.'))).sort(byName):[];
+            if (!dirs.length && !currentFiles.length) toggle.disabled = true;
             for (const dir of dirs) {
               const active = onPath && dir.name === parts[depth];
               if (active) {
@@ -708,6 +765,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
               }
               branch(children,dir,depth+1,active);
+            }
+            for(const file of currentFiles){
+              const button=document.createElement('button');
+              button.type='button';
+              button.className='fm-tree-file';
+              button.innerHTML=icon(fileIcon(file))+'<span>'+fmEscape(file.name)+'</span>';
+              button.title=file.name;
+              button.dataset.hash=file.hash;
+              if(file.hash===activeDoc?.hash)button.setAttribute('aria-current','true');
+              button.onclick=()=>fmEdit(file);
+              children.append(button);
             }
             lucide.createIcons();
           },()=>{
@@ -720,7 +788,7 @@ document.addEventListener('DOMContentLoaded', () => {
         toggle.onclick = expand;
         if (onPath) expand();
       }
-      branch(tree,{name:'Root',hash:fmRootHash},0,true);
+      branch(branches,{name:'Root',hash:fmRootHash},0,true);
       lucide.createIcons();
     }
 
@@ -760,7 +828,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const rowCache = new WeakMap();
     function fmRenderFiles() {
       const query = search.value.toLowerCase();
-      fmVisibleFiles = folderFiles.filter(f=>f.name.toLowerCase().includes(query));
+      fmVisibleFiles = folderFiles.filter(f=>(showHidden || !f.name.startsWith('.')) &&
+        (fileFilter==='all'||(f.mime==='directory')===(fileFilter==='folders')) && f.name.toLowerCase().includes(query));
       fmVisibleFiles.sort((a,b)=>{
         const group = Number(b.mime==='directory')-Number(a.mime==='directory');
         const delta = sortBy==='name'?byName(a,b):(a[sortBy]||0)-(b[sortBy]||0);
@@ -774,7 +843,13 @@ document.addEventListener('DOMContentLoaded', () => {
       rows.replaceChildren();
       if (!fmVisibleFiles.length) {
         const empty = div('fm-empty');
-        empty.textContent = query?'No matching files or folders. Clear the search to see all items.':'This folder is empty. Upload files or create a new item.';
+        const filtered=!!folderFiles.length||!!query||fileFilter!=='all';
+        empty.innerHTML=icon(filtered?'search':'folder-open')+'<strong>'+(filtered?'No matching items':'This folder is empty')+'</strong>';
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=filtered?'Show all items':'Upload files';
+        button.onclick=filtered?()=>{search.value='';showHidden=true;setFilter('all');fmRenderTree()}:fmOpenUploadModal;
+        empty.append(button);
         rows.append(empty);
       }
       let newRows = false;
@@ -793,6 +868,11 @@ document.addEventListener('DOMContentLoaded', () => {
           '<span class="fm-file-perms">'+fmEscape(file.perms||'—')+'</span>'+
           '<span class="fm-file-date">'+fmFormatDate(file.ts)+'</span>'+
           '<button type="button" class="fm-actions-menu" aria-label="Actions for '+fmEscape(file.name)+'" aria-haspopup="menu">'+icon('ellipsis')+'</button>';
+        const shortcuts=div('fm-quick');
+        shortcuts.innerHTML='<button type="button" data-quick="rename" aria-label="Rename '+fmEscape(file.name)+'" title="Rename">'+icon('pencil')+'</button>'+
+          (dir?'':'<button type="button" data-quick="download" aria-label="Download '+fmEscape(file.name)+'" title="Download">'+icon('download')+'</button>');
+        row.append(shortcuts);
+        row.dataset.kind=fileIcon(file);
         const name = row.querySelector('.fm-file-name button');
         name.title = file.name;
         if (dir) row.classList.add('is-folder');
@@ -818,6 +898,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const row = e.target.closest('.fm-file-row');
       if (!row || e.target.closest('.fm-rename-input')) return;
       const file = row.file;
+      const quick=e.target.closest('[data-quick]');
+      if(quick && !canAct())return;
+      if(quick)return quick.dataset.quick==='rename'?fmStartRename(row):download(file);
       if (e.target.closest('.fm-actions-menu')) return showActions(row);
       if (e.target.closest('.fm-check')) {
         if (e.target.matches('input')) e.shiftKey?fmSelectRange(file):fmToggleSelection(file);
@@ -828,6 +911,7 @@ document.addEventListener('DOMContentLoaded', () => {
       else if (e.target.closest('.fm-file-name')) {
         if (e.detail<2) openItem(file);
       } else fmSelectOnly(file);
+      if(row.isConnected)row.querySelector('.fm-file-name button')?.focus({preventScroll:true});
     });
     rows.addEventListener('dblclick',e=>{
       const row = e.target.closest('.fm-file-row');
@@ -835,8 +919,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     var folderRequest = 0;
-    function fmOpen(hash,returnTo) {
-      if (writing || fmUploadBusy || openingEditor) return;
+    function fmOpen(hash,returnTo,visit=-1) {
+      if (writing || fmUploadBusy || openingEditor || closing) return;
+      pathEntry(false);
       collapseTree();
       const request = ++folderRequest;
       const target = hash || fmCwd;
@@ -852,9 +937,10 @@ document.addEventListener('DOMContentLoaded', () => {
           fmRootHash = fmCwd = fmCwdParent = '';
           fmCwdPath = '/';
           fmClipboard = null;
+          history.length=0;historyIndex=-1;
           fmVisibleFiles = folderFiles = [];
           rows.replaceChildren();
-          tree.replaceChildren();
+          branches.replaceChildren();
           fmUpdateLocationPath();
           fmClearSelection();
           retryFolder = '';
@@ -869,7 +955,18 @@ document.addEventListener('DOMContentLoaded', () => {
         if (request !== folderRequest) return;
         if (data.files===null) data.files=[];
         if (!data.cwd?.hash || (target && target!==data.cwd.hash) || !Array.isArray(data.files) || data.files.some(f=>!f?.hash||typeof f.name!=='string')) return failed();
-        if (fmCwd !== data.cwd.hash) search.value = '';
+        if (fmCwd !== data.cwd.hash) {
+          search.value = '';
+          fileFilter='all';
+          byID('sort').classList.remove('is-filtered');
+        }
+        // Only successful opens advance history. Never record refreshes or stale replies.
+        if(visit>=0 && history[visit]===data.cwd.hash)historyIndex=visit;
+        else if(history[historyIndex]!==data.cwd.hash){
+          history.splice(historyIndex+1,Infinity,data.cwd.hash);
+          if(history.length>100)history.shift();
+          historyIndex=history.length-1;
+        }
         fmCwd = data.cwd.hash;
         if (!fmRootHash && (!data.options?.path || data.options.path==='/')) fmRootHash = fmCwd;
         fmCwdParent = data.cwd.phash || '';
@@ -892,7 +989,7 @@ document.addEventListener('DOMContentLoaded', () => {
         fmUpdateLocationPath();
         fmRenderFiles();
         fmRenderTree();
-        if (returnTo && document.activeElement===document.body) {
+        if (returnTo && !editing && fm.getClientRects().length && (document.activeElement===document.body||fm.contains(document.activeElement))) {
           const file = fmVisibleFiles.find(f=>f.hash===returnTo.hash);
           (rowCache.get(file)?.querySelector(returnTo.selector) || search).focus();
         }
@@ -907,7 +1004,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
     function details(file) {
-      const path = folderPath().replace(/\/$/,'')+'/'+file.name;
+      const path = itemPath(file);
       const size = file.mime==='directory'?'—':fmFormatSize(file.size);
       const fields = [
         ['Name',file.name],['Path',path],['Type',file.mime],['Size',file.size>=1024?size+' ('+file.size.toLocaleString()+' bytes)':size],
@@ -957,22 +1054,21 @@ document.addEventListener('DOMContentLoaded', () => {
       menu(row.querySelector('.fm-actions-menu'),'File actions',items,event);
     }
     fm.addEventListener('contextmenu',e=>{
-      if (e.target.closest('input,textarea')) return;
+      if (editing || e.target.closest('input,textarea')) return;
       e.preventDefault();
       showActions(e.target.closest('.fm-file-row'),e);
     });
     document.addEventListener('platform-section',()=>{
-      fmKeyboardActive=false;
-      if (openingEditor && !fm.getClientRects().length) {
-        openingEditor=null;
-        fmUpdateStatusbar();
-      }
+      if(fm.getClientRects().length)return;
+      openingEditor=null;
+      fmUpdateStatusbar();
+      if(documents.size || editing)queueMicrotask(leaveWorkspace);
     });
 
     function fmStartRename(row) {
       var file = row.file;
       var name = row.querySelector('.fm-file-name button');
-      if (!name || !canAct()) return;
+      if (!name || !canAct() || needsClose([itemPath(file)])) return;
       var old = file.name;
       const input = document.createElement('input');
       input.className='fm-rename-input';
@@ -1007,11 +1103,39 @@ document.addEventListener('DOMContentLoaded', () => {
       return true;
     }
     fm.addEventListener('pointerdown',e=>{
-      if (!tree.contains(e.target) && !e.target.closest('#fm-toggle-tree')) collapseTree();
+      if (!tree.contains(e.target) && !e.target.closest('#fm-toggle-tree,#fm-editor-tree')) collapseTree();
     });
     byID('toggle-tree').onclick = e=>{
       tree.classList.toggle(fm.clientWidth<=700?'fm-tree-open':'fm-tree-toggle');
       e.currentTarget.setAttribute('aria-pressed',String(tree.getClientRects().length>0));
+    };
+    byID('editor-tree').onclick=()=>byID('toggle-tree').click();
+    byID('collapse').onclick=()=>{
+      for(const toggle of branches.querySelectorAll('[aria-expanded=true]'))toggle.click();
+    };
+    byID('history-back').onclick=()=>fmOpen(history[historyIndex-1],null,historyIndex-1);
+    byID('history-forward').onclick=()=>fmOpen(history[historyIndex+1],null,historyIndex+1);
+
+    const pathInput=byID('enter-path');
+    function pathEntry(open){
+      pathInput.hidden=!open;
+      byID('location-path').hidden=open;
+      if(open){pathInput.value=fmCwdPath;pathInput.select()}
+    }
+    byID('edit-path').onclick=()=>pathEntry(pathInput.hidden);
+    pathInput.onkeydown=e=>{
+      if(e.key==='Escape'){e.preventDefault();pathEntry(false);byID('edit-path').focus()}
+      if(e.key!=='Enter')return;
+      e.preventDefault();
+      const value=pathInput.value, root=fmRootPath.replace(/\/$/,'');
+      const rel=root && (value===root || value.startsWith(root+'/'))?value.slice(root.length):value;
+      if(!value || rel.split('/').some(p=>p==='.'||p==='..') || rel.includes(String.fromCharCode(0))){
+        return fmToast(false,'Enter a folder under the site root without . or .. segments.');
+      }
+      // Use the existing elFinder format. The server resolves and authorizes the target.
+      const path='/'+rel.split('/').filter(Boolean).join('/');
+      const hash=btoa(Array.from(new TextEncoder().encode(path),n=>String.fromCharCode(n)).join('')).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+      fmOpen(path==='/'?fmRootHash:'l1_'+hash);
     };
     byID('paste').onclick = ()=>fmPaste(fmCwd);
     byID('cancel-paste').onclick = ()=>{fmClipboard=null;fmUpdateStatusbar();};
@@ -1035,11 +1159,22 @@ document.addEventListener('DOMContentLoaded', () => {
       fmRenderFiles();
     };
     for (const button of fm.querySelectorAll('[data-sort]')) button.onclick = ()=>sortFiles(button.dataset.sort);
-    byID('sort').onclick = e=>menu(e.currentTarget,'Sort files',Object.keys(sortLabels).map(key=>
-      action(sortLabels[key],key!==sortBy?'arrow-down-up':direction===1?'arrow-up':'arrow-down',()=>sortFiles(key))));
+    function setFilter(key){
+      fileFilter=key;
+      fmClearSelection();
+      byID('sort').classList.toggle('is-filtered',key!=='all');
+      byID('hidden').setAttribute('aria-pressed',String(showHidden));
+      fmRenderFiles();
+    }
+    byID('hidden').onclick=()=>{showHidden=!showHidden;setFilter(fileFilter);fmRenderTree()};
+    byID('sort').onclick = e=>menu(e.currentTarget,'Filter and sort',[
+      ...Object.entries({all:'All items',files:'Files only',folders:'Folders only'}).map(([key,label])=>
+        action(label,key===fileFilter?'check':'list-filter',()=>setFilter(key))),
+      ...Object.keys(sortLabels).map(key=>action(sortLabels[key],key!==sortBy?'arrow-down-up':direction===1?'arrow-up':'arrow-down',()=>sortFiles(key)))
+    ]);
     rows.addEventListener('keydown',e=>{
       const row = e.target.closest('.fm-file-row');
-      if (!row || e.target.classList.contains('fm-rename-input')) return;
+      if (!row || e.target.classList.contains('fm-rename-input') || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.key==='ArrowUp'||e.key==='ArrowDown') {
         e.preventDefault();
         const next = e.key==='ArrowUp'?row.previousElementSibling:row.nextElementSibling;
@@ -1047,8 +1182,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (next && e.shiftKey) {
           if (!fmLastSelectedHash) fmLastSelectedHash = row.file.hash;
           fmSelectRange(next.file);
-        } else fmLastSelectedHash = '';
-      } else if (e.key==='F2' && canAct()) {
+        } else if(next)fmClearSelection();
+      } else if (e.key==='Enter' && e.target.matches('input[type=checkbox]')) {
+        e.preventDefault();
+        openItem(row.file);
+      } else if (e.key==='F2' && canAct() && !e.repeat) {
         e.preventDefault();
         fmStartRename(row);
       } else if (e.key==='ContextMenu' || (e.key==='F10' && e.shiftKey)) {
@@ -1071,28 +1209,83 @@ document.addEventListener('DOMContentLoaded', () => {
     layout.observe(fm);
     if (one('.pm-heading')) layout.observe(one('.pm-heading'));
 
-    for (const event of 'mousedown focusin'.split(' ')) fm.addEventListener(event, function() {
-      fmKeyboardActive = true;
+    // Keep browser clipboard and editing commands native in text fields, Monaco and dialogs.
+    let fileFocus=false;
+    function trackFocus(e){fileFocus=fm.contains(e.target)}
+    for(const type of ['pointerdown','focusin'])document.addEventListener(type,trackFocus,true);
+    function workspaceKey(e){
+      if(e.defaultPrevented || e.isComposing || !fm.getClientRects().length ||
+          Array.from(document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],#fm-context'))
+            .some(node=>node.getClientRects().length && !editorBody.contains(node)))return false;
+      return fm.contains(e.target) || (fileFocus && e.target===document.body);
+    }
+    function fileKey(e){
+      return !editing && workspaceKey(e) &&
+        !e.target.closest('input:not([type=checkbox]),textarea,select,[contenteditable],.monaco-editor');
+    }
+    function keyFiles(target){
+      const row=target.closest('.fm-file-row');
+      return fmSelectedOrder.length?fmSelectedFiles():row?[row.file]:[];
+    }
+    document.addEventListener('keydown',e=>{
+      if(!fileKey(e) || e.altKey)return;
+      const mod=e.metaKey||e.ctrlKey;
+      const key=e.key.toLowerCase();
+      if(key==='escape'){
+        if(collapseTree())return e.preventDefault();
+        if(fmSelectedOrder.length){e.preventDefault();fmClearSelection()}
+        else if(fmClipboard){e.preventDefault();byID('cancel-paste').click()}
+        return;
+      }
+      if(mod && !e.shiftKey && key==='a'){e.preventDefault();fmSelectAllVisible();return}
+      if(!canAct() || e.repeat){
+        if(mod && !e.shiftKey && ['c','x','v'].includes(key) && !window.getSelection()?.toString())e.preventDefault();
+        return;
+      }
+      const selected=keyFiles(e.target);
+      if(mod && !e.shiftKey && (key==='c'||key==='x') && selected.length && !window.getSelection()?.toString()){
+        e.preventDefault();fmSetClipboard(selected,key==='x');
+      }else if(mod && !e.shiftKey && key==='v' && fmClipboard){
+        e.preventDefault();fmPaste(fmCwd);
+      }else if((mod && e.shiftKey && key==='n') || (!mod && !e.shiftKey && key==='f7')){
+        e.preventDefault();fmShowCreateModal('folder');
+      }else if((key==='delete'&&!mod || e.metaKey&&key==='backspace') && selected.length){
+        e.preventDefault();fmConfirmDelete(selected);
+      }else if(key==='f2' && selected.length===1 && !e.target.closest('.fm-file-row')){
+        e.preventDefault();fmStartRename(rowCache.get(selected[0]));
+      }
     });
-    for (const event of 'mousedown focusin'.split(' ')) document.addEventListener(event, function(e) {
-      if (!e.target.closest('#fm, #fm-modal, #fm-upload-modal, #fm-editor-overlay')) fmKeyboardActive = false;
+    // Some browsers dispatch clipboard events directly (including the Edit menu).
+    for(const type of ['copy','cut'])document.addEventListener(type,e=>{
+      if(!fileKey(e)||!canAct()||window.getSelection()?.toString())return;
+      const files=keyFiles(e.target);
+      if(files.length){e.preventDefault();fmSetClipboard(files,type==='cut')}
     });
-    document.addEventListener('keydown', function(e) {
-      var target = e.target;
-      if (!fm.getClientRects().length || one('#fm-context') || one('.pm-dialog[role]')) return;
-      if (!fmKeyboardActive && !target.closest('#fm')) return;
-      if (target.matches('input:not([type=checkbox]), textarea, select') || target.closest('.monaco-editor')) return;
-      if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'a') {
+    document.addEventListener('paste',e=>{
+      const queued=byID('upload-modal').contains(e.target) && !one('[role=alertdialog]');
+      if(!queued && !fileKey(e))return;
+      if(!canAct())return;
+      if(e.clipboardData?.files.length){
         e.preventDefault();
-        fmSelectAllVisible();
-      }
-      if (e.defaultPrevented) return;
-      if (e.key === 'Escape') {
-        if (collapseTree()) { e.preventDefault(); return; }
-        if (fmSelectedOrder.length) e.preventDefault();
-        fmClearSelection();
+        stageFiles(e.clipboardData);
+      }else if(!queued && fmClipboard){
+        e.preventDefault();fmPaste(fmCwd);
       }
     });
+    byID('keys').onclick=()=>{
+      const mod=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl';
+      const keys=editing?[
+        ['Save',mod+' S'],['Find',mod+' F'],['Replace',mod==='⌘'?'⌥ ⌘ F':'Ctrl H'],['Go to line','Ctrl G'],
+        ['Copy / cut / paste text',mod+' C / X / V'],['Undo / redo',mod+' Z / '+mod+' Shift Z'],['Close active file','Esc']
+      ]:[
+        ['Copy / cut / paste',mod+' C / X / V'],['Select all visible',mod+' A'],['Move / extend selection','↑ ↓ / Shift ↑ ↓'],
+        ['Open','Enter'],['Rename','F2'],['New folder','F7 / '+mod+' Shift N'],['Actions','Shift F10'],
+        ['Delete with confirmation',mod==='⌘'?'⌘ Backspace':'Delete'],['Clear selection','Esc']
+      ];
+      fmShowModal({title:'Keyboard shortcuts',subtitle:editing?'Code editor':'File Manager · Browser shortcuts may take priority.',
+        body:'<dl class="fm-details">'+keys.map(([text,key])=>'<dt>'+text+'</dt><dd><kbd>'+key+'</kbd></dd>').join('')+'</dl>',
+        cancelText:false,confirmText:'Done',onSubmit:fmHideModal});
+    };
 
     one('#fm-btn-upload').addEventListener('click', function() {
       fmOpenUploadModal();
@@ -1120,16 +1313,19 @@ document.addEventListener('DOMContentLoaded', () => {
       event.stopPropagation();
       const drop = event.type==='drop';
       const inQueue = event.currentTarget===byID('upload-modal');
-      if (!inQueue && one('.pm-dialog[role]')) return;
+      if (!inQueue && (editing || one('[role=dialog],[role=alertdialog]'))) return;
       if (inQueue) byID('upload-dropzone').classList.toggle('is-dragover',!drop);
       else fm.classList.toggle('fm-dragging',!drop);
       if (!drop) return;
       if (!canAct()) return fmToast(false,'Wait for the current operation to finish.');
-      if (Array.from(event.dataTransfer.items).some(i=>i.webkitGetAsEntry?.()?.isDirectory)) {
+      stageFiles(event.dataTransfer);
+    }
+    function stageFiles(transfer){
+      if (Array.from(transfer.items).some(i=>i.webkitGetAsEntry?.()?.isDirectory)) {
         return fmToast(false,'Upload individual files or compress the folder first.');
       }
       if (!byID('upload-modal').getClientRects().length) fmOpenUploadModal();
-      fmQueueFiles(event.dataTransfer.files);
+      fmQueueFiles(transfer.files);
     }
     for (const zone of [fm,byID('upload-modal')]) {
       zone.addEventListener('dragover',acceptDrop);
@@ -1142,123 +1338,281 @@ document.addEventListener('DOMContentLoaded', () => {
       zone.addEventListener('drop',acceptDrop);
     }
 
-    var editorLimit = 256 * 1024;
-    var editorLimitMessage = 'The editor supports up to 256 KiB. Download larger files and upload your changes.';
-    var savedVersion, openingEditor, refreshAfterEdit;
-    function hasEdits() {
-      return fmMonaco && fmMonaco.getModel().getAlternativeVersionId() !== savedVersion;
-    }
-    function updateEditorStatus() {
-      one('#fm-editor-status').textContent = hasEdits() ? 'Unsaved changes' : 'Editor limit · 256 KiB';
-    }
-    window.addEventListener('beforeunload', function(event) {
-      if (!hasEdits() && !fmUploadBusy && !writing) return;
-      event.preventDefault();
-      event.returnValue = '';
+    const editorLimit=256*1024;
+    const editorLimitMessage='The editor supports up to 256 KiB. Download larger files and upload your changes.';
+    const editorBody=byID('editor-body'), tabStrip=byID('tabs');
+    const dirty=doc=>doc.model.getAlternativeVersionId()!==doc.saved;
+    const hasEdits=()=>Array.from(documents.values()).some(dirty);
+    let refreshAfterEdit=false;
+    window.addEventListener('beforeunload',event=>{
+      if(!hasEdits() && !fmUploadBusy && !writing)return;
+      event.preventDefault();event.returnValue='';
     });
 
-    function fmEdit(file) {
-      if (openingEditor || one('#fm-editor-overlay').getClientRects().length) return;
-      if (file.size > editorLimit) { fmToast(false, editorLimitMessage); return; }
-      const request = openingEditor = {};
-      const trigger = document.activeElement;
-      fmUpdateStatusbar();
-      fmApi({ cmd: 'get', target: file.hash }, function(data) {
-        if (request!==openingEditor) return;
-        openingEditor = null;
-        fmUpdateStatusbar();
-        if (!fm.getClientRects().length || one('.pm-dialog[role]')) return;
-        if (typeof data.content !== 'string' || typeof data.revision!=='string' || !data.revision) { fmToast(false, 'Cannot read this file.'); return; }
-        if (trigger?.isConnected) trigger.focus({preventScroll:true});
-        var revision = data.revision;
-        one('#fm-editor-title').textContent = file.name;
-        one('#fm-editor-status').textContent = 'Loading editor…';
-        byID('editor-title').title = file.name;
-        one('#fm-editor-subtitle').textContent = fmRootPath.replace(/\/$/, '') + (fmCwdPath === '/' ? '' : fmCwdPath) + '/' + file.name;
-        byID('editor-subtitle').title = byID('editor-subtitle').textContent;
-        fmShowOverlay('#fm-editor-overlay');
-        const body = one('#fm-editor-body');
-        body.replaceChildren();
-        const editorBody = div('fm-editor-body');
-        body.append(editorBody);
-        require(['vs/editor/editor.main'], function() {
-          if (!editorBody.isConnected) return;
-          fmMonaco = monaco.editor.create(editorBody, {
-            value: data.content || '',
-            language: getLang(file.name),
-            theme: editorTheme(),
-            fontSize: 13,
-            fontFamily: getComputedStyle(document.body).fontFamily,
-            minimap: { enabled: window.innerWidth > 900 },
-            lineNumbersMinChars: 3,
-            folding: window.innerWidth > 600,
-            glyphMargin: false,
-            scrollBeyondLastLine: false,
-            wordWrap: 'on',
-            automaticLayout: true,
-            tabSize: 2,
-            renderWhitespace: 'selection',
-            bracketPairColorization: { enabled: true },
-            padding: { top: 10, bottom: 10 }
-          });
-          savedVersion = fmMonaco.getModel().getAlternativeVersionId();
-          fmMonaco.onDidChangeModelContent(updateEditorStatus);
-          fmMonaco.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,()=>byID('editor-save').click());
-          fmMonaco.focus();
-          updateEditorStatus();
-        }, function() {
-          if (editorBody.isConnected) one('#fm-editor-status').textContent = 'Editor unavailable. Check panel assets.';
-        });
-        one('#fm-editor-save').onclick = function() {
-          if (!fmMonaco) return;
-          var content = fmMonaco.getModel().getValue(monaco.editor.EndOfLinePreference.TextDefined, true);
-          if (new Blob([content]).size > editorLimit) {
-            one('#fm-editor-status').textContent = 'Over 256 KiB · changes not saved';
-            fmToast(false, editorLimitMessage);
-            return;
-          }
-          var version = fmMonaco.getModel().getAlternativeVersionId();
-          one('#fm-editor-status').textContent = 'Saving…';
-          fmApi({ cmd: 'put', target: file.hash, content: content, revision: revision }, function(data) {
-            if (!Array.isArray(data.changed) || !data.changed.length || typeof data.revision!=='string' || !data.revision) { saveFailed(); return; }
-            revision = data.revision;
-            savedVersion = version;
-            updateEditorStatus();
-            if (!hasEdits()) byID('editor-status').textContent = 'Saved · Editor limit · 256 KiB';
-            fmToast(true, 'Saved');
-            refreshAfterEdit = {hash:file.hash,selector:trigger.matches('.fm-actions-menu')?'.fm-actions-menu':'.fm-file-name button'};
-          }, saveFailed, { button: this, buttonText: 'Saving...', busyText: 'Saving file...', silentError: true });
-          function saveFailed(message) {
-            one('#fm-editor-status').textContent = 'Save failed · ' + (message || 'Check the file before retrying.');
-          }
-        };
-      }, function() { if (request===openingEditor) openingEditor = null; });
+    function updateEditorStatus(){
+      const doc=activeDoc;
+      byID('editor-status').textContent=doc?.message || (doc && dirty(doc)?'Unsaved changes':doc?'Editor limit · 256 KiB':'');
+      byID('editor-status').classList.toggle('fm-dirty',!!doc&&dirty(doc));
+      byID('editor-status').classList.toggle('fm-error',!!doc?.failed);
+      const path=doc?.path || folderPath();
+      const subtitle=byID('editor-subtitle');
+      if(subtitle.title!==path){
+        subtitle.title=path;
+        subtitle.firstElementChild.textContent=path;
+      }
+      byID('editor-path').disabled=!doc;
+      byID('find').disabled=!doc;
+      byID('tab-count').textContent=documents.size;
+      byID('tab-count').hidden=!documents.size;
+      if(doc){
+        doc.tab.classList.toggle('fm-dirty',dirty(doc));
+        doc.tab.querySelector('button').title=doc.path+(dirty(doc)?' · Unsaved changes':'');
+        const {insertSpaces,tabSize}=doc.model.getOptions();
+        byID('indent').textContent=(insertSpaces?'Spaces: ':'Tab size: ')+tabSize;
+        byID('language').textContent=doc.model.getLanguageId();
+        byID('eol').textContent=doc.model.getEOL()==='\r\n'?'CRLF':'LF';
+      }
     }
 
-    one('#fm-editor-close').addEventListener('click', fmCloseEditor);
-    async function fmCloseEditor() {
-      if (one('#fm-editor-save').disabled) return;
+    function showWorkspace(code,restore){
+      const changed=editing!==code;
+      editing=code;
+      collapseTree();
+      byID('code').setAttribute('aria-pressed',String(code));
+      byID('browse').setAttribute('aria-pressed',String(!code));
+      byID('editor-overlay').hidden=one('.fm-editor-head').hidden=!code;
+      one('.fm-toolbar').hidden=one('.fm-main').hidden=one('.fm-footer').hidden=code;
+      byID('editor-empty').hidden=!!activeDoc;
+      editorBody.hidden=!activeDoc;
+      byID('editor-foot').hidden=!code||!activeDoc;
+      if(changed && fmCwd){
+        if(fm.getClientRects().length){
+          if(code || !refreshAfterEdit)fmRenderTree();
+        }else if(!code){
+          // Leave the folder tree intact across Back and Forward. Only editor
+          // mode includes individual file links beneath the current folder.
+          for(const file of branches.querySelectorAll('.fm-tree-file'))file.remove();
+        }
+      }
+      updateEditorStatus();
+      fmUpdateStatusbar();
+      if(code && activeDoc){
+        fmMonaco.layout();
+        fmMonaco.focus();
+      }else if(!code && fm.getClientRects().length){
+        if(refreshAfterEdit && !opening && !writing){
+          refreshAfterEdit=false;
+          fmOpen(fmCwd,restore);
+        }else if(restore){
+          const file=folderFiles.find(f=>f.hash===restore.hash);
+          (rowCache.get(file)?.querySelector(restore.selector)||search).focus();
+        }
+      }
+    }
+    byID('browse').onclick=()=>showWorkspace(false);
+    byID('code').onclick=()=>showWorkspace(true);
+    byID('editor-path').onclick=()=>copyPath(activeDoc.path);
+
+    function updatePosition(){
+      const p=fmMonaco?.getPosition();
+      if(p)byID('line').textContent='Ln '+p.lineNumber+', Col '+p.column;
+    }
+    function activate(doc){
+      if(openingEditor || writing || closing || !documents.has(doc.hash))return;
+      if(activeDoc!==doc){
+        if(activeDoc)activeDoc.state=fmMonaco.saveViewState();
+        activeDoc=doc;
+        fmMonaco.setModel(doc.model);
+        if(doc.state)fmMonaco.restoreViewState(doc.state);
+      }
+      for(const entry of documents.values())entry.tab.firstElementChild.setAttribute('aria-pressed',String(doc===entry));
+      for(const b of branches.querySelectorAll('[data-hash]'))b.setAttribute('aria-current',String(b.dataset.hash===doc.hash));
+      showWorkspace(true);
+      const left=doc.tab.offsetLeft;
+      if(left<tabStrip.scrollLeft)tabStrip.scrollLeft=left;
+      else if(left+doc.tab.offsetWidth>tabStrip.scrollLeft+tabStrip.clientWidth)tabStrip.scrollLeft=left+doc.tab.offsetWidth-tabStrip.clientWidth;
+      updatePosition();
+    }
+    // Holding Escape should never cascade through several tabs.
+    editorBody.addEventListener('keydown',event=>{
+      if(event.key==='Escape' && (event.repeat || event.isComposing))event.stopPropagation();
+    },true);
+    function createEditor(){
+      fmMonaco=monaco.editor.create(editorBody,{
+        model:null,theme:editorTheme(),fontSize:settings.fontSize,fontFamily:'"JetBrains Mono", monospace',
+        minimap:{enabled:settings.minimap},lineNumbersMinChars:3,folding:window.innerWidth>600,
+        // Keep selection highlighting. Monaco 0.52's delayed cursor highlighter
+        // rejects pending work when switching between models.
+        occurrencesHighlight:'off',selectionHighlight:true,
+        glyphMargin:false,scrollBeyondLastLine:false,wordWrap:settings.wordWrap,automaticLayout:true,
+        tabSize:2,renderWhitespace:'selection',bracketPairColorization:{enabled:true},padding:{top:10,bottom:10}
+      });
+      document.fonts.load('13px "JetBrains Mono"').then(()=>monaco.editor.remeasureFonts()).catch(()=>{});
+      fmMonaco.onDidChangeCursorPosition(updatePosition);
+      fmMonaco.onDidChangeModelContent(()=>{
+        if(!activeDoc)return;
+        if(!writing){activeDoc.message='';activeDoc.failed=false}
+        updateEditorStatus();
+      });
+      // Scope shortcuts to this editor. An unscoped Monaco command also binds in
+      // the Nginx editor and survives closing the last file.
+      const save=fmMonaco.addAction({
+        id:'deploycp.save',label:'Save file',keybindings:[monaco.KeyMod.CtrlCmd|monaco.KeyCode.KeyS],
+        run:()=>byID('editor-save').click()
+      });
+      const close=fmMonaco.addAction({
+        id:'deploycp.close',label:'Close active file',keybindings:[monaco.KeyCode.Escape],
+        keybindingContext:'editorTextFocus && !editorHasSelection && !editorHasMultipleSelections && !inSnippetMode && !suggestWidgetVisible && !findWidgetVisible && !parameterHintsVisible && !renameInputVisible && !editorHoverVisible && !inlineSuggestionVisible && !referenceSearchVisible',
+        run:()=>{if(!collapseTree())return closeDocument(activeDoc)}
+      });
+      fmMonaco.onDidDispose(()=>{save.dispose();close.dispose()});
+    }
+    function fmEdit(file){
+      if(!canAct())return;
+      if(documents.has(file.hash))return activate(documents.get(file.hash));
+      if(file.size>editorLimit)return fmToast(false,editorLimitMessage);
+      const request=openingEditor={};
+      const selector=document.activeElement?.matches('.fm-actions-menu')?'.fm-actions-menu':'.fm-file-name button';
+      const path=itemPath(file);
+      fmUpdateStatusbar();
+      fmSetBusy('Opening '+file.name+'…');
+      function finish(error){
+        if(request!==openingEditor)return;
+        openingEditor=null;
+        fmUpdateStatusbar();
+        if(error)fmToast(false,error);
+      }
+      fmApi({cmd:'get',target:file.hash},data=>{
+        if(request!==openingEditor)return;
+        if(typeof data.content!=='string'||typeof data.revision!=='string'||!data.revision)return finish('Cannot read this file.');
+        if(new Blob([data.content]).size>editorLimit)return finish(editorLimitMessage);
+        require(['vs/editor/editor.main'],()=>{
+          if(request!==openingEditor)return;
+          if(!fm.getClientRects().length||one('.pm-dialog[role]'))return finish();
+          finish();
+          if(!fmMonaco)createEditor();
+          const model=monaco.editor.createModel(data.content,getLang(file.name));
+          const tab=div('fm-tab');
+          const doc={hash:file.hash,path,selector,model,tab,revision:data.revision,saved:model.getAlternativeVersionId()};
+          documents.set(file.hash,doc);
+          tab.innerHTML='<button type="button">'+icon(fileIcon(file))+'<span>'+fmEscape(file.name)+'</span></button>'+
+            '<button type="button" aria-label="Close '+fmEscape(file.name)+'">'+icon('x')+'</button>';
+          tab.firstElementChild.onclick=()=>activate(doc);
+          tab.lastElementChild.onclick=()=>closeDocument(doc);
+          tabStrip.append(tab);
+          lucide.createIcons();
+          activate(doc);
+        },()=>finish('Editor unavailable. Check panel assets.'));
+      },()=>finish());
+    }
+
+    byID('editor-save').onclick=function(){
+      const doc=activeDoc;
+      if(!doc||!editing||!canAct())return;
+      const content=doc.model.getValue(monaco.editor.EndOfLinePreference.TextDefined,true);
+      if(new Blob([content]).size>editorLimit){
+        doc.message='Over 256 KiB · changes not saved';
+        updateEditorStatus();
+        return fmToast(false,editorLimitMessage);
+      }
+      // Capture the submitted version. Later keystrokes must remain dirty even on success.
+      doc.model.pushStackElement(); // Undo must stop at the submitted text.
+      const version=doc.model.getAlternativeVersionId();
+      doc.failed=false;doc.message='Saving…';updateEditorStatus();
+      function failed(message){
+        doc.failed=true;
+        doc.message='Save failed · '+(message||'Check the file before retrying.');
+        updateEditorStatus();
+      }
+      fmApi({cmd:'put',target:doc.hash,content,revision:doc.revision},data=>{
+        if(!Array.isArray(data.changed)||data.changed.length!==1||data.changed[0]?.hash!==doc.hash||
+            !data.revision||typeof data.revision!=='string')return failed('Could not verify the saved file. Check it before retrying.');
+        doc.revision=data.revision;doc.saved=version;
+        doc.message=dirty(doc)?'':'Saved · Editor limit · 256 KiB';
+        refreshAfterEdit=true;
+        updateEditorStatus();
+        fmToast(true,dirty(doc)?'Saved the earlier version. New changes are unsaved.':'Saved');
+      },failed,{button:this,buttonText:'Saving...',busyText:'Saving file...',silentError:true});
+    };
+    function disposeDoc(doc){
+      if(activeDoc===doc)activeDoc=null;
+      documents.delete(doc.hash);
+      doc.tab.remove();
+      if(!activeDoc)fmMonaco.setModel(null);
+      doc.model.dispose();
+      if(!documents.size){
+        fmMonaco.dispose();
+        fmMonaco=null;
+        editorBody.replaceChildren();
+      }
+    }
+    async function discard(docs){
+      if(!docs.some(dirty))return true;
+      closing=true;
+      fm.dataset.discarding='true';
+      fmUpdateStatusbar();
       const prompt='Discard your unsaved changes?';
-      if (hasEdits() && !(window.panel.ask ? await window.panel.ask(prompt,{cta:'Discard changes'}) : window.confirm(prompt))) {
-        if (!fm.getClientRects().length) document.dispatchEvent(new CustomEvent('platform-navigate',{detail:'file-manager'}));
+      try{
+        return window.panel.ask?await window.panel.ask(prompt,{title:docs.length>1?'Close all open files?':'Close file?',cta:'Discard changes'}):window.confirm(prompt);
+      }finally{closing=false;delete fm.dataset.discarding;fmUpdateStatusbar()}
+    }
+    async function closeDocument(doc){
+      if(closing||writing||opening||openingEditor||fmUploadBusy)return;
+      if(!doc)return showWorkspace(false);
+      if(!await discard([doc])){
+        if(!fm.getClientRects().length)document.dispatchEvent(new CustomEvent('platform-navigate',{detail:'file-manager'}));
         fmMonaco?.focus();
         return;
       }
-      if (fmMonaco) {
-        // Monaco 0.52 schedules a 50 ms word highlight on focus. Detach now,
-        // then dispose after that task settles to avoid a rejected cancellation.
-        const editor = fmMonaco;
-        fmMonaco = null;
-        setTimeout(()=>editor.dispose(),80);
-      }
-      fmHideOverlay('#fm-editor-overlay');
-      one('#fm-editor-body').replaceChildren();
-      byID('editor-save').onclick = null;
-      if (refreshAfterEdit) {
-        fmOpen(fmCwd,refreshAfterEdit);
-        refreshAfterEdit = null;
-      }
+      disposeDoc(doc);
+      if(documents.size)activate(activeDoc||Array.from(documents.values()).at(-1));
+      else showWorkspace(false,doc);
     }
+    async function leaveWorkspace(){
+      if(fm.getClientRects().length||closing)return;
+      if(writing || !await discard(Array.from(documents.values()))){
+        if(!fm.getClientRects().length)document.dispatchEvent(new CustomEvent('platform-navigate',{detail:'file-manager'}));
+        if(editing)fmMonaco?.focus();
+        return;
+      }
+      for(const doc of documents.values())disposeDoc(doc);
+      showWorkspace(false);
+    }
+    byID('editor-close').onclick=()=>closeDocument(activeDoc);
+    function command(id){
+      if(!activeDoc)return;
+      fmMonaco.focus();
+      fmMonaco.getAction(id)?.run();
+    }
+    byID('line').onclick=()=>command('editor.action.gotoLine');
+    byID('find').onclick=()=>command('editor.action.startFindReplaceAction');
+    function options(){
+      fmMonaco?.updateOptions({fontSize:settings.fontSize,wordWrap:settings.wordWrap,minimap:{enabled:settings.minimap}});
+      byID('wrap').setAttribute('aria-pressed',String(settings.wordWrap==='on'));
+      fmMonaco?.focus();
+    }
+    byID('wrap').onclick=()=>{settings.wordWrap=settings.wordWrap==='on'?'off':'on';options()};
+    byID('options').onclick=e=>menu(e.currentTarget,'Editor options',[
+      action('Larger text · '+settings.fontSize+' px','zoom-in',()=>{settings.fontSize++;options()},settings.fontSize>=24),
+      action('Smaller text','zoom-out',()=>{settings.fontSize--;options()},settings.fontSize<=11),
+      action('Word wrap',settings.wordWrap==='on'?'check':'wrap-text',()=>byID('wrap').click()),
+      action('Minimap',settings.minimap?'check':'map',()=>{settings.minimap=!settings.minimap;options()}),
+      action('Go to line','hash',()=>command('editor.action.gotoLine'),!activeDoc)
+    ]);
+    document.addEventListener('keydown',e=>{
+      if(!editing || !workspaceKey(e))return;
+      if(e.repeat){
+        if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s')e.preventDefault();
+        return;
+      }
+      if(e.key==='Escape'){
+        if(e.target.closest('.monaco-editor .find-widget,.monaco-editor .quick-input-widget'))return;
+        e.preventDefault();
+        if(!collapseTree())closeDocument(activeDoc);
+      }else if(!e.altKey && !e.shiftKey && (e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){
+        e.preventDefault();byID('editor-save').click();
+      }
+    });
 
     one('#fm-modal').addEventListener('click', function(e) {
       if (e.target === this) fmHideModal();
@@ -1266,23 +1620,13 @@ document.addEventListener('DOMContentLoaded', () => {
     one('#fm-upload-modal').addEventListener('click', function(e) {
       if (e.target === this) fmHideUploadModal();
     });
-    one('#fm-editor-overlay').addEventListener('click', function(e) {
-      if (e.target === this) fmCloseEditor();
-    });
-    document.addEventListener('keydown', function(e) {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.pm-dialog[role], dialog[open]')) {
-        if (one('#fm-editor-overlay').getClientRects().length) {
-          // Finish the Escape event before mounting the discard alert.
-          e.preventDefault();
-          setTimeout(fmCloseEditor,0);
-        }
-        else if (one('#fm-modal').getClientRects().length) fmHideModal();
-        else if (one('#fm-upload-modal').getClientRects().length) fmHideUploadModal();
-      }
-    });
 
     function openFiles() {
-      if (!fm.getClientRects().length || fm.dataset.started) return;
+      if (!fm.getClientRects().length) return;
+      if (fm.dataset.started) {
+        if(refreshAfterEdit && !editing && canAct())showWorkspace(false);
+        return;
+      }
       fm.dataset.started = 'yes';
       fmUpdateLocationPath();
       fmOpen('');

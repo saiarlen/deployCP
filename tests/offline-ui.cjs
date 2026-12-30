@@ -217,7 +217,7 @@ async function check(browser, width) {
         assert.equal(body.get('revision'),edits.length < 2 ? 'r1' : 'r2');
         edits.push(body.get('content'));
         return route.fulfill({json:edits.length === 1 ? {error:'File changed on disk. Copy your edits and reopen the file to compare.'} :
-          {revision:'r2',changed:[{name:'draft.txt'}]}});
+          {revision:'r2',changed:[{name:'draft.txt',hash:'draft'}]}});
       }
       return route.fulfill({json:{cwd:{name:'Root',hash:'l1_Lw'},files:cmd === 'open' ?
         [{name:'draft.txt',hash:'draft',mime:'text/plain',size:8,phash:'l1_Lw'}] : []}});
@@ -842,7 +842,12 @@ async function check(browser, width) {
       await menu('Change Permissions');
       await page.fill('#fm-perm-mode','0888');
       assert(!await page.locator('#fm-perm-mode').evaluate(input=>input.checkValidity()));
+      assert(await page.getByLabel('Owner write',{exact:true}).isDisabled());
       await page.fill('#fm-perm-mode','0644');
+      assert(await page.getByLabel('Owner write',{exact:true}).isChecked());
+      await page.getByLabel('Owner execute',{exact:true}).check();
+      assert.equal(await page.inputValue('#fm-perm-mode'),'0744');
+      await page.getByLabel('Owner execute',{exact:true}).uncheck();
       await page.click('#fm-modal-confirm');
       await page.locator('.notice-message').filter({hasText:'Could not verify'}).waitFor({timeout:3000});
       assert(await page.locator('#fm-perm-mode').isVisible());
@@ -863,11 +868,20 @@ async function check(browser, width) {
         {name:'backup.tar.gz',hash:'tgz',size:410,ts:5}
       ].map(f=>({mime:'text/plain',perms:'0644',owner:'user',group:'team',...f}));
       const nested = [{name:'pages',hash:'pages',mime:'directory'}];
-      let folderError=0, pasted, reads=0;
+      let folderError=0, pasted, reads=0, holdSave;
+      const pendingSave=new Promise(resolve=>{holdSave=resolve});
+      const savedFiles=[];
       const filesRoute = async route=>{
         const body = new URLSearchParams(route.request().postData());
         const cmd = body.get('cmd'), target = body.get('target');
         const files = target==='src'?nested:entries;
+        if(cmd==='get')return route.fulfill({json:{content:'// '+target,revision:'r'+target}});
+        if(cmd==='put'){
+          savedFiles.push([target,body.get('revision'),body.get('content')]);
+          if(savedFiles.length===1){holdSave(route);return}
+          if(savedFiles.length===4)return route.fulfill({json:{changed:[{hash:'unrelated'}],revision:'wrong'}});
+          return route.fulfill({json:{changed:[{hash:target}],revision:'saved'}});
+        }
         if(cmd==='tree') return route.fulfill({json:{tree:files.filter(f=>f.mime==='directory')}});
         if(cmd==='open') {
           reads++;
@@ -876,7 +890,7 @@ async function check(browser, width) {
         }
         if(cmd==='paste'){
           pasted=[body.get('dst'),body.get('cut'),body.getAll('targets[]')];
-          return route.fulfill({json:{added:[entries[2],entries[3]]}});
+          return route.fulfill({json:{added:entries.filter(e=>pasted[2].includes(e.hash)),removed:pasted[1]==='1'?pasted[2]:[]}});
         }
         return route.fallback();
       };
@@ -953,6 +967,186 @@ async function check(browser, width) {
       assert.equal(await page.locator('.fm-upload-name').count(),2);
       assert.match(await page.innerText('#fm-upload-destination'),/studio\.test/);
       await page.click('#fm-upload-cancel');
+      await page.click('#fm-keys');
+      assert.match(await page.innerText('#fm-modal-body'),/Copy .* cut .* paste/i);
+      await page.click('#fm-modal-confirm');
+      await page.click('#fm-sort');
+      await page.getByRole('menuitem',{name:'Folders only'}).click();
+      assert.deepEqual(await names(),['src','vendor']);
+      await page.click('#fm-sort');
+      await page.getByRole('menuitem',{name:'All items'}).click();
+      entries.push({name:'.hidden',mime:'text/plain',hash:'dot'});
+      await page.click('#fm-btn-refresh');
+      await row('.hidden').waitFor();
+      await page.click('#fm-hidden');
+      assert(!(await names()).includes('.hidden'));
+      await page.click('#fm-hidden');
+      assert((await names()).includes('.hidden'));
+      entries.pop();
+      await page.click('#fm-btn-refresh');
+      await row('.hidden').waitFor({state:'hidden'});
+      await idle();
+      // Real keystrokes stay local to the focused file workspace.
+      const item=name=>row(name).locator('.fm-file-name button');
+      const app=item('app2.js');
+      await page.fill('#fm-search','app');
+      await page.keyboard.press('Control+a');
+      await page.keyboard.press('Delete');
+      assert(await page.locator('#fm-bulk').isHidden());
+      assert.equal(await page.locator('[role=alertdialog]').count(),0);
+      await page.fill('#fm-search','');
+      await app.press('Control+a');
+      assert.equal(await page.innerText('#fm-selection-count'),'5 selected');
+      await page.keyboard.press('Escape');
+      await app.press('Delete');
+      await page.click('[data-confirm-cancel]');
+      await app.press('Meta+Backspace');
+      assert.match(await discard.innerText(),/app2\.js/);
+      await page.click('[data-confirm-cancel]');
+      await app.press('F7');
+      assert.match(await page.innerText('#fm-modal-title'),/New Folder/);
+      await page.click('#fm-modal-cancel');
+      await app.press('Control+Shift+n');
+      await page.click('#fm-modal-cancel');
+      await app.press('Shift+F10');
+      await page.locator('#fm-context').waitFor();
+      await page.keyboard.press('Escape');
+      await app.press('F2');
+      await page.locator('.fm-rename-input').press('Escape');
+      await app.press('Meta+c');
+      assert.match(await page.innerText('#fm-clipboard'),/Copied app2.js/);
+      await app.press('Control+x');
+      assert.match(await page.innerText('#fm-clipboard'),/Cut app2.js/);
+      await app.press('Meta+v');
+      await page.locator('.notice-message').filter({hasText:'different destination'}).first().waitFor();
+      assert.deepEqual(pasted,['src','0',['2','10']]);
+      await first.press('Enter');
+      await row('pages').waitFor();
+      await idle();
+      await page.keyboard.press('Control+v');
+      await page.locator('#fm-clipboard').waitFor({state:'hidden'});
+      await idle();
+      assert.deepEqual(pasted,['src','1',['2']]);
+      await page.click('#fm-history-back');
+      await app.waitFor();
+      await page.click('#fm-history-forward');
+      await row('pages').waitFor();
+      await page.click('#fm-history-back');
+      await app.waitFor();
+      await page.click('#fm-edit-path');
+      await page.fill('#fm-enter-path','../invalid');
+      await page.locator('#fm-enter-path').press('Enter');
+      assert(await page.locator('#fm-enter-path').isVisible());
+      await page.locator('#fm-enter-path').press('Escape');
+      await app.focus();
+      await app.evaluate(el=>{
+        const clipboardData=new DataTransfer();
+        clipboardData.items.add(new File(['queued'],'clipboard.txt'));
+        el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData}));
+      });
+      await page.locator('.fm-upload-name').filter({hasText:'clipboard.txt'}).waitFor();
+      await page.click('#fm-upload-cancel');
+
+      // One Monaco instance, independent models, revisions and pending edits per tab.
+      await app.click();
+      await page.locator('#fm-tabs .fm-tab').waitFor();
+      // Monaco must have first use of Escape for selections and widgets.
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('Escape');
+      assert(await page.evaluate(()=>monaco.editor.getEditors()[0].getSelection().isEmpty()));
+      await page.keyboard.press('Control+g');
+      const jump=page.locator('.quick-input-widget:visible');
+      await jump.waitFor();
+      await page.keyboard.press('Escape');
+      await jump.waitFor({state:'hidden'});
+      await page.keyboard.press(process.platform==='darwin'?'Alt+Meta+f':'Control+h');
+      await page.locator('.monaco-editor .find-widget.visible.replaceToggled').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.monaco-editor .find-widget.visible').waitFor({state:'hidden'});
+      // Text clipboard events must never become file operations.
+      const clipboard=await page.evaluate(async()=>{
+        const editor=monaco.editor.getEditors()[0];
+        editor.focus();
+        editor.setSelection(editor.getModel().getFullModelRange());
+        const data=new DataTransfer();
+        const send=type=>document.activeElement.dispatchEvent(new ClipboardEvent(type,{bubbles:true,cancelable:true,clipboardData:data}));
+        send('copy');
+        const text=data.getData('text/plain');
+        send('cut');
+        // Monaco applies a cut on the next task, after supplying the text.
+        await new Promise(resolve=>setTimeout(resolve,0));
+        const empty=editor.getValue();
+        data.clearData();
+        data.setData('text/plain','text paste');
+        send('paste');
+        return {text,empty,files:document.querySelector('#fm-clipboard').hidden};
+      });
+      assert.deepEqual(clipboard,{text:'// 2',empty:'',files:true});
+      await page.waitForFunction(()=>monaco.editor.getEditors()[0].getValue()==='text paste',null,{timeout:2000});
+      await edit('irst draft');
+      await page.keyboard.type('f');
+      assert(await status.evaluate(el=>el.clientWidth>=80 && el.clientHeight<=40),'Editor status must remain readable');
+      assert(await page.evaluate(()=>document.getElementById('fm-editor-save').offsetTop===document.getElementById('fm-editor-close').offsetTop),'Editor actions must stay together');
+      await page.keyboard.press('Escape');
+      await discard.waitFor();
+      await page.keyboard.press('Escape');
+      await discard.waitFor({state:'hidden'});
+      await page.locator('#fm-editor-body .monaco-editor:focus-within').waitFor();
+      await page.keyboard.press('ControlOrMeta+f');
+      await page.locator('.monaco-editor .find-widget.visible').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.monaco-editor .find-widget.visible').waitFor({state:'hidden'});
+      await page.click('#fm-browse');
+      await page.click('#fm [data-pm-fullscreen]');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.getAttribute('#fm [data-pm-fullscreen]','aria-pressed'),'false');
+      await app.press('Delete');
+      await page.locator('.notice-message').filter({hasText:'in Code Editor first'}).first().waitFor();
+      await item('app10.js').click();
+      await page.locator('#fm-tabs .fm-tab').nth(1).waitFor();
+      await edit('second draft');
+      const editorValue=()=>page.evaluate(()=>monaco.editor.getEditors()[0].getValue());
+      await page.locator('#fm-tabs .fm-tab').first().locator('button').first().click();
+      assert.equal(await editorValue(),'first draft');
+      await page.keyboard.press('ControlOrMeta+z');
+      assert.equal(await editorValue(),'irst draft');
+      await page.keyboard.press('ControlOrMeta+Shift+z');
+      assert.equal(await editorValue(),'first draft');
+      await page.keyboard.press('ControlOrMeta+s');
+      await status.filter({hasText:'Saving'}).waitFor();
+      await edit('newer draft');
+      await (await pendingSave).fulfill({json:{changed:[{hash:'2'}],revision:'updated'}});
+      await status.filter({hasText:'Unsaved'}).waitFor();
+      await page.click('#fm-editor-save');
+      await status.filter({hasText:'Saved'}).waitFor();
+      await page.click('#fm-editor-close');
+      assert.equal(await editorValue(),'second draft');
+      await page.click('#fm-wrap');
+      assert.equal(await page.getAttribute('#fm-wrap','aria-pressed'),'false');
+      await page.click('#fm-find');
+      await page.locator('.monaco-editor .find-widget.visible').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.monaco-editor .find-widget.visible').waitFor({state:'hidden'});
+      assert.equal(await page.locator('[role=alertdialog]').count(),0);
+      await page.click('#fm-editor-save');
+      await status.filter({hasText:'Saved'}).waitFor();
+      assert.deepEqual(savedFiles,[['2','r2','first draft'],['2','updated','newer draft'],['10','r10','second draft']]);
+      // A save separates undo groups even when the user types continuously.
+      await page.evaluate(()=>monaco.editor.getEditors()[0].focus());
+      await page.keyboard.type('a');
+      await page.keyboard.press('ControlOrMeta+s');
+      await status.filter({hasText:'Could not verify'}).waitFor();
+      await page.keyboard.press('ControlOrMeta+s');
+      await status.filter({hasText:'Saved'}).waitFor();
+      assert.deepEqual(savedFiles.slice(-2),[['10','saved','asecond draft'],['10','saved','asecond draft']]);
+      await page.keyboard.type('b');
+      await page.keyboard.press('ControlOrMeta+z');
+      assert.equal(await editorValue(),'asecond draft');
+      assert(!(await page.locator('#fm-tabs .fm-dirty').count()));
+      await page.keyboard.press('Escape');
+      await app.waitFor();
+      assert.equal(await page.evaluate(()=>monaco.editor.getModels().length),0);
+      await idle();
       await row('app2.js').getByRole('checkbox').check();
       await page.click('[data-bulk=cut]');
       assert(await page.locator('#fm-clipboard').isVisible());
@@ -1031,6 +1225,65 @@ async function check(browser, width) {
       assert(await editor.isVisible());
       await page.getByRole('button',{name:'Generated configuration'}).click();
       assert(await page.locator('.ng-preview').isVisible());
+      await page.locator('[data-reset]').click();
+      await limit.fill(await limit.evaluate(el=>el.defaultValue));
+      const rules='client_max_body_size 5M;';
+      const config='server {\n  listen 80;\n  server_name studio.test;\n  client_max_body_size 5M;\n}';
+      const history=[{Actor:1,At:'2026-01-02T12:30:00Z',Text:rules+'\ngzip on;'}];
+      let calls=[];
+      await page.route('**/manage/vhost',route=>{
+        const input=new URLSearchParams(route.request().postData());
+        const action=input.get('vhost_action');
+        calls.push(action);
+        if(calls.length===1)return route.fulfill({status:503,json:{error:'Host service unavailable.'}});
+        if(action==='view')return route.fulfill({json:{Version:'1'.repeat(64),Config:config,Text:rules,History:history}});
+        assert.equal(input.get('revision'),'1'.repeat(64));
+        if(action==='test')return route.fulfill({json:{Config:config.replace('5M;','5M;\n  gzip on;')}});
+        return route.fulfill({status:422,json:{error:'Configuration changed. Refresh before retrying.'}});
+      });
+      const ng=page.locator('#dc-nginx');
+      await ng.getByRole('tab',{name:'Advanced'}).click();
+      await ng.getByText('Host service unavailable.').waitFor({timeout:3500});
+      await ng.getByText('Retry',{exact:true}).click();
+      await ng.locator('.ng-code .monaco-editor').waitFor({timeout:10000});
+      const activeDraft=()=>page.evaluate(()=>window.monaco.editor.getEditors().find(e=>e.getDomNode().closest('.ng-code')).getValue());
+      assert.equal(await activeDraft(),rules);
+      const save=ng.getByRole('button',{name:'Save & reload'});
+      assert(await save.isDisabled());
+      await ng.getByRole('tab',{name:'History'}).click();
+      await ng.locator('summary:visible').click();
+      await ng.getByText('Restore to editor').click();
+      await acceptAction();
+      await ng.locator('.ng-code .monaco-editor').waitFor();
+      assert.equal(await activeDraft(),history[0].Text);
+      await ng.getByRole('tab',{name:'Basic'}).click();
+      await ng.getByText('Validate and save').click();
+      await ng.getByText(/Save or discard the Advanced draft/).waitFor({timeout:3500});
+      assert.equal(await activeDraft(),history[0].Text);
+      await ng.getByText('Test config').click();
+      await ng.getByText(/Test passed/).waitFor();
+      assert.match(await ng.locator('.ng-output').innerText(),/gzip on/);
+      assert(await save.isEnabled());
+      await save.click();
+      await acceptAction();
+      await ng.getByText(/Configuration changed/).waitFor();
+      assert.equal(await activeDraft(),history[0].Text);
+      await ng.getByText('Discard draft').click();
+      assert.equal(await activeDraft(),rules);
+      assert(await save.isDisabled());
+      await ng.getByText('Advanced examples').click();
+      await ng.getByRole('button',{name:/gzip_comp_level/}).click();
+      await ng.getByText('Test config').click();
+      await ng.getByText(/Test passed/).waitFor();
+      await ng.getByText('Compare changes').click();
+      await ng.getByText('Proposed rules').waitFor();
+      await ng.getByText('Reset to default').click();
+      await acceptAction();
+      assert.equal(await activeDraft(),rules);
+      assert(await save.isDisabled());
+      assert.deepEqual(calls,['view','view','test','save','test']);
+      assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
+      await page.unroute('**/manage/vhost');
     }
     if (tab === "ssl") {
       const add=page.locator('[data-pa-open=pa-alias]');
@@ -1193,6 +1446,7 @@ async function check(browser, width) {
       for (const key of ['key_only','deploy_key_action','deploy_config_action','deploy_key_private']) assert(!values.has(key));
     }
     if(tab==='cron-jobs'&&view==='site-limited'){
+      assert.equal(await page.locator('.cron-job-card small').filter({hasText:'Next run'}).count(),await page.locator('.cron-job-card').count())
       assert.equal(await page.locator('[data-section=git-deploy],[data-section=backups],[data-section=repair]').count(),0);
       const job=page.getByRole('dialog');
       for(const [id,mode,schedule] of [[1,'weekly','7 22 * * 0'],[2,'custom','*/15 * * * 1-5'],[3,'daily','@daily']]){
@@ -1682,7 +1936,7 @@ async function check(browser, width) {
     if (view === "access") {
       assert(await page.locator('#pg-subfolder').evaluate(i=>i.readOnly));
       assert(await page.isDisabled('#pg-directory [type=submit]'));
-      assert(await page.isDisabled('.pm-danger button'));
+      assert(await page.isDisabled('.pg-delete button[type=submit]'));
       assert.match(await page.innerText('.pg-blockers'),/Disable Varnish[\s\S]*Remove databases[\s\S]*Remove Redis connections[\s\S]*extra SSH/);
       await page.locator('.pg-blockers [href="#varnish"]').click();
       await page.locator('#panel-varnish.manage-panel-active').waitFor();
@@ -1835,9 +2089,9 @@ async function check(browser, width) {
       await picker.press('Escape')
       await pick(zone,await zone.locator('option').last().getAttribute('value'))
       const identity = page.locator('form[action="/settings/general"]');
-      assert.equal(await identity.count(),2);
+      assert.equal(await identity.count(),3);
       assert.deepEqual(await identity.evaluateAll(forms => forms.map(f => [...new FormData(f).keys()])),
-        [['_csrf','panel_custom_domain'],['_csrf','proftpd_masquerade_address','panel_timezone']]);
+        [['_csrf','panel_custom_domain'],['_csrf','proftpd_masquerade_address'],['_csrf','panel_timezone']]);
     }
     if (view === "users") {
       assert(await page.locator('#create-user-password').evaluate(el => el.required));
@@ -2196,11 +2450,14 @@ async function check(browser, width) {
       assert.equal(await page.locator('.pg-blockers').count(),0);
       await remove.click();
       await page.locator('#confirm-modal-message').waitFor({state:'visible', timeout:3000});
-      assert.match(await page.innerText('#confirm-modal-message'), /backup history.*locks the primary account.*root-only archive/);
+      assert.match(await page.innerText('#confirm-modal-message'), /permanently removes site files.*primary account.*No automatic archive/);
       assert(await page.isDisabled('#confirm-modal-submit'));
       await page.fill('#confirm-modal-input','delete');
       assert(await page.isDisabled('#confirm-modal-submit'));
-      await page.fill('#confirm-modal-input','DELETE');
+      const domain=await page.getAttribute('.pg-delete','data-confirm-input-match');
+      assert(domain && domain.includes('.'));
+      assert.equal(await page.inputValue('.pg-delete [name=backups]'),'keep');
+      await page.fill('#confirm-modal-input',domain);
       assert(await page.isEnabled('#confirm-modal-submit'));
       await page.screenshot({path:path.join(fixtures,'retire'+width+'.png'),animations:'disabled'});
       await page.locator('button[data-confirm-cancel]:visible').first().click();

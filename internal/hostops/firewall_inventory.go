@@ -162,7 +162,7 @@ func firewallInventory(report, added, config string) FirewallStatus {
 		switch {
 		case slices.Contains(status.SSHPorts, e.Port) || e.Port == "22":
 			e.Label = "SSH"
-		case e.Port == "2024":
+		case e.Port == "2024" || n > 0 && e.Protocol == "tcp" && panelIPReserved(n):
 			e.Label = "Panel"
 		case n > 0 && n < 1024:
 			e.Label = "System"

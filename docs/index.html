@@ -100,7 +100,7 @@ sudo deploycp verify-host</code></pre></div>
               <div class="timeline-index">03</div>
               <div>
                 <h3>Create the first administrator</h3>
-                <p>Use HTTPS or an SSH tunnel and the one-time token in <code>/var/lib/deploycp/db/setup-token</code> to create the administrator. Protect <code>/etc/deploycp/config.env</code> with your backups.</p>
+                <p>Use the installer’s HTTPS link on port 8103 or its SSH tunnel command. The separate setup token expires in 60 minutes. Run <code>sudo deploycp setup-token</code> to replace it before creating the administrator. Protect <code>/etc/deploycp/config.env</code> with your backups.</p>
               </div>
             </article>
           </div>

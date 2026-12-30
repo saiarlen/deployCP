@@ -16,7 +16,7 @@
         {{ if u.ID != PrimarySSHUserID }}
         <div data-pm-menu="SSH actions for {{ u.Username }}">
           {{ if u.IsActive && u.SSHEnabled }}<button type="button" data-pa-open="pa-reset-ssh-{{ u.ID }}">Reset Password</button>{{ end }}
-          <form action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/site-user/{{ u.ID }}/delete" method="post" data-confirm-message="Delete SSH user {{ u.Username }}?">
+          <form action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/site-user/{{ u.ID }}/delete" method="post" data-confirm-message="Delete SSH user {{ u.Username }}?{{ if ManagedRestore }} This ends their sessions and removes their private shell history and caches. Shared site files stay in place.{{ end }}">
             <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
             <button class="btn btn-danger" type="submit">Delete user</button>
           </form>

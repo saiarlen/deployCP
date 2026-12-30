@@ -154,18 +154,20 @@ func (d DockerRequest) apply(ctx context.Context, stream *os.File) response {
 			if enabled && system(ctx, "enable", "--now", unit+".socket") != nil {
 				return denied
 			}
+			if !enabled {
+				if system(ctx, "disable", "--now", unit+".socket") != nil {
+					return denied
+				}
+				if system(ctx, "stop", unit+".service") != nil || !stopped(ctx, unit+".socket") || !stopped(ctx, unit+".service") {
+					return denied
+				}
+			}
 			if current.ContainerProxy != enabled {
 				next := current
 				next.ContainerProxy = enabled
 				if e = current.change(ctx, next); e != nil {
 					return e
 				}
-			}
-			if !enabled {
-				if system(ctx, "disable", "--now", unit+".socket") != nil {
-					return denied
-				}
-				_ = system(ctx, "stop", unit+".service")
 			}
 			return nil
 		})

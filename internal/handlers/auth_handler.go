@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"deploycp/internal/branding"
 	"deploycp/internal/config"
 	"deploycp/internal/feedback"
 	"deploycp/internal/middleware"
@@ -41,6 +42,7 @@ func NewAuthHandler(
 }
 
 func (h *AuthHandler) SetupPage(c *fiber.Ctx) error {
+	c.Set("Cache-Control", "private, no-store")
 	if !h.auth.NeedsSetup() {
 		return c.Redirect("/login")
 	}
@@ -403,6 +405,8 @@ func (h *AuthHandler) ThemeUpdate(c *fiber.Ctx) error {
 		}
 		if accent == "" {
 			h.setThemeCookie(c, theme)
+		} else if shades := branding.CustomAccent(accent); shades != nil {
+			return c.JSON(fiber.Map{"ok": true, "shades": shades})
 		}
 		return c.JSON(fiber.Map{"ok": true})
 	}

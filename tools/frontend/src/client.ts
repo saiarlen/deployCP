@@ -36,11 +36,18 @@ export function settingsTab(url:URL){
   return url.searchParams.get('tab')?.trim().toLowerCase()||'general'
 }
 export const options=['mint','violet','blue','rose','amber']
-export const accent=ref(options.includes(config.accent!)?config.accent:'mint')
+export const isHex=(color:string)=>/^#[0-9a-f]{6}$/i.test(color)
+const initial=config.accent||'mint'
+export const accent=ref(options.includes(initial)||isHex(initial)?initial:'mint')
+type Shades={light:string;dark:string}
 // Before authentication only this browser's last saved color is available.
 const loginAccent='deploycp.loginAccent'
 function rememberAccent(){
-  try{localStorage.setItem(loginAccent,accent.value!)}catch{/* Storage can be disabled. */}
+  try{
+    const color=accent.value
+    const style=document.body.style
+    localStorage.setItem(loginAccent,isHex(color)?JSON.stringify({color,light:style.getPropertyValue('--custom-light'),dark:style.getPropertyValue('--custom-dark')}):color)
+  }catch{/* Storage can be disabled. */}
 }
 if(document.getElementById('dc-shell')){
   rememberAccent()
@@ -62,10 +69,17 @@ export async function preference(field:'theme'|'accent',value:string){
   saving.value=true
   const state=field==='theme'?theme:accent
   const before=state.value
-  state.value=value
-  apply()
+  const custom=field==='accent'&&isHex(value)
+  if(!custom){state.value=value;apply()}
   try{
-    await request('/profile/theme',{method:'POST',body:new URLSearchParams({[field]:value})})
+    const {shades}=await request<{shades?:Shades}>('/profile/theme',{method:'POST',body:new URLSearchParams({[field]:value})})
+    if(custom){
+      if(!shades||!isHex(shades.light)||!isHex(shades.dark))throw Error('Missing accent colors')
+      document.body.style.setProperty('--custom-light',shades.light)
+      document.body.style.setProperty('--custom-dark',shades.dark)
+      accent.value=value
+      apply()
+    }
     if(field==='accent')rememberAccent()
     preferenceStatus.value='Saved'
   }catch(e){state.value=before;apply();preferenceStatus.value='Could not save';report(e)}

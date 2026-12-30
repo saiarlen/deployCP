@@ -44,7 +44,7 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
       }
       const m=r.Sample;
       line.append(a,node('small',!m.Status ? 'Awaiting sample' :
-        [m.Status,m.Running+'/'+m.Total+' running',m.Available ? m.CPU.toFixed(1)+'% CPU · '+m.Memory.toFixed(1)+' MiB' : '',new Date(m.At).toLocaleString()].filter(Boolean).join(' · ')));
+        [m.Status,m.Running+'/'+m.Total+' running',m.Available ? m.CPU.toFixed(1)+'% CPU · '+m.Memory.toFixed(1)+' MiB' : '',new Date(m.At).toLocaleString(undefined,{timeZone:document.body.dataset.timezone})].filter(Boolean).join(' · ')));
       return line;
     }));
   }
@@ -66,7 +66,7 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
   function stamp(id){
     // Current IDs are decimal nanoseconds. Keep the original string for every action.
     if(!/^\d{13}(\d{6})?$/.test(id))return '';
-    return new Date(Number(id.slice(0,13))).toLocaleString();
+    return new Date(Number(id.slice(0,13))).toLocaleString(undefined,{timeZone:document.body.dataset.timezone});
   }
   function versions(sel, ids, active, op, exported) {
     const target=$(sel),key=JSON.stringify([ids,active,exported]);

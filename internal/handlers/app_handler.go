@@ -386,10 +386,7 @@ func (h *AppHandler) Delete(c *fiber.Ctx) error {
 		if findErr != nil || app == nil || app.WebsiteID == nil || *app.WebsiteID != id {
 			return c.Status(404).SendString("linked application not found")
 		}
-		if err := h.websiteService.Delete(c.Context(), id, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.Failure(c, err)
-		}
-		return c.Redirect("/platforms")
+		return h.base.deleteManaged(c, id, h.websiteService, h.ops)
 	}
 	if findErr == nil && app != nil && app.WebsiteID != nil {
 		if err := h.websiteService.Delete(c.Context(), *app.WebsiteID, currentUserID(c), c.IP()); err != nil {

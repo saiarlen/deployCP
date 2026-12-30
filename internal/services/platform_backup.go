@@ -55,6 +55,8 @@ type platformBackupRedis struct {
 	DumpPath string `json:"dump_path"`
 }
 
+const managedBackupRoot = "/var/lib/deploycp/panel-backups"
+
 func (s *PlatformOpsService) CreateBackup(ctx context.Context, websiteID uint, kind string, actor *uint, ip string) (*models.PlatformBackup, error) {
 	return jobs.Value(ctx, "site.backup", func(ctx context.Context) (*models.PlatformBackup, error) {
 		return s.runCreateBackup(ctx, websiteID, kind, actor, ip)
@@ -78,7 +80,7 @@ func (s *PlatformOpsService) runCreateBackup(ctx context.Context, websiteID uint
 			return nil, fmt.Errorf("backup requires a verified site account")
 		}
 		archive = &hostops.SiteArchive{User: site.SiteUser.Username, Home: site.SiteUser.HomeDirectory}
-		root = "/var/lib/deploycp/panel-backups"
+		root = managedBackupRoot
 	}
 	if name := sanitizeName(site.Name); name == "." || name == ".." {
 		return nil, fmt.Errorf("invalid backup directory")
@@ -198,7 +200,7 @@ func (s *PlatformOpsService) runRestoreBackup(ctx context.Context, websiteID, ba
 				return fmt.Errorf("Redis restores require host review")
 			}
 		}
-		root := "/var/lib/deploycp/panel-backups"
+		root := managedBackupRoot
 		if !managedBackupPath(root, site, backup) {
 			return fmt.Errorf("unmanaged backup")
 		}

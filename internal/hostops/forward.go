@@ -110,7 +110,7 @@ func forwardFile(name string) string { return forwardDir + "/" + name + ".conf" 
 
 // A pre-existing conflict must never turn into access to another app.
 func (t ForwardTarget) conflicts(site SiteRef) bool {
-	if t.Kind != "relay" && relayReserved(t.Port) {
+	if panelIPReserved(t.Port) || t.Kind != "relay" && relayReserved(t.Port) {
 		return true
 	}
 	if t.Kind != "mariadb" && t.Kind != "postgres" && managedSQLPort(t.Port) {

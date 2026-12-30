@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {timeZone} from './timezone'
 import {computed,ref,shallowRef,watch,onMounted,onUnmounted} from 'vue'
 import {TabsRoot,TabsList,TabsTrigger,TabsContent,DropdownMenuRoot,DropdownMenuTrigger,DropdownMenuPortal,DropdownMenuContent,DropdownMenuItem,CheckboxRoot,CheckboxIndicator} from 'reka-ui'
 import {admin,config,request,tell,report,ResponseError,type Item} from './client'
@@ -196,7 +197,7 @@ onUnmounted(()=>{
       <span class="pl-symbol"><span class="runtime-logo" data-logo="docker"/></span>
       <div><a :href="a.link+'#docker'">{{a.name}}</a><small>Site {{a.enabled?a.health:'in maintenance'}} · SSL {{a.ssl?.replaceAll('_',' ')}}</small></div>
      </div>
-     <div><span class="dk-state" :class="tone(a)">{{label(a)}}</span><small v-if="a.docker?.Status">{{latest(a)?'':'Last recorded '+a.docker.Status+' · '}}{{new Date(a.docker.At).toLocaleString()}}</small></div>
+     <div><span class="dk-state" :class="tone(a)">{{label(a)}}</span><small v-if="a.docker?.Status">{{latest(a)?'':'Last recorded '+a.docker.Status+' · '}}{{new Date(a.docker.At).toLocaleString(undefined,{timeZone})}}</small></div>
      <span><b>Running </b>{{latest(a)?a.docker!.Running+' / '+a.docker!.Total:'—'}}</span>
      <span><b>CPU </b>{{latest(a)?.Available?a.docker!.CPU.toFixed(1)+'%':'—'}}</span>
      <span><b>RAM </b>{{latest(a)?.Available?a.docker!.Memory.toFixed(1)+' MiB':'—'}}</span>

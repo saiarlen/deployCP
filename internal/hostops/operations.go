@@ -28,11 +28,13 @@ const (
 )
 
 type Request struct {
+	Timezone   string         `json:",omitempty"`
 	Relay      *RelayRequest  `json:",omitempty"`
 	Docker     *DockerRequest `json:",omitempty"`
 	Data       *DataTarget    `json:",omitempty"`
 	LogName    string         `json:",omitempty"`
 	Log        *SiteRef       `json:",omitempty"`
+	Access     *PanelAccess   `json:",omitempty"`
 	Panel      *PanelDomain   `json:",omitempty"`
 	Cache      *CacheChange   `json:",omitempty"`
 	Masquerade *FTPMasquerade `json:",omitempty"`
@@ -106,6 +108,12 @@ func singleComponent(target string) bool {
 	return false
 }
 func (r Request) validate() error {
+	if r.Timezone != "" || r.Operation == "timezone" {
+		if r != (Request{Operation: "timezone", Timezone: r.Timezone}) || !validTimezone(r.Timezone) {
+			return denied
+		}
+		return nil
+	}
 	if r.Relay != nil {
 		if r != (Request{Operation: r.Operation, Relay: r.Relay}) {
 			return denied
@@ -146,6 +154,12 @@ func (r Request) validate() error {
 			return nil
 		}
 		return denied
+	}
+	if r.Access != nil {
+		if r != (Request{Operation: r.Operation, Access: r.Access}) {
+			return denied
+		}
+		return r.Access.validate(r.Operation)
 	}
 	if r.Panel != nil {
 		if r != (Request{Operation: r.Operation, Panel: r.Panel}) {
@@ -392,7 +406,10 @@ func execute(r Request, lock *os.File) response {
 	if r.Docker != nil {
 		timeout = 41 * time.Minute
 	}
-	if r.Operation == "panel-domain" || r.Operation == "tls-issue" || r.Operation == "tls-renew" || r.Operation == "site-git" {
+	if r.Operation == "site-purge" {
+		timeout = 5 * time.Minute
+	}
+	if r.Access != nil || r.Operation == "panel-domain" || r.Operation == "tls-issue" || r.Operation == "tls-renew" || r.Operation == "site-git" {
 		timeout = 3 * time.Minute
 	}
 	if r.Operation == "runtime-prepare" || r.Operation == "site-git" && r.Git != nil && r.Git.BuildPreset != "" {
@@ -403,6 +420,9 @@ func execute(r Request, lock *os.File) response {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	if r.Operation == "timezone" {
+		return syncTimezone(ctx, r.Timezone)
+	}
 	if r.Relay != nil {
 		return r.Relay.apply(ctx, r.Operation)
 	}
@@ -516,6 +536,9 @@ func execute(r Request, lock *os.File) response {
 	}
 	if r.Panel != nil {
 		return response{Failed: r.Panel.apply(ctx) != nil}
+	}
+	if r.Access != nil {
+		return r.Access.apply(ctx, r.Operation)
 	}
 	var cmd *exec.Cmd
 	switch r.Operation {

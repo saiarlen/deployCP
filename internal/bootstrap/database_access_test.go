@@ -530,12 +530,21 @@ func TestManagedVhostAndJobHistory(t *testing.T) {
 	if strings.Contains(page, `name="vhost_content"`) || !strings.Contains(page, `name="directives"`) || !strings.Contains(page, "gzip on;") {
 		t.Fatal("managed vhost unavailable")
 	}
-	request(admin, "POST", fmt.Sprintf("/websites/%d/manage/vhost", site.ID), "vhost_content=foo", 400)
+	vhost := fmt.Sprintf("/websites/%d/manage/vhost", site.ID)
+	request(admin, "POST", vhost, "vhost_content=foo", 400)
+	if !strings.Contains(page, `id="dc-nginx"`) || !strings.Contains(page, `name="revision"`) {
+		t.Fatal("missing advanced controls")
+	}
+	request(admin, "POST", vhost, "vhost_action=unknown", 422)
+	request(admin, "POST", vhost, "vhost_action=save&draft=invalid", 422)
 	request(admin, "GET", "/settings/jobs", "", 200)
 	if err := app.DB.Exec("INSERT INTO users (username,email,password_hash,role,is_admin,is_active) VALUES ('manager','manager@example.invalid','test','site_manager',0,1)").Error; err != nil {
 		t.Fatal(err)
 	}
 	request(issue(2), "GET", "/settings/jobs", "", 403)
+	for _, action := range []string{"view", "test", "save"} {
+		request(issue(2), "POST", vhost, "vhost_action="+action, 403)
+	}
 	path := fmt.Sprintf("/websites/%d/manage/site-user/42/forwarding", site.ID)
 	for _, method := range []string{"GET", "POST"} {
 		request(issue(2), method, path, "", 403)
@@ -1341,8 +1350,15 @@ func TestAppearanceRequests(t *testing.T) {
 		{"theme=dark", false, 403, "SESSION_EXPIRED"},
 		{"theme=system", true, 200, `"ok":true`},
 		{"accent=violet", true, 200, `"ok":true`},
+		{"accent=%232857dd", false, 403, "SESSION_EXPIRED"},
 		{"accent=unknown", true, 400, "could not be saved"},
+		{"accent=%232857DD", true, 200, `"light":"#2857dd"`},
+		{"accent=%23fff", true, 400, "could not be saved"},
+		{"accent=%23ffffff%3Bcolor%3Ared", true, 400, "could not be saved"},
 	} {
+		if tc.body == "accent=%232857DD" && !strings.Contains(request(user, "GET", "/profile", "", 200), `data-accent="violet"`) {
+			t.Fatal("invalid requests changed the preset")
+		}
 		req := httptest.NewRequest("POST", "/profile/theme", strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Accept", "application/json")
@@ -1370,7 +1386,8 @@ func TestAppearanceRequests(t *testing.T) {
 		}
 	}
 	saved := request(user, "GET", "/profile", "", 200)
-	if !strings.Contains(saved, `data-theme="system"`) || !strings.Contains(saved, `data-accent="violet"`) {
+	if !strings.Contains(saved, `data-theme="system"`) || !strings.Contains(saved, `data-accent="#2857DD"`) ||
+		!strings.Contains(saved, `--custom-light:#2857dd;--custom-dark:#`) {
 		t.Fatal("preferences not persisted")
 	}
 }

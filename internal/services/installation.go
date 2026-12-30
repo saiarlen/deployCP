@@ -135,6 +135,10 @@ func (s *SettingsService) ExpandProfile(ctx context.Context, target, approved st
 			_, _ = fmt.Fprintln(logFile, e)
 			return e
 		}
+		// New local database services may have initialized with packaged UTC defaults.
+		if strings.Contains(request.Components, "postgres") || strings.Contains(request.Components, "mariadb") {
+			s.StartTimezoneSync()
+		}
 		jobs.Stage(ctx, "save")
 		if componentLabels[plan] != "" {
 			return nil

@@ -6,6 +6,7 @@
     <p class="pa-note">Nginx rejects larger requests with HTTP 413. PHP or your application may enforce a smaller limit.</p>
     {{ if IsAdmin }}
     <form action="/websites/{{ Item.ID }}/manage/upload-limit" method="post" class="cfg-line" data-preset>
+      {{ if ManagedVhost }}<input type="hidden" name="revision" value="{{ Item.UpdatedAt.UnixNano() }}">{{ end }}
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <label>Upload preset
         <select class="field mt-2" aria-label="Upload preset">
@@ -24,6 +25,10 @@
   </section>
   <section class="surface">
     <h3>Nginx Vhost Configuration</h3>
+    {{ if ManagedVhost && IsAdmin }}
+    <div id="dc-nginx" data-id="{{ Item.ID }}" data-kind="{{ if ProxySite || Item.Type == "docker" }}proxy{{ else }}{{ Item.Type }}{{ end }}"></div>
+    {{ end }}
+    <div id="ng-basic">
     {{ if ManagedVhost && IsAdmin }}
     <p class="pa-note" id="directive-help">Add one supported rule per line. DeployCP validates the rules before applying them to this site.</p>
     <details class="pa-fold cfg-fold" data-nginx-fold>
@@ -49,6 +54,7 @@
     {{ end }}
     {{ if IsAdmin }}
     <form action="/websites/{{ Item.ID }}/manage/vhost" method="post" {{ if ManagedVhost }}id="managed-vhost"{{ end }} data-nginx-editor>
+      {{ if ManagedVhost }}<input type="hidden" name="revision" value="{{ Item.UpdatedAt.UnixNano() }}">{{ end }}
       <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
       <div class="pa-head">
         <label for="site-directives">{{ if ManagedVhost }}Server directives{{ else }}Vhost configuration{{ end }}</label>
@@ -87,5 +93,6 @@
       </div>
     </details>
     {{ end }}
+    </div>
   </section>
 </div>

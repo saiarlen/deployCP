@@ -23,6 +23,9 @@ for unit in "${units[@]}"; do
   grep -Fq "$expected" "$file" || { echo "Review unexpected unit $unit" >&2; exit 1; }
 done
 
+if [[ -f $DATA_DIR/registry/panel-ip.json ]]; then
+  "$CORE_DIR/bin/deploycp" panel-ip-disable
+fi
 systemctl stop deploycp.service deploycp-ingress.service deploycp-dbui.service deploycp-host.socket
 systemctl disable deploycp.service
 for unit in "${units[@]}"; do

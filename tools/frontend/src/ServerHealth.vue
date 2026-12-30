@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {timeZone} from './timezone'
 import {ref,computed} from 'vue'
 import {directory,directoryState,request,sslIssues,sslNames} from './client'
 type Unit={name:string,state:string}
@@ -37,7 +38,7 @@ const checks=computed(()=>{
   ...(!h.services?[{name:'System services',icon:'server',state:'unknown',link:services}]:[]),
   ...(h.docker?[{name:'Docker',icon:'container',state:h.docker,link:services}]:[]),
   {name:'Firewall',icon:'shield',state:h.firewall,link:'/settings?tab=firewall'},
-  {name:'Last site backup',icon:'archive',state:h.backup,link:backup?backup.link+'#backups':'/platforms',title:h.backup_at?new Date(h.backup_at*1000).toLocaleString():''},
+  {name:'Last site backup',icon:'archive',state:h.backup,link:backup?backup.link+'#backups':'/platforms',title:h.backup_at?new Date(h.backup_at*1000).toLocaleString(undefined,{timeZone}):''},
   {name:'SSL certificates',icon:'lock-keyhole',state:ssl,count:cert?.length,link:cert?.length===1?cert[0].link+'#ssl':'/platforms'}
  ]
 })
@@ -46,7 +47,7 @@ const labels:Record<string,string>={...sslNames,none:'None',completed:'Completed
 </script>
 <template>
  <section class="card server-info">
-  <div class="between"><h2>Server health</h2><small v-if="info" :title="new Date(info.checked*1000).toLocaleString()">Checked {{new Date(info.checked*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}}</small></div>
+  <div class="between"><h2>Server health</h2><small v-if="info" :title="new Date(info.checked*1000).toLocaleString(undefined,{timeZone})">Checked {{new Date(info.checked*1000).toLocaleTimeString([],{timeZone,hour:'2-digit',minute:'2-digit'})}}</small></div>
   <p v-if="!info" class="empty">{{error?'Health checks unavailable.':'Checking server…'}}</p>
   <a v-for="r in rows" :key="r.name" class="health-row" :href="r.link" :title="'title' in r?String(r.title||''):''">
    <Icon :name="r.icon"/><span>{{r.name}}</span>

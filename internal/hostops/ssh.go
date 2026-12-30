@@ -103,26 +103,42 @@ func (a SSHAccount) apply(ctx context.Context, op string) response {
 			return nil
 		}
 		i := slices.Index(s.Logins, a.Login)
-		if i < 0 || !s.loginMatches(a.Login) {
+		if i < 0 {
+			// The registry may already have committed before the controller
+			// lost its response. A replay never touches a replacement login.
+			if op == "ssh-delete" && a.Login.released() {
+				return nil
+			}
 			return denied
 		}
 		if op == "ssh-password" {
+			if !s.loginMatches(a.Login) {
+				return denied
+			}
 			return (SitePassword{User: a.User, UID: a.UID, GID: a.GID, Home: s.Home(), Password: a.Password}).rotate(ctx)
 		}
-		if err := revokeForwards(ctx, func(g ForwardRequest, t ForwardTarget) bool { return g.SiteRef == s.SiteRef && g.Login == a.Login }); err != nil {
-			return err
+		if s.loginMatches(a.Login) && a.Login.exclusive(s.Home()) && unmounted(s.Home()) {
+			if err := revokeForwards(ctx, func(g ForwardRequest, t ForwardTarget) bool { return g.SiteRef == s.SiteRef && g.Login == a.Login }); err != nil {
+				return err
+			}
+			if err = a.Login.drain(ctx, s.Home()); err != nil {
+				return err
+			}
+			if err = s.removeLoginState(ctx, a.Login); err != nil {
+				return err
+			}
+			if err = a.Login.release(ctx, s.Home()); err != nil {
+				return err
+			}
+		} else {
+			// A prior call may have removed the account but failed to save the registry.
+			if err = a.Login.finishRelease(ctx); err != nil {
+				return err
+			}
 		}
 		next := s
 		next.Logins = slices.Delete(slices.Clone(s.Logins), i, i+1)
-		if err = replaceFile(s.record(), next.encode(), 0600); err != nil {
-			return err
-		}
-		// Never remove a shared home or recycle a UID that may still own files.
-		err = command(ctx, "/usr/sbin/usermod", "-L", "-e", "1", "-d", "/nonexistent", "-s", "/usr/sbin/nologin", "-G", "", "--", a.User).Run()
-		if err != nil {
-			_ = replaceFile(s.record(), s.encode(), 0600)
-		}
-		return err
+		return replaceFile(s.record(), next.encode(), 0600)
 	})
 	return response{Output: result, Failed: err != nil}
 }
@@ -135,10 +151,7 @@ func (s siteRecord) addLogin(ctx context.Context, a SSHAccount) (login Login, er
 	if e != nil || grp.Gid != strconv.Itoa(s.GID) || !s.privateGroup() {
 		return login, denied
 	}
-	if _, e = user.Lookup(a.User); e == nil || !unusedForwardName(a.User) {
-		return login, denied
-	}
-	if _, ok := e.(user.UnknownUserError); !ok {
+	if !availableLogin(a.User) {
 		return login, denied
 	}
 	ftp, e := os.ReadFile(ftpUsers)
@@ -152,12 +165,12 @@ func (s siteRecord) addLogin(ctx context.Context, a SSHAccount) (login Login, er
 	}
 	// Start expired and password-locked. Verify the effective SSH policy for
 	// this account before granting any access to the shared document tree.
-	if err = command(ctx, "/usr/sbin/useradd", "-M", "-U", "-e", "1", "-d", s.Home(), "-s", restricted, "-G", transferGroup+","+s.User, "--", a.User).Run(); err != nil {
+	if err = createLogin(ctx, "-M", "-U", "-e", "1", "-d", s.Home(), "-s", restricted, "-G", transferGroup+","+s.User, "--", a.User); err != nil {
 		return login, err
 	}
 	defer func() {
 		if err != nil {
-			rollback(func(c context.Context) { _ = command(c, "/usr/sbin/userdel", "--", a.User).Run() })
+			rollbackLogin(a.User, s.Home())
 		}
 	}()
 	u, e := user.Lookup(a.User)
@@ -269,4 +282,33 @@ func (s siteRecord) privateGroup() bool {
 		return true
 	}
 	return false
+}
+
+// Shell history and tool caches are keyed by username. Restrict cleanup
+// to the departing login's permissions and pin the real state directory.
+func (s siteRecord) removeLoginState(ctx context.Context, l Login) error {
+	fd, err := openSiteDir(s.Home(), ".deploycp-user-state")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dir := os.NewFile(uintptr(fd), "login-state")
+	defer dir.Close()
+	path := "/proc/self/fd/" + strconv.Itoa(fd) + "/" + l.User
+	st, e := os.Lstat(path)
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil || !st.IsDir() || st.Sys().(*syscall.Stat_t).Uid != uint32(l.UID) {
+		return denied
+	}
+	cmd := command(ctx, "/usr/bin/rm", "-rf", "--one-file-system", "--", "/proc/self/fd/3/"+l.User)
+	cmd.ExtraFiles = []*os.File{dir}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(l.UID), Gid: uint32(l.GID), Groups: []uint32{uint32(s.GID)}}}
+	if cmd.Run() != nil || !missing(path) {
+		return denied
+	}
+	return nil
 }

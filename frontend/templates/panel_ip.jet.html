@@ -1,0 +1,55 @@
+<section class="surface p-5 sm:p-6" id="panel-ip-access">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h2 class="text-lg font-semibold">Panel access by IP</h2>
+    {{ if PanelAccess.Unavailable }}<span class="badge badge-danger">Status unavailable</span>
+    {{ else if PanelAccess.IP != "" }}
+    <a class="btn" href="https://{{ PanelAccess.IP }}:{{ PanelAccess.Port }}/" target="_blank" rel="noopener noreferrer">{{ PanelAccess.IP }}:{{ PanelAccess.Port }} <i data-lucide="arrow-up-right"></i></a>
+    {{ else }}<span class="badge badge-neutral">Off</span>{{ end }}
+  </div>
+  {{ if PanelAccess.Unavailable }}
+  <p class="text-sm mt-2" role="alert">Refresh to check the host service before changing access.</p>
+  {{ else }}
+  {{ if PanelAccess.IP != "" }}
+  <p class="text-sm mt-2">{{ PanelAccess.Backend }} · {{ if PanelAccess.Private }}Private certificate{{ else }}Automatic renewal{{ end }} · TLS expires {{ PanelAccess.Expiry }}</p>
+  {{ if PanelAccess.AddressChanged }}<p role="alert" class="text-danger text-sm mt-2">The configured IP is no longer assigned to this server. Verify the address using SSH or your panel domain.</p>{{ end }}
+  {{ if PanelAccess.Warning }}<p role="alert" class="text-danger text-sm mt-2">Check certificate renewal now. Keep SSH available until the new certificate is active.</p>{{ end }}
+  {{ else }}
+  <p class="text-sm mt-1 opacity-80">Connect over HTTPS without a domain. Public IP validation requires inbound TCP 80. Private addresses require a trusted certificate on the server.</p>
+  {{ end }}
+  <form action="/settings/general" method="post" class="mt-4" id="panel-ip-form">
+    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+    <input type="hidden" name="panel_ip_action" value="enable">
+    <div class="grid gap-4 lg:grid-cols-3">
+      <label class="block text-sm font-medium">Server IPv4 address
+        <input class="field mt-2" name="panel_address" value="{{ PanelAccess.IP }}" placeholder="203.0.113.10" required maxlength="15" autocomplete="off">
+      </label>
+      <label class="block text-sm font-medium">HTTPS port
+        <input class="field mt-2" name="panel_port" type="number" min="1024" max="65535" value="{{ PanelAccess.Port }}" required>
+      </label>
+      <label class="block text-sm font-medium">Allow connections from
+        <select class="field mt-2" name="panel_scope" id="panel-ip-scope">
+          {{ if PanelAccess.Client != "" }}<option value="current">My IP · {{ PanelAccess.Client }}</option>{{ end }}
+          <option value="custom" {{ if PanelAccess.IP != "" && !PanelAccess.All }}selected{{ end }}>Specific addresses or networks</option>
+          <option value="any" {{ if PanelAccess.All }}selected{{ end }}>All IPv4 addresses</option>
+        </select>
+      </label>
+    </div>
+    <label class="block text-sm font-medium mt-4" id="panel-ip-sources">Allowed IPv4 addresses or networks
+      <input class="field mt-2" name="panel_sources" maxlength="384" placeholder="198.51.100.20, 192.168.1.0/24" value="{{ if !PanelAccess.All }}{{ PanelAccess.Sources }}{{ end }}">
+      <span class="block text-xs opacity-80 mt-1">Separate up to 16 entries with commas.</span>
+    </label>
+    <p class="text-sm mt-3" role="alert" id="panel-ip-public" hidden>Anyone on the internet could reach the sign-in page. Restrict access where possible.</p>
+  </form>
+  <div class="flex flex-wrap justify-end items-center gap-3 mt-4">
+    {{ if PanelAccess.IP != "" }}
+    <form action="/settings/general" method="post">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <input type="hidden" name="panel_ip_action" value="disable">
+      <button type="submit" class="btn">Disable IP access</button>
+    </form>
+    {{ end }}
+    <button class="btn btn-primary" form="panel-ip-form" type="submit">{{ if PanelAccess.IP == "" }}Enable IP access{{ else }}Save IP access{{ end }}</button>
+  </div>
+  {{ if PanelAccess.IP != "" }}<p class="text-xs mt-3 opacity-80">Use the panel domain or SSH tunnel to change this address or port, or to disable IP access.</p>{{ end }}
+  {{ end }}
+</section>

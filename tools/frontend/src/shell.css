@@ -2,11 +2,11 @@
 body[data-page]{
  --rail:clamp(222px,16.7vw,267px);--gutter:clamp(20px,2.55vw,54px);--bar:72px;--foot:64px;--edge:20px;
  --bg:#101622;--side:var(--bg);--surface:#171f2e;--line:#2b3749;--rule:#293445;--hover:#253347;
- --text:#ecf1fb;--muted:#aab9d0;--sub:#c7d4e9;--blue:#8babff
+ --text:#ecf1fb;--muted:#bdcbe0;--sub:#dbe5f5;--quiet:#adbbd2;--blue:#8babff
 }
 body.light-theme[data-page]{
  --bg:#eff3f9;--side:var(--bg);--surface:white;--line:#e1e6ef;--rule:#e8edf4;--hover:#eef1f6;
- --text:#152137;--muted:#586680;--sub:#38465b;--blue:#2857dd
+ --text:#152137;--muted:#43526b;--sub:#29384f;--quiet:#52617a;--blue:#2857dd
 }
 #dc-shell{position:sticky;top:0;z-index:30}
 body[data-page] .app-main :is(a,button,input,select,textarea,[tabindex],:target){scroll-margin-top:calc(var(--bar) + 10px)}
@@ -28,6 +28,7 @@ body[data-page] .app-main :is(a,button,input,select,textarea,[tabindex],:target)
 .shell-nav .shell-host{flex:none}
 .shell-brand{height:var(--bar);flex:none;justify-content:space-between;padding-left:10px}
 .shell-brand a{gap:10px;min-width:0;font-size:21px;letter-spacing:-.055em;font-weight:710}
+.shell-brand a svg,.dc-preview .shell-brand svg{flex:none}
 .shell-brand a svg,.dc-preview .shell-brand svg{color:var(--accent)}
 .shell-links{flex:0 1 auto;min-height:0;padding:22px 3px 6px;margin-inline:-3px;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
 .shell-links nav{display:grid;gap:3px}

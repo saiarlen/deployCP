@@ -2,6 +2,7 @@ package hostops
 
 import (
 	"context"
+	"deploycp/internal/panelidentity"
 	"deploycp/internal/webpolicy"
 	"fmt"
 	"net/netip"
@@ -36,6 +37,8 @@ type SiteEdit struct {
 	SiteRef
 	PublicSubpath                   string
 	Limit, Version, PHP, Directives string
+	Extra, Revision                 string `json:",omitempty"`
+	Actor                           uint   `json:",omitempty"`
 	Enabled                         bool
 	Settings                        *PHPOptions
 	PHPOverrides                    PHPOverrides
@@ -70,6 +73,7 @@ func (p PHPOverrides) Valid() bool {
 	return err == nil
 }
 
+var vhostRevision = regexp.MustCompile("^[0-9a-f]{64}$")
 var sizeValue = regexp.MustCompile("^[1-9][0-9]{0,5}[KMG]?$")
 var numericValue = regexp.MustCompile("^[0-9]{1,7}$")
 
@@ -97,7 +101,14 @@ func (e SiteEdit) validate(op string) error {
 		if e.PHP != "" && !phpVersion.MatchString(e.PHP) {
 			return denied
 		}
+	case "site-vhost-view":
+	case "site-vhost-test", "site-vhost-save":
+		if !vhostRevision.MatchString(e.Revision) || !sizeValue.MatchString(e.Limit) || len(e.Extra) > 2700 || len(e.Directives) > 1024 || e.Actor == 0 {
+			return denied
+		}
+		base.Revision, base.Extra, base.Limit, base.Directives, base.Actor = e.Revision, e.Extra, e.Limit, e.Directives, e.Actor
 	case "site-vhost":
+		base.Actor = e.Actor
 		normalized, err := webpolicy.Directives(e.Directives)
 		if err != nil || normalized != e.Directives {
 			return denied
@@ -108,6 +119,7 @@ func (e SiteEdit) validate(op string) error {
 			return denied
 		}
 		base.Limit = e.Limit
+		base.Actor = e.Actor
 	case "site-php":
 		if !phpVersion.MatchString(e.PHP) || e.Settings == nil || !e.Settings.valid() || !e.PHPOverrides.Valid() {
 			return denied
@@ -132,10 +144,7 @@ func (e SiteEdit) validate(op string) error {
 var versionSelector = regexp.MustCompile("^(python|go|node)[0-9]{1,3}([.][0-9]{1,3}){0,2}$")
 
 func webAccount() string {
-	if rpmHost() {
-		return "nginx"
-	}
-	return "www-data"
+	return panelidentity.NginxAccount()
 }
 
 func (s siteRecord) poolService() string {
@@ -221,6 +230,8 @@ func (s siteRecord) poolConfig(defaults bool) string {
 	}
 	if s.PHPOverrides.Timezone != "" {
 		text += "php_admin_value[date.timezone] = " + s.PHPOverrides.Timezone + "\n"
+	} else if s.DefaultTimezone != "" {
+		text += "php_value[date.timezone] = " + s.DefaultTimezone + "\n"
 	}
 	return text
 }
@@ -250,6 +261,7 @@ func (s siteRecord) ownsPool() bool {
 }
 
 func (e SiteEdit) apply(ctx context.Context, op string) response {
+	var output string
 	err := withRegistry(func() error {
 		s, err := e.SiteRef.load()
 		if err != nil {
@@ -278,6 +290,15 @@ func (e SiteEdit) apply(ctx context.Context, op string) response {
 			}
 			next.MaintenanceIPs = e.MaintenanceIPs
 			next.MaintenanceMessage = e.MaintenanceMessage
+		case "site-vhost-view":
+			output = s.vhostView()
+			return nil
+		case "site-vhost-save", "site-vhost-test":
+			if e.Revision != s.vhostVersion() {
+				output = "changed"
+				return denied
+			}
+			next.Directives, next.Limit, next.Extra = e.Directives, e.Limit, e.Extra
 		case "site-vhost":
 			if _, err := webpolicy.Compile(e.Directives, s.Kind); err != nil {
 				return err
@@ -293,19 +314,53 @@ func (e SiteEdit) apply(ctx context.Context, op string) response {
 		case "site-php":
 			next.Settings = e.Settings
 			next.PHPOverrides = e.PHPOverrides
+			next.DefaultTimezone = hostTimezone()
+		}
+		if op == "site-vhost" || op == "site-limit" || op == "site-vhost-save" || op == "site-vhost-test" {
+			if _, err := next.checkedDraft(); err != nil {
+				output = "invalid"
+				return denied
+			}
+			// Test again on save, even for requests sent outside the editor.
+			if op == "site-vhost-test" || op == "site-vhost-save" {
+				if next.testVhost(ctx) != nil {
+					output = "test"
+					return denied
+				}
+				// An operator can change the file outside the registry lock while
+				// Nginx tests the candidate. Never overwrite such changes.
+				if !matchesConfig(s.config(), s.nginx(), false) {
+					output = "changed"
+					return denied
+				}
+				if op == "site-vhost-test" {
+					output = next.vhostView()
+					return nil
+				}
+			}
+			s.remember(&next, e.Actor)
 		}
 		if e.PHP != "" {
 			next.PHP = e.PHP
 		}
-		if s.PHP != next.PHP || s.Settings != next.Settings || s.PHPOverrides != next.PHPOverrides {
+		if s.PHP != next.PHP || s.Settings != next.Settings || s.PHPOverrides != next.PHPOverrides || s.DefaultTimezone != next.DefaultTimezone {
 			if !s.ownsPool() {
 				return denied
 			}
 			return s.switchPool(ctx, next)
 		}
-		return s.change(ctx, next)
+		err = s.change(ctx, next)
+		if op == "site-vhost-save" {
+			if err == errWebRestored {
+				output = "restored"
+			}
+			if err == errWebRollback {
+				output = "rollback"
+			}
+		}
+		return err
 	})
-	return response{Failed: err != nil}
+	return response{Output: output, Failed: err != nil}
 }
 
 func installedSelector(kind, version string) bool {

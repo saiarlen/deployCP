@@ -362,7 +362,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   window.addEventListener('keydown',e=>{
     if(e.key!=='Escape'||!fullscreenButton||e.defaultPrevented||e.repeat)return;
-    if(one('dialog[open],[role="dialog"],[role="alertdialog"],#fm-context,[role="listbox"],[role="menu"]')||
+    if(all('dialog[open],[role="dialog"],[role="alertdialog"],#fm-context,[role="listbox"],[role="menu"]').some(el=>el.getClientRects().length)||
        one('#fm-editor-overlay')?.getClientRects().length)return;
     const button=fullscreenButton;
     setFullscreen(null);

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"deploycp/internal/config"
 	"deploycp/internal/middleware"
@@ -53,7 +54,14 @@ func TestInitialSetup(t *testing.T) {
 	}
 	fields := url.Values{"setup_token": {token}, "email": {"test@example.invalid"}, "name": {"Test"}, "username": {"owner"}, "password": {"test-password"}}
 	request("POST", fields, 403)
-	for _, value := range []string{"", "incorrect", token} {
+	for _, value := range []string{"", "incorrect", "expired", token} {
+		stamp := time.Now()
+		if value == "expired" {
+			stamp = stamp.Add(-61 * time.Minute)
+		}
+		if e := os.Chtimes(tokenPath, stamp, stamp); e != nil {
+			t.Fatal(e)
+		}
 		page := request("GET", nil, 200)
 		match := regexp.MustCompile(`name="_csrf" value="([^"]+)"`).FindStringSubmatch(page)
 		if len(match) != 2 {
@@ -61,6 +69,9 @@ func TestInitialSetup(t *testing.T) {
 		}
 		fields.Set("_csrf", match[1])
 		fields.Set("setup_token", value)
+		if value == "expired" {
+			fields.Set("setup_token", token)
+		}
 		request("POST", fields, 302)
 		user, err := app.Repos.Users.FirstAdmin()
 		if value == token {

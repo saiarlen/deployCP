@@ -106,6 +106,9 @@ func (r FirewallRule) protect(ctx context.Context, ports []string, opening bool)
 		return errors.New("This port is protected for SSH")
 	}
 	n, _ := strconv.Atoi(r.Port)
+	if r.Protocol == "tcp" && panelIPReserved(n) {
+		return errors.New("This port is reserved for panel HTTPS")
+	}
 	if r.Protocol == "tcp" && relayReserved(n) {
 		return errors.New("This port is reserved by a Docker relay")
 	}

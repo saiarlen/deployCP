@@ -2,7 +2,7 @@
 
 ## First administrator
 
-The Linux installer enables `SETUP_TOKEN_REQUIRED=true` when it creates a new environment file. On the server, run `sudo cat /var/lib/deploycp/db/setup-token` or use the custom path in the installer summary. Use HTTPS or forward the panel port over SSH before submitting credentials. The panel removes the file after creating the first administrator. A missing file blocks token-based setup. For an empty installation only, regenerate the file as deploycp-panel in `/var/lib/deploycp/db` using `(umask 077 && openssl rand -hex 24 > setup-token)`. Keep it private.
+The installer sets `SETUP_TOKEN_REQUIRED=true`. Use the private token shown in an interactive installation terminal within 60 minutes. The installer suppresses the value when output is redirected. To replace a lost or expired token, run `sudo deploycp setup-token` in a private server terminal. This invalidates the previous token. Setup removes the file and subsequent rotation is refused once an administrator exists. Never include the token in a URL.
 
 Explicit bootstrap credentials still support unattended provisioning. The development example disables token setup. Replace its example session secret before use. Fresh managed installations create independent random `SESSION_SECRET` and `DATA_SECRET` values. Back up the environment file and database together under access controls.
 
@@ -40,9 +40,28 @@ By default all three tools require administrator access. Automatic sign-in and p
 
 Optional confirmation applies to the current panel session and requires the second factor if enrolled. After expiry reopen the tool before submitting changes. Turning off credential injection alone does not terminate prior Adminer sessions. Disable the tool to block further panel requests. Keep any custom helper private and trusted, since automatic sign-in sends it database credentials. The bundled helper binds to loopback and checks panel-signed requests. Its files are private to the service account. A third-party helper must implement its own engine restrictions.
 
+## Panel access by IP
+
+Fresh installations try `https://SERVER_IP:8103/setup` when they have an allowed source. The installer uses the SSH client IPv4 address when available. If you connect through a bastion, VPN or a different internet connection, specify the browser's source address. You can pass these variables after `sudo` and before `bash deploycp-install.sh`.
+
+| Variable | Values |
+| --- | --- |
+| `DEPLOYCP_PANEL_IP` | `auto` (default), an explicit server IPv4 address, or `off` for tunnel-only setup |
+| `DEPLOYCP_PANEL_ALLOW` | An IPv4 address, up to 16 comma-separated IPv4 addresses or canonical networks, or explicit `any` for unrestricted IPv4 access |
+
+For example, replace the documentation addresses in `sudo DEPLOYCP_PANEL_IP=203.0.113.10 DEPLOYCP_PANEL_ALLOW=198.51.100.7 bash deploycp-install.sh`. With automatic detection the installer can query ipify or ifconfig.me for the public address behind NAT. Verify the result and forward both TCP 80 and the chosen HTTPS port to the same host. The installer cannot change a router or cloud firewall.
+
+- **Public IPv4** uses the built-in Go ACME client and the Let's Encrypt short-lived profile. Keep inbound TCP 80 reachable for [HTTP-01 validation](https://letsencrypt.org/docs/challenge-types/). The IP's HTTP server only serves challenge files. Existing domain certificate handling is independent. The renewal task checks after startup and every 12 hours, renews within 60 hours of expiry and retries failures hourly. Check General and Activity if renewal fails.
+- **Private IPv4** requires a trusted IP certificate with a matching IP subject alternative name. Supply root-owned regular files `/etc/deploycp/panel-ip/IP/fullchain.pem` and `privkey.pem` with the key at mode 0600. Both the host and the browser must trust the issuing CA. Replace the files before expiry. DeployCP rechecks them during renewal.
+- **No direct access** is the fallback when the source is unknown, a port is occupied or a certificate or firewall check fails. Use the printed SSH command. Keep TCP 2024 private. Never enter credentials into a public HTTP page or bypass a TLS warning.
+
+After setup use `https://SERVER_IP:8103/`. **Settings → General → Panel access by IP** controls the port and source list independently of the panel domain. The panel security policy still applies. Use the managed proxy with secure cookies set to auto or true. Open Settings through a working panel domain or the local SSH tunnel before disabling IP access, changing its address or port, or excluding your current source. The root recovery command `sudo deploycp panel-ip-disable` removes managed IP access. Check your alternative route first. New upgrades leave this feature off unless previously enabled.
+
+Nginx enforces the source list alongside the managed host firewall. Check cloud firewall rules independently. UFW and firewalld store persistent rules. The iptables fallback rechecks its volatile rules at the renewal check after startup. If the server moves, verify the address through SSH and update Settings manually. DeployCP does not silently publish a replacement address.
+
 ## Trusted proxies and HTTPS
 
-The Linux installer binds the panel to 127.0.0.1. For setup, run `ssh -N -L 2024:127.0.0.1:2024 user@your-server` and open `http://127.0.0.1:2024/setup` locally. On shared hosts other local users may still reach the port. The ingress strips forwarded headers on loopback TCP. The managed TLS proxy uses a separate Unix socket with a peer identity check. On existing servers, leaving `PANEL_TRUSTED_PROXIES` unset preserves prior proxy handling unless HTTPS enforcement is enabled. To opt in, set a comma-separated list of the exact proxy IPs or CIDRs. An empty value trusts no proxies. Allow only proxies that overwrite both `X-Real-IP` and `X-Forwarded-Proto` using values they validated. Check the address recorded in the panel before changing IP allowlists. Never trust loopback on a multi-user host where untrusted workloads can reach the panel locally and impersonate the proxy. Isolate that listener first.
+The Linux installer binds the panel to 127.0.0.1. For tunnel setup, run `ssh -N -L 2024:127.0.0.1:2024 user@your-server` and open `http://127.0.0.1:2024/setup` locally. On shared hosts other local users may still reach the port. The ingress strips forwarded headers on loopback TCP. The managed TLS proxy uses a separate Unix socket with a peer identity check. On existing servers, leaving `PANEL_TRUSTED_PROXIES` unset preserves prior proxy handling unless HTTPS enforcement is enabled. To opt in, set a comma-separated list of the exact proxy IPs or CIDRs. An empty value trusts no proxies. Allow only proxies that overwrite both `X-Real-IP` and `X-Forwarded-Proto` using values they validated. Check the address recorded in the panel before changing IP allowlists. Never trust loopback on a multi-user host where untrusted workloads can reach the panel locally and impersonate the proxy. Isolate that listener first.
 
 With a working TLS endpoint, set `PANEL_REQUIRE_HTTPS=true` and restart the service. HTTP requests then receive 403 and cookies require HTTPS. A loopback GET to `/robots.txt` remains available for the installer probe. Verify access from a separate browser while keeping SSH open. If the proxy is misconfigured, restore the prior environment over SSH and restart the panel. No hosted application URL needs to change.
 

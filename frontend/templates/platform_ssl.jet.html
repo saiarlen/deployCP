@@ -35,13 +35,13 @@
       </div>
       <div class="pa-facts">
         <div><span>Domain</span><code>{{ cert.Domain }}</code></div>
-        <div><span>Expires</span>{{ if cert.NotAfter }}<time datetime="{{ cert.NotAfter.Format("2006-01-02") }}" data-expiry="{{ cert.NotAfter.Unix }}">{{ cert.NotAfter.Format("Jan 2, 2006") }}</time>{{ else }}Unknown{{ end }}</div>
+        <div><span>Expires</span>{{ if cert.NotAfter }}<time datetime="{{ panelDate(cert.NotAfter, true) }}" data-expiry="{{ cert.NotAfter.Unix }}">{{ panelDate(cert.NotAfter, false) }}</time>{{ else }}Unknown{{ end }}</div>
       </div>
       {{ if aliasRecord }}
       <p class="pa-note">This alias is managed through the certificate for {{ PrimaryDomain }}. It cannot be renewed or deleted separately.</p>
       {{ else if ManagedVhost && cert.Status == "active" }}
-      <div class="pa-note">{{ if cert.Issuer == "Let's Encrypt" }}Auto-renewal {{ if cert.AutoRenew }}on{{ if cert.RenewalNextAt }} · due {{ cert.RenewalNextAt.Format("Jan 2, 2006") }}{{ end }}{{ else }}off{{ end }}
-      {{ if cert.RenewalLastAt }}<br>Last updated {{ cert.RenewalLastAt.Format("Jan 2, 2006") }}{{ end }}
+      <div class="pa-note">{{ if cert.Issuer == "Let's Encrypt" }}Auto-renewal {{ if cert.AutoRenew }}on{{ if cert.RenewalNextAt }} · due {{ panelDate(cert.RenewalNextAt, false) }}{{ end }}{{ else }}off{{ end }}
+      {{ if cert.RenewalLastAt }}<br>Last updated {{ panelDate(cert.RenewalLastAt, false) }}{{ end }}
       {{ else }}Manual replacement{{ end }}</div>
       {{ end }}
     </article>

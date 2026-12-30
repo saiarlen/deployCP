@@ -332,6 +332,58 @@ func (p *project) reinstate(stopped []string) error {
 	}
 	return p.compose(r, append([]string{"up", "-d", "--no-deps", "--no-build", "--pull", "never"}, wanted...)...)
 }
+
+// Check the entire set before stopping the deployment and again under
+// the purge lock. A stopped foreign container can still hold a volume.
+func (p *project) purgeVolumes() ([]string, error) {
+	if p.state.Interrupted != "" || p.state.Restoring != "" {
+		return nil, errors.New("resolve the interrupted operation first")
+	}
+	objects, err := p.current()
+	if err != nil {
+		return nil, err
+	}
+	var volumes []string
+	for _, key := range p.state.Volumes {
+		if !serviceName.MatchString(key) {
+			return nil, invalid
+		}
+		name := p.name + "_" + key
+		found, e := p.output("volume", "ls", "--format", "{{.Name}}", "--filter", "name=^"+name+"$")
+		if e != nil {
+			return nil, e
+		}
+		if found == "" {
+			continue
+		}
+		if found != name || slices.Contains(volumes, name) {
+			return nil, errors.New("ambiguous volume identity")
+		}
+		label, e := p.output("volume", "inspect", "--format", `{{index .Labels "com.docker.compose.project"}}`, name)
+		if e != nil || label != p.name {
+			return nil, errors.New("volume identity unavailable")
+		}
+		users, e := p.output("ps", "-aq", "--no-trunc", "--filter", "volume="+name)
+		if e != nil {
+			return nil, e
+		}
+		for _, id := range strings.Fields(users) {
+			owned := false
+			for _, obj := range objects {
+				if obj.ID == id {
+					owned = true
+					break
+				}
+			}
+			if !owned {
+				return nil, errors.New("volume is still attached to another container")
+			}
+		}
+		volumes = append(volumes, name)
+	}
+	return volumes, nil
+}
+
 func (p *project) action(req Request, src io.Reader) error {
 	id := p.state.Active
 	switch req.Action {
@@ -354,29 +406,12 @@ func (p *project) action(req Request, src io.Reader) error {
 		if id != "" || p.state.Interrupted != "" {
 			return errors.New("remove the deployment before purging data")
 		}
-		if _, err := p.current(); err != nil {
+		volumes, err := p.purgeVolumes()
+		if err != nil {
 			return err
 		}
-		for _, v := range p.state.Volumes {
-			if !serviceName.MatchString(v) {
-				return invalid
-			}
-			name := p.name + "_" + v
-			found, e := p.output("volume", "ls", "--format", "{{.Name}}", "--filter", "name=^"+name+"$")
-			if e != nil {
-				return e
-			}
-			if found == "" {
-				continue
-			}
-			if found != name {
-				return errors.New("ambiguous volume identity")
-			}
-			label, e := p.output("volume", "inspect", "--format", `{{index .Labels "com.docker.compose.project"}}`, name)
-			if e != nil || label != p.name {
-				return errors.New("volume identity unavailable")
-			}
-			if _, e = p.output("volume", "rm", name); e != nil {
+		for _, name := range volumes {
+			if _, e := p.output("volume", "rm", name); e != nil {
 				return e
 			}
 		}
@@ -701,7 +736,7 @@ func (p *project) execute(req Request, src io.Reader) (Summary, error) {
 	if err := req.Check(); err != nil {
 		return Summary{}, err
 	}
-	read := slices.Contains([]string{"status", "check", "storage", "logs", "sample"}, req.Action)
+	read := slices.Contains([]string{"status", "check", "storage", "logs", "sample", "purge-check"}, req.Action)
 	if _, err := os.Stat(p.root + "/state.json"); os.IsNotExist(err) {
 		if read {
 			return Summary{Status: "Awaiting deployment"}, nil
@@ -759,6 +794,10 @@ func (p *project) execute(req Request, src io.Reader) (Summary, error) {
 	}
 	if req.Action == "database" {
 		return p.database(req, src)
+	}
+	if req.Action == "purge-check" {
+		_, err := p.purgeVolumes()
+		return Summary{Active: p.state.Active}, err
 	}
 	if read {
 		s, err := p.view(req)

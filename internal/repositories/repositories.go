@@ -371,6 +371,9 @@ func (r *WebsiteRepository) Update(item *models.Website, domains []string) error
 }
 func (r *WebsiteRepository) Delete(id uint) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("website_id = ?", id).Delete(&models.DockerMetric{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("website_id = ?", id).Delete(&models.WebsiteDomain{}).Error; err != nil {
 			return err
 		}
@@ -1051,8 +1054,8 @@ type SSLCertificateRepository struct{ db *gorm.DB }
 
 func (r *SSLCertificateRepository) LastRenewFailure(cert models.SSLCertificate) *time.Time {
 	var rows []models.AuditLog
-	query := r.db.Select("created_at").Where("resource=? AND resource_id=? AND action=? AND created_at > ?", "ssl_certificate", fmt.Sprint(cert.ID), "tls.renew.failed", cert.UpdatedAt)
-	if query.Order("id desc").Limit(1).Find(&rows).Error == nil && len(rows) > 0 {
+	query := r.db.Select("created_at").Where("resource=? AND resource_id=? AND action=?", "ssl_certificate", fmt.Sprint(cert.ID), "tls.renew.failed")
+	if query.Order("id desc").Limit(1).Find(&rows).Error == nil && len(rows) > 0 && rows[0].CreatedAt.After(cert.UpdatedAt) {
 		return &rows[0].CreatedAt
 	}
 	return nil
@@ -1115,7 +1118,10 @@ func (r *AuditLogRepository) FilterPage(filter AuditFilter, limit, offset int) (
 		query = query.Where("actor_user_id = ?", filter.Actor)
 	}
 	if !filter.Start.IsZero() {
-		query = query.Where("created_at >= ? AND created_at < ?", filter.Start.UTC(), filter.End.UTC())
+		// Older SQLite rows include local UTC offsets. Bound the index scan
+		// first, then compare instants so an offset cannot change the day.
+		query = query.Where("created_at >= ? AND created_at < ? AND unixepoch(created_at) >= ? AND unixepoch(created_at) < ?",
+			filter.Start.UTC().Add(-15*time.Hour), filter.End.UTC().Add(15*time.Hour), filter.Start.Unix(), filter.End.Unix())
 	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -1290,7 +1296,7 @@ func (r *SystemMetricRepository) Create(item *models.SystemMetricSnapshot) error
 
 func (r *SystemMetricRepository) ListSince(since time.Time, max int) ([]models.SystemMetricSnapshot, error) {
 	var items []models.SystemMetricSnapshot
-	query := r.db.Where("created_at >= ?", since).Order("created_at asc")
+	query := r.db.Where("created_at >= ? AND julianday(created_at) >= julianday(?)", since.UTC().Add(-15*time.Hour), since.UTC()).Order("julianday(created_at), id")
 	if max > 0 {
 		query = query.Limit(max)
 	}
@@ -1301,14 +1307,15 @@ func (r *SystemMetricRepository) ListSince(since time.Time, max int) ([]models.S
 // PruneHistory shares the hourly metrics sweep. Bound each write transaction
 // so an old backlog cannot monopolize the SQLite writer.
 func (r *SystemMetricRepository) PruneHistory(now time.Time) error {
+	now = now.UTC()
 	for _, q := range []struct {
 		sql    string
 		before time.Time
 	}{
 		{"DELETE FROM auth_sessions WHERE id IN (SELECT id FROM auth_sessions WHERE expires_at <= ? ORDER BY expires_at LIMIT 5000)", now},
-		{"DELETE FROM operation_jobs WHERE id IN (SELECT id FROM operation_jobs WHERE created_at < ? AND state NOT IN ('queued','running') ORDER BY created_at LIMIT 5000)", now.AddDate(0, 0, -30)},
-		{"DELETE FROM activity_logs WHERE id IN (SELECT id FROM activity_logs WHERE created_at < ? ORDER BY created_at LIMIT 5000)", now.AddDate(0, 0, -30)},
-		{"DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE created_at < ? ORDER BY created_at LIMIT 5000)", now.AddDate(0, 0, -90)},
+		{"DELETE FROM operation_jobs WHERE id IN (SELECT id FROM operation_jobs WHERE julianday(created_at) < julianday(?) AND state NOT IN ('queued','running') ORDER BY created_at LIMIT 5000)", now.AddDate(0, 0, -30)},
+		{"DELETE FROM activity_logs WHERE id IN (SELECT id FROM activity_logs WHERE julianday(created_at) < julianday(?) ORDER BY created_at LIMIT 5000)", now.AddDate(0, 0, -30)},
+		{"DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE julianday(created_at) < julianday(?) ORDER BY created_at LIMIT 5000)", now.AddDate(0, 0, -90)},
 	} {
 		if err := r.db.Exec(q.sql, q.before).Error; err != nil {
 			return err
@@ -1318,7 +1325,7 @@ func (r *SystemMetricRepository) PruneHistory(now time.Time) error {
 }
 
 func (r *SystemMetricRepository) DeleteOlderThan(before time.Time) error {
-	return r.db.Where("created_at < ?", before).Delete(&models.SystemMetricSnapshot{}).Error
+	return r.db.Where("created_at < ? AND julianday(created_at) < julianday(?)", before.UTC().Add(15*time.Hour), before.UTC()).Delete(&models.SystemMetricSnapshot{}).Error
 }
 
 // ── CronJob ──

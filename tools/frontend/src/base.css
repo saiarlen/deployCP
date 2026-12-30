@@ -27,6 +27,8 @@ body[data-accent=blue]{--accent:var(--blue)}
 body[data-accent=violet]{--accent:var(--purple)}
 body[data-accent=rose]{--accent:var(--rose)}
 body[data-accent=amber]{--accent:var(--amber)}
+body[data-accent^="#"]:not(.light-theme){--accent:var(--custom-dark,var(--mint))}
+body.light-theme[data-accent^="#"]{--accent:var(--custom-light,var(--mint))}
 body.light-theme {--mint:#08765b;--blue:#1b60c0;--purple:#7243c4;--rose:#bf3560;--orange:#995504}
 .dc{font:13px/1.45 var(--font);color:var(--text)}
 .dc *{box-sizing:border-box}

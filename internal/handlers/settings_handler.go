@@ -362,7 +362,12 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	}
 	factorPolicy, _ := h.service.FactorPolicy()
 	databaseAccess, accessErr := h.service.DatabaseAccess()
+	var panelAccess panelIPView
+	if h.base.Config.App.Separated {
+		panelAccess = panelIPSettings(c, &portInfo)
+	}
 	return h.base.Render(c, "settings_index", fiber.Map{
+		"PanelAccess":              panelAccess,
 		"FactorCoverage":           coverage,
 		"HTTPSRequired":            h.base.Config.Security.RequireHTTPS,
 		"ProxyValidation":          h.base.Config.Security.CheckProxy,
@@ -408,6 +413,7 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		"CustomDomain":             customDomain,
 		"ProftpdMasqueradeAddress": proftpdMasqueradeAddress,
 		"PanelTimezone":            panelTimezone,
+		"ZoneWarning":              h.service.ZoneWarning(),
 		"SupportedTimezones":       h.service.SupportedTimezones(),
 		"PanelBasicEnabled":        basicAuthEnabled,
 		"PanelBasicUser":           basicAuthUsername,
@@ -512,6 +518,12 @@ func (h *SettingsHandler) Update(c *fiber.Ctx) error {
 }
 
 func (h *SettingsHandler) UpdateGeneral(c *fiber.Ctx) error {
+	if submittedField(c, "panel_ip_action") {
+		if !h.base.Config.App.Separated {
+			return fiber.ErrForbidden
+		}
+		return h.updatePanelIP(c)
+	}
 	customDomain := services.NormalizePanelDomain(c.FormValue("panel_custom_domain"))
 	proftpdMasqueradeAddress := strings.TrimSpace(c.FormValue("proftpd_masquerade_address"))
 	panelTimezone := strings.TrimSpace(c.FormValue("panel_timezone"))
@@ -534,8 +546,13 @@ func (h *SettingsHandler) UpdateGeneral(c *fiber.Ctx) error {
 			domain = &customDomain
 		}
 		msg := "general settings updated"
+		if tz != nil {
+			msg = "Timezone saved. Check the next run of scheduled jobs."
+		}
 		if err := h.service.ManagedGeneral(c.Context(), domain, address, tz, actor, ip); err != nil {
 			h.base.Sessions.Failure(c, err)
+		} else if tz != nil && h.service.ZoneWarning() != "" {
+			h.base.Sessions.SetFlash(c, h.service.ZoneWarning())
 		} else {
 			h.base.Sessions.Success(c, msg)
 		}
@@ -1680,5 +1697,5 @@ func backupResult(logRoot string) string {
 	if age > 36*time.Hour {
 		label += " (over 36 hours ago)"
 	}
-	return label + " · " + timestamp.Format("02 Jan 15:04 UTC")
+	return label + " · " + timestamp.In(utils.PanelLocation()).Format("02 Jan 15:04 MST")
 }

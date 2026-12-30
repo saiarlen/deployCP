@@ -49,7 +49,7 @@ func (b *BaseHandler) manageSSH(c *fiber.Ctx, sites *services.WebsiteService, us
 	} else {
 		generated, err = sites.ManageSSH(c.Context(), id, uid, op, c.FormValue("username"), c.FormValue("password"), currentUserID(c), c.IP())
 	}
-	msg := map[string]string{"ssh-create": "SSH user created", "ssh-password": "Password updated", "ssh-delete": "SSH login retired"}[op]
+	msg := map[string]string{"ssh-create": "SSH user created", "ssh-password": "Password updated", "ssh-delete": "SSH login removed. The username is available again."}[op]
 	if err != nil {
 		b.Sessions.Failure(c, err)
 	} else {

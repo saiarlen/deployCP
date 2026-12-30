@@ -701,6 +701,10 @@ func readEditorFile(abs string) ([]byte, error) {
 		return nil, fmt.Errorf("Cannot open this file for editing.")
 	}
 	defer f.Close()
+	return readEditorText(f)
+}
+
+func readEditorText(f *os.File) ([]byte, error) {
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
 		return nil, fmt.Errorf("Select a regular file without additional links.")
@@ -729,20 +733,23 @@ func (h *ElfinderHandler) cmdPut(c *fiber.Ctx, site *models.Website, root string
 	}
 	// Each panel request runs in a separate worker. Hold the file lock
 	// from the revision check through publication, then release on close.
-	if submittedField(c, "revision") {
-		lock, e := os.OpenFile(abs, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-		if e != nil {
-			return c.JSON(fiber.Map{"error": "Cannot open this file for editing."})
-		}
-		defer lock.Close()
-		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-			return c.JSON(fiber.Map{"error": "File is busy. Your edits have not been saved."})
-		}
-		// A previous save may have replaced the file since we opened it.
-		current, e := readEditorFile(abs)
-		if e != nil || editorRevision(current) != c.FormValue("revision") {
-			return c.JSON(fiber.Map{"error": "File changed on disk. Copy your edits and reopen the file to compare."})
-		}
+	if !submittedField(c, "revision") || c.FormValue("revision") == "" {
+		return c.JSON(fiber.Map{"error": "Missing file revision. Copy your edits and reopen the file before saving."})
+	}
+	lock, err := os.OpenFile(abs, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return c.JSON(fiber.Map{"error": "Cannot open this file for editing."})
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return c.JSON(fiber.Map{"error": "File is busy. Your edits have not been saved."})
+	}
+	// A previous save may have replaced the file between opening and locking it.
+	current, err := readEditorText(lock)
+	locked, statErr := lock.Stat()
+	onDisk, pathErr := os.Lstat(abs)
+	if err != nil || statErr != nil || pathErr != nil || !os.SameFile(locked, onDisk) || editorRevision(current) != c.FormValue("revision") {
+		return c.JSON(fiber.Map{"error": "File changed on disk. Copy your edits and reopen the file to compare."})
 	}
 	if h.base == nil || h.base.Config.Features.PlatformMode == "dryrun" {
 		// The managed worker is already running as the site user.

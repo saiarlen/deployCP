@@ -65,6 +65,12 @@ func (a *Application) renewDue(ctx context.Context, now time.Time) error {
 			result = errors.Join(result, e)
 		}
 	}
+	if a.Config.App.Separated {
+		if _, err := hostops.Call(ctx, hostops.Request{Operation: "panel-ip-renew", Access: &hostops.PanelAccess{}}, nil); err != nil {
+			_ = a.DB.Create(&models.AuditLog{Action: "panel.ip.renew.failed", Resource: "panel"}).Error
+			result = errors.Join(result, err)
+		}
+	}
 	name, e := a.Repos.Settings.Get("panel_custom_domain")
 	if errors.Is(e, gorm.ErrRecordNotFound) {
 		return result

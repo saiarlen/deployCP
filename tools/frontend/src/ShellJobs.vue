@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {timeZone} from './timezone'
 import {ref,computed,onMounted,onUnmounted} from 'vue'
 import {DialogContent,DialogTitle,DialogClose} from 'reka-ui'
 import {describeJob,list,request,type Job} from './client'
@@ -56,7 +57,7 @@ onUnmounted(()=>{
     </div>
     <div class="shell-outcome">
      <span :class="job.state">{{job.state==='complete'?'Completed':job.state}}</span>
-     <time v-if="job.age" :datetime="job.updated_at" :title="new Date(job.updated_at).toLocaleString()">{{job.age}}</time>
+     <time v-if="job.age" :datetime="job.updated_at" :title="new Date(job.updated_at).toLocaleString(undefined,{timeZone})">{{job.age}}</time>
     </div>
    </a>
   </div>

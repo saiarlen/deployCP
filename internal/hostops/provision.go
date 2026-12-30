@@ -46,7 +46,12 @@ type siteRecord struct {
 	MaintenanceIPs          string `json:",omitempty"`
 	MaintenanceMessage      string `json:",omitempty"`
 	Limit, Directives       string
+	Extra                   string          `json:",omitempty"`
+	VhostAt                 time.Time       `json:",omitzero"`
+	VhostActor              uint            `json:",omitempty"`
+	History                 []VhostRevision `json:",omitempty"`
 	Settings                *PHPOptions
+	DefaultTimezone         string       `json:",omitempty"`
 	PHPOverrides            PHPOverrides `json:",omitzero"`
 	SiteRef
 	User, Kind, PHP, Version string
@@ -118,8 +123,7 @@ func system(ctx context.Context, args ...string) error {
 	return command(ctx, "/usr/bin/systemctl", args...).Run()
 }
 func reloadWeb(ctx context.Context) error {
-	out, err := command(ctx, "/usr/sbin/nginx", "-t").CombinedOutput()
-	if err != nil || strings.Contains(string(out), "conflicting server name") {
+	if checkWeb(ctx) != nil {
 		return denied
 	}
 	return system(ctx, "reload", "nginx")
@@ -162,6 +166,25 @@ func (s siteRecord) nginxConfig(pages bool) string {
 	}
 	if opts.Websocket && proxy {
 		body = strings.Replace(body, "proxy_pass ", "proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $dcp_upgrade_"+strconv.FormatUint(uint64(s.ID), 10)+"; proxy_pass ", 1)
+	}
+	proxyBody := body
+	if s.Extra != "" {
+		advanced, _ := s.checkedDraft()
+		if advanced.Server != "" {
+			body = advanced.Server + "\n " + body
+		}
+		// Derive each location from the same managed proxy, including auth
+		// stripping, forwarding headers and WebSocket handling. Never serve
+		// runtime files if a process or container is detached.
+		if proxy || s.Kind == "static" {
+			for _, loc := range advanced.Locations {
+				content := "try_files $uri =404; }"
+				if proxy {
+					content = strings.TrimPrefix(proxyBody, "location / { ")
+				}
+				body += "\n location " + loc.Path + " { " + loc.Rules + content
+			}
+		}
 	}
 	if proxy || s.Kind == "static" || s.Kind == "php" {
 		body += opts.Locations
@@ -255,10 +278,15 @@ func (ref SiteRef) ownedRecord() (siteRecord, error) {
 	if !ValidMaintenanceMessage(s.MaintenanceMessage) || !validMaintenanceList(s.MaintenanceIPs) || !webpolicy.ValidPublicSubpath(s.PublicSubpath) || s.PublicSubpath != "" && s.Kind != "static" && s.Kind != "php" {
 		return s, denied
 	}
+	if s.Extra != "" {
+		if _, err := s.checkedDraft(); err != nil {
+			return s, denied
+		}
+	}
 	if _, err := webpolicy.Compile(s.Directives, s.Kind); err != nil {
 		return s, denied
 	}
-	if !s.PHPOverrides.Valid() {
+	if !s.PHPOverrides.Valid() || s.DefaultTimezone != "" && !validTimezone(s.DefaultTimezone) {
 		return s, denied
 	}
 	u, err := user.Lookup(s.User)
@@ -292,6 +320,10 @@ func replaceFile(path, data string, mode os.FileMode) error {
 	}
 	return os.Rename(f.Name(), path)
 }
+
+var errWebRestored = fmt.Errorf("previous configuration restored")
+var errWebRollback = fmt.Errorf("restore unconfirmed")
+
 func (s siteRecord) change(ctx context.Context, next siteRecord) (err error) {
 	undo, err := s.syncCron(next, false)
 	if err != nil {
@@ -309,9 +341,13 @@ func (s siteRecord) change(ctx context.Context, next siteRecord) (err error) {
 		return nil
 	}
 	if replaceFile(s.config(), s.nginx(), 0644) == nil {
-		rollback(func(c context.Context) { _ = reloadWeb(c) })
+		var restored bool
+		rollback(func(c context.Context) { restored = reloadWeb(c) == nil })
+		if restored {
+			return errWebRestored
+		}
 	}
-	return denied
+	return errWebRollback
 }
 
 func rollback(f func(context.Context)) {
@@ -325,6 +361,9 @@ func (p Provision) apply(ctx context.Context) response {
 		s := siteRecord{
 			WordPress: p.WordPress, SiteRef: p.SiteRef, User: p.User, Kind: p.Kind, PHP: p.PHP, Version: p.Version,
 			MaintenanceIPs: p.MaintenanceIPs, MaintenanceMessage: p.MaintenanceMessage,
+		}
+		if s.Kind == "php" {
+			s.DefaultTimezone = hostTimezone()
 		}
 		if err := s.create(ctx, p.Password); err != nil {
 			return err
@@ -340,7 +379,7 @@ func (s *siteRecord) create(ctx context.Context, password string) (err error) {
 	if trustedParent(s.Home()) != nil || trustedParent(s.config()) != nil || !nameAvailable(s.Domain) {
 		return denied
 	}
-	for _, path := range []string{s.record(), s.config(), s.Home()} {
+	for _, path := range []string{s.record(), s.record() + ".purge", s.record() + ".retired", s.config(), s.Home()} {
 		if _, e := os.Lstat(path); !os.IsNotExist(e) {
 			return denied
 		}
@@ -348,7 +387,7 @@ func (s *siteRecord) create(ctx context.Context, password string) (err error) {
 	if ftp, err := os.ReadFile(ftpUsers); err == nil && strings.Contains("\n"+string(ftp), "\n"+s.User+":") || err != nil && !os.IsNotExist(err) {
 		return denied
 	}
-	if _, e := user.Lookup(s.User); e == nil || !unusedForwardName(s.User) {
+	if !availableLogin(s.User) {
 		return denied
 	}
 	shell := "/usr/sbin/nologin"
@@ -370,12 +409,12 @@ func (s *siteRecord) create(ctx context.Context, password string) (err error) {
 			_ = os.RemoveAll(s.Home())
 		}
 	}()
-	if err = command(ctx, "/usr/sbin/useradd", append(args, "-s", shell, "--", s.User)...).Run(); err != nil {
+	if err = createLogin(ctx, append(args, "-s", shell, "--", s.User)...); err != nil {
 		return err
 	}
 	defer func() {
 		if err != nil {
-			rollback(func(c context.Context) { _ = command(c, "/usr/sbin/userdel", "--", s.User).Run() })
+			rollbackLogin(s.User, s.Home())
 		}
 	}()
 	u, e := user.Lookup(s.User)

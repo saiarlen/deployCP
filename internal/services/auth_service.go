@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"gorm.io/gorm"
@@ -71,6 +72,10 @@ func (s *AuthService) CreateInitialAdmin(name, email, username, password, token 
 		tokenPath = filepath.Join(filepath.Dir(s.cfg.Database.SQLitePath), "setup-token")
 	}
 	if s.cfg.Security.SetupTokenRequired {
+		info, err := os.Lstat(tokenPath)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 512 || time.Since(info.ModTime()) >= time.Hour || info.ModTime().After(time.Now().Add(time.Minute)) {
+			return errors.New("Your setup token has expired or is unavailable. Run sudo deploycp setup-token on the server.")
+		}
 		data, err := os.ReadFile(tokenPath)
 		key := strings.TrimSpace(string(data))
 		if err != nil || len(key) < 32 || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(token)), []byte(key)) != 1 {

@@ -75,7 +75,7 @@ func runtimeSockets(port int) ([]runtimeSocket, error) {
 // Recheck reservations inside the registry lock. A configured SSH port may
 // differ from the current listener until the next SSH restart.
 func availableRuntimePort(ctx context.Context, port int) error {
-	if port == 2024 || relayReserved(port) || forwardPortReserved(port) || otherServiceOwnsPort(port, SiteRef{}, 0) || managedSQLPort(port) {
+	if port == 2024 || panelIPReserved(port) || relayReserved(port) || forwardPortReserved(port) || otherServiceOwnsPort(port, SiteRef{}, 0) || managedSQLPort(port) {
 		return errPortBusy
 	}
 	ssh := protectedSSHPorts(ctx)

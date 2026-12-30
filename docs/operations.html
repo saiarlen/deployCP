@@ -150,8 +150,8 @@
               <span>Platform file restore replaces the document root. Data recovery is a separate action. For a replacement server, keep an independent host backup and plan to rebuild the OS, packages, accounts and database roles. Test recovery on a separate machine.</span>
             </div>
             <div class="info-strip">
-              <strong>Retirement</strong>
-              <span>Verify a backup and remove linked databases, Redis instances, FTP accounts, cron jobs and additional users separately. The worker retires the original login and moves its home under <code>/home/deploycp-sites/.retired/</code>. Protect retained files and logs.</span>
+              <strong>Permanent deletion</strong>
+              <span>Verify a backup and remove linked databases, Redis instances, FTP accounts, cron jobs and additional users separately. Deleting a managed platform removes the site files and account. Choose how to handle panel backups and type the primary domain to confirm. Save Docker data separately before deleting volumes.</span>
             </div>
           </div>
         </section>

@@ -1,8 +1,10 @@
 package repositories
 
 import (
-	"deploycp/internal/models"
 	"time"
+
+	"deploycp/internal/models"
+	"gorm.io/gorm"
 )
 
 func (r *WebsiteRepository) DockerHistory(id uint, since time.Time) ([]models.DockerMetric, error) {
@@ -31,7 +33,17 @@ func (r *WebsiteRepository) DockerSites() ([]models.Website, error) {
 	return sites, err
 }
 func (r *WebsiteRepository) RecordDocker(data *models.DockerMetric) error {
-	return r.db.Create(data).Error
+	// A sample may have started just before deletion.
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&models.Website{}).Where("id = ?", data.WebsiteID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Create(data).Error
+	})
 }
 func (r *WebsiteRepository) CleanDocker(before time.Time) error {
 	return r.db.Where("at < ?", before).Delete(&models.DockerMetric{}).Error

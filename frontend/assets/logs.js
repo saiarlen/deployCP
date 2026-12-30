@@ -246,7 +246,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (controller.signal.aborted) return;
       if (typeof data.content !== 'string' || (data.file !== undefined && data.file !== source) ||
           (data.lines !== undefined && data.lines !== Number(lines))) throw Error('Invalid log response');
-      const snapshot = {text:data.content,time:new Date().toLocaleTimeString()};
+      const snapshot = {text:data.content,time:new Date().toLocaleTimeString(undefined,{timeZone:document.body.dataset.timezone})};
       warning.hidden = true;
       // Keep a single bounded snapshot while the reader is examining older lines.
       if (auto && content !== undefined && (paused || selectedRange())) {

@@ -106,7 +106,7 @@ func (a Runtime) replace(ctx context.Context, reset bool) response {
 			if err := availableRuntimePort(ctx, a.Port); err != nil {
 				return err
 			}
-		} else if relayReserved(a.Port) {
+		} else if panelIPReserved(a.Port) || relayReserved(a.Port) {
 			return errPortBusy
 		}
 		a.Guarded = true
@@ -190,6 +190,13 @@ func ExecRuntime(args []string) error {
 		}
 		if e = os.Setenv(k, v[1:len(v)-1]); e != nil {
 			return e
+		}
+	}
+	if _, set := os.LookupEnv("TZ"); !set {
+		if zone := hostTimezone(); zone != "" {
+			if err := os.Setenv("TZ", zone); err != nil {
+				return err
+			}
 		}
 	}
 	return syscall.Exec(args[0], args, os.Environ())

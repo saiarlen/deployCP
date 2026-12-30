@@ -64,7 +64,7 @@ func (r Request) Check() error {
 	}
 	expected := Request{ID: r.ID, Action: r.Action}
 	switch r.Action {
-	case "sources", "status", "sample", "storage", "check", "backup", "pull", "rebuild", "redeploy", "remove", "purge", "recover", "resume", "export":
+	case "sources", "status", "sample", "storage", "check", "backup", "pull", "rebuild", "redeploy", "remove", "purge", "purge-check", "recover", "resume", "export":
 	case "logs":
 		if r.Lines != 100 && r.Lines != 500 && r.Lines != 1000 {
 			return invalid
@@ -633,12 +633,37 @@ func memoryMiB(v string, max int) int {
 }
 
 // Compose interpolates even JSON string values. All environment data is literal.
-func (r Release) config() ([]byte, error) {
+func (r Release) config() ([]byte, error) { return r.configWithZone("", nil) }
+func (r Release) configWithZone(zone string, inherit []string) ([]byte, error) {
 	p := r.Plan
 	web := *p.Services[r.Options.Primary]
 	p.Services = maps.Clone(p.Services)
-	p.Services[r.Options.Primary] = &web
 	web.Ports = []string{fmt.Sprintf("127.0.0.1:%d:%d", r.HostPort, r.Options.Port)}
+	p.Services[r.Options.Primary] = &web
+	if zone != "" {
+		for key, svc := range p.Services {
+			if !slices.Contains(inherit, r.Images[key]) {
+				continue
+			}
+			copy := *svc
+			// Newly compiled plans have string maps, saved JSON plans have any maps.
+			env := map[string]any{"TZ": zone}
+			switch values := svc.Environment.(type) {
+			case map[string]string:
+				for k, v := range values {
+					env[k] = v
+				}
+			case map[string]any:
+				maps.Copy(env, values)
+			case nil:
+			default:
+				continue
+			}
+			copy.Environment = env
+			p.Services[key] = &copy
+		}
+	}
+
 	b, e := json.Marshal(p)
 	return bytes.ReplaceAll(b, []byte("$"), []byte("$$")), e
 }
