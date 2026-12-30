@@ -6,8 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,7 +61,13 @@ func (h *BaseHandler) Render(c *fiber.Ctx, page string, data fiber.Map) error {
 	}
 	data["Theme"] = theme
 	data["CSRFToken"] = csrfTokenFromContext(c)
-	data["AssetVersion"] = assetVersion()
+	data["AssetVersion"] = AssetVersion()
+	modules := panelModules()[page]
+	// Redis diagnostics have no SQL tab controls.
+	if modules == nil || (page == "docker_database" && data["Engine"] == "redis") {
+		modules = panelModules()[""]
+	}
+	data["PreloadModules"] = modules
 	data["CurrentYear"] = time.Now().Year()
 	data["AppVersion"] = strings.TrimSpace(fmt.Sprintf("%v", c.Locals("app_version_display")))
 	data["AppVersionIsDev"] = strings.EqualFold(strings.TrimSpace(fmt.Sprintf("%v", c.Locals("app_version_is_dev"))), "true")
@@ -193,48 +197,50 @@ func isLocalHostName(host string) bool {
 	}
 }
 
+// Platform pages can use the configured hostname while the public IP is
+// refreshed. Only the asynchronous dashboard summary waits for a lookup.
 func detectedExternalPublicIPv4() string {
-	publicIPv4Cache.Lock()
-	if publicIPv4Cache.value != "" && time.Since(publicIPv4Cache.checkedAt) < 10*time.Minute {
-		value := publicIPv4Cache.value
-		publicIPv4Cache.Unlock()
-		if value == "Unavailable" {
-			return ""
-		}
-		return value
+	if !publicIPv4Cache.TryLock() {
+		return ""
 	}
+	value, fresh := publicIPv4Cache.value, time.Since(publicIPv4Cache.checkedAt) < 10*time.Minute
 	publicIPv4Cache.Unlock()
-
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	resp, err := client.Get("https://api.ipify.org")
-	if err != nil {
-		rememberExternalPublicIPv4("Unavailable")
+	if !fresh {
+		go dashboardPublicIPv4()
 		return ""
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64))
-	if err != nil {
-		rememberExternalPublicIPv4("Unavailable")
-		return ""
-	}
-	ipText := strings.TrimSpace(string(raw))
-	ip := net.ParseIP(ipText)
-	if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsUnspecified() || isPrivateIPv4(ip) {
-		rememberExternalPublicIPv4("Unavailable")
-		return ""
-	}
-	return rememberExternalPublicIPv4(ip.String())
-}
-
-func rememberExternalPublicIPv4(value string) string {
-	publicIPv4Cache.Lock()
-	defer publicIPv4Cache.Unlock()
-	publicIPv4Cache.value = value
-	publicIPv4Cache.checkedAt = time.Now()
 	if value == "Unavailable" {
 		return ""
 	}
 	return value
+}
+
+func dashboardPublicIPv4() string {
+	publicIPv4Cache.Lock()
+	defer publicIPv4Cache.Unlock()
+	if time.Since(publicIPv4Cache.checkedAt) >= 10*time.Minute {
+		publicIPv4Cache.value = lookupPublicIPv4()
+		publicIPv4Cache.checkedAt = time.Now()
+	}
+	return publicIPv4Cache.value
+}
+
+func lookupPublicIPv4() string {
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	resp, err := client.Get("https://api.ipify.org")
+	if err != nil {
+		return "Unavailable"
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return "Unavailable"
+	}
+	ip := net.ParseIP(strings.TrimSpace(string(raw)))
+	if ip == nil || ip.To4() == nil || !ip.IsGlobalUnicast() || isPrivateIPv4(ip) {
+		return "Unavailable"
+	}
+	return ip.String()
 }
 
 func detectedServerIP() string {
@@ -337,27 +343,6 @@ func csrfTokenFromContext(c *fiber.Ctx) string {
 	default:
 		return fmt.Sprintf("%v", token)
 	}
-}
-
-func assetVersion() string {
-	candidates := []string{
-		"./frontend/assets/vendor/panel.js",
-		"../frontend/assets/vendor/panel.js",
-		"../../frontend/assets/vendor/panel.js",
-		"./frontend/assets/css/app.css",
-		"../frontend/assets/css/app.css",
-		"../../frontend/assets/css/app.css",
-		"./assets/css/app.css",
-		"../assets/css/app.css",
-		"../../assets/css/app.css",
-	}
-	for _, p := range candidates {
-		clean := filepath.Clean(p)
-		if info, err := os.Stat(clean); err == nil {
-			return strconv.FormatInt(info.ModTime().UnixNano(), 10)
-		}
-	}
-	return strconv.FormatInt(time.Now().Unix(), 10)
 }
 
 func sectionFromPage(page string) string {

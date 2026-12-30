@@ -24,7 +24,7 @@ New installations require a fresh Linux server with systemd. Managed v1.2 instal
 2. Replace the example tag below with the intended release. Omit `--profile minimal` for Standard, which adds PHP and MariaDB. [Full and Custom](docs/production-readiness.md#installation-profiles) are also available.
 
    ```bash
-   tag=v1.4.0
+   tag=v1.4.2
    curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/saiarlen/deployCP/releases/download/$tag/deploycp-install.sh" -o deploycp-install.sh &&
    sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal
    sudo deploycp verify-host
@@ -380,7 +380,7 @@ Per-platform archives live under `/var/lib/deploycp/panel-backups`. Scheduled ho
 
 A platform archive includes the site home, attached SQL dumps and Redis data. It omits private deploy keys, generated process manager tools and the npm cache. Host Nginx logs are outside the site home. Set `BACKUP_INCLUDE_PLATFORM_LOGS=true` on the scheduled host backup to include the host log directory.
 
-**Restore files** makes a safety backup, validates the archive identity and replaces only the document root. **Restore data** can recover supported local databases and dedicated Redis instances, with an option to restore the files too. Pause writes first. Keep a protected host backup for the panel database, registry and host configuration. See [recovery procedures](docs/upgrade-recovery.md).
+**Restore files** makes a safety backup, validates the archive identity and replaces only the document root. Select **Restore** and choose **Data only** or **Files and data** to recover supported local databases and dedicated Redis instances. Pause writes first. Keep a protected host backup for the panel database, registry and host configuration. See [recovery procedures](docs/upgrade-recovery.md).
 
 Optional alert webhook:
 
@@ -464,7 +464,7 @@ Local builds require Go, Node.js with npm, Python 3 and the target C compiler. U
 
 ```bash
 # Build only Linux ARM64
-VERSION=v1.4.0 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
+VERSION=v1.4.2 DEPLOYCP_TEST_RELEASE=1 bash scripts/linux/build-release.sh arm64
 
 # Build all three targets
 bash scripts/linux/build-release.sh

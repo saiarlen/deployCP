@@ -96,6 +96,10 @@ func (s *DatabaseService) ListDatabases() ([]models.DatabaseConnection, error) {
 	return s.dbRepo.List()
 }
 
+func (s *DatabaseService) RedisForWebsite(id uint) ([]models.RedisConnection, error) {
+	return s.redisRepo.ForWebsite(id)
+}
+
 func (s *DatabaseService) ListRedis() ([]models.RedisConnection, error) {
 	return s.redisRepo.List()
 }

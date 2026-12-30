@@ -272,6 +272,9 @@ echo 'PASS loopback panel port excluded from public firewall rules'
 [[ $(stat -c %a "$DATA_DIR/backups") == 700 ]]
 curl -fsS http://127.0.0.1:2024/setup >/dev/null
 panel_assets=(panel.js panel.css)
+if grep -q 'vendor/auth.js' "$release/frontend/templates/auth_login.jet.html"; then
+  panel_assets+=(auth.js auth.css auth-icons.js)
+fi
 if [[ -d "$release/candidate-frontend" ]] && [[ ! -e "$release/frontend/assets/vendor/panel.js" ]]; then
   panel_assets=(jquery.min.js notyf.min.js chart.umd.min.js)
 fi

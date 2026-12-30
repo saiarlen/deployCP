@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,6 +20,30 @@ func NewEngine(_ *config.Config) *jet.Engine {
 	// Fiber loads the full set at startup. Reloading inside Render can expose
 	// a partially loaded set to another request. Air watches template edits.
 	engine := jet.New(resolveTemplateDir(), ".jet.html")
+	engine.AddFunc("databaseAddress", func(host string, port int) string {
+		host = strings.TrimSpace(host)
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			host = host[1 : len(host)-1]
+		}
+		return net.JoinHostPort(host, strconv.Itoa(port))
+	})
+	// Cron follows the host clock, independently of the panel display timezone.
+	engine.AddFunc("serverZone", func() string {
+		return time.Now().Format("MST (UTC-07:00)")
+	})
+	engine.AddFunc("backupSize", func(size int64) string {
+		if size < 1024 {
+			return fmt.Sprintf("%d B", size)
+		}
+		n := float64(size)
+		for _, unit := range []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
+			n /= 1024
+			if n < 1024 {
+				return fmt.Sprintf("%.1f %s", n, unit)
+			}
+		}
+		return fmt.Sprintf("%d B", size)
+	})
 	engine.AddFunc("formatTime", func(t time.Time) string {
 		return t.In(utils.PanelLocation()).Format("2006-01-02 15:04:05")
 	})
@@ -49,6 +74,7 @@ func NewEngine(_ *config.Config) *jet.Engine {
 		}
 		return utils.PlatformShowURL(kind, v)
 	})
+	engine.AddFunc("sameDomain", strings.EqualFold)
 	engine.AddFunc("authUserLabel", authUserLabel)
 	return engine
 }

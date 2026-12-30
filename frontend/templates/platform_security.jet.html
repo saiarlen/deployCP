@@ -1,0 +1,179 @@
+<!-- ═══════════ Security ═══════════ -->
+<div class="manage-panel pa" data-panel="security" {{ if ManagedVhost }}data-managed{{ end }}>
+  {{ if CacheOn }}<p class="pm-warning"><a href="#varnish">Disable the Varnish policy</a> to edit access rules. Maintenance exceptions remain available.</p>{{ end }}
+
+  {{ if ManagedVhost }}
+  <form id="site-ip-access" class="surface p-5 mb-5" method="post" action="/websites/{{ Item.ID }}/manage/security/ip-access">
+    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+    <input type="hidden" name="ip_revision" value="{{ SiteIPRevision }}">
+    <div class="pa-head"><h3>IP Access Control</h3>
+      <span class="badge badge-neutral">Saved · {{ if SiteIPMode == "allow" }}Allow list{{ else if SiteIPMode == "block" }}Block list{{ else }}Public{{ end }}</span>
+    </div>
+    <p class="text-sm opacity-70 mt-1">Applies to this site and its aliases. SSH, TCP relays and the panel are separate.</p>
+    <fieldset class="mt-4" {{ if CacheOn }}disabled{{ end }}>
+      <label class="block text-sm font-medium">Access mode
+        <select class="field mt-2" name="mode">
+          <option value="public" {{ if SiteIPMode == "public" }}selected{{ end }}>Public</option>
+          <option value="block" {{ if SiteIPMode == "block" }}selected{{ end }}>Block selected IPs</option>
+          <option value="allow" {{ if SiteIPMode == "allow" }}selected{{ end }}>Allow only selected IPs</option>
+        </select>
+      </label>
+      <div id="site-ip-entries" class="mt-4" {{ if SiteIPMode == "public" }}hidden{{ end }}>
+        {{ if CloudflareConfig && CloudflareConfig.Enabled }}<p class="text-sm mb-4">Bypass Cloudflare caching and purge cached pages before restricting access.</p>{{ end }}
+        <label class="block text-sm font-medium">IP addresses or CIDR networks
+          <textarea class="field mt-2 font-mono text-xs" rows="4" name="addresses" maxlength="8192" aria-describedby="site-ip-help pa-ip-error" placeholder="203.0.113.10&#10;2001:db8::/48" {{ if SiteIPMode == "public" }}disabled{{ else }}required{{ end }}>{{ SiteIPList }}</textarea>
+        </label>
+        <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
+          <span class="text-xs opacity-70" id="site-ip-help">One IPv4 or IPv6 entry per line. <span data-ip-count></span></span>
+          {{ if SiteClientIP != "" }}
+          <div id="site-ip-current" {{ if SiteIPMode != "allow" }}hidden{{ end }}>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono text-xs" style="overflow-wrap:anywhere">{{ SiteClientIP }}</span>
+              <button type="button" class="btn" id="site-ip-add" data-ip="{{ SiteClientIP }}">Add my IP</button>
+            </div>
+          </div>
+          {{ end }}
+        </div>
+      </div>
+      <p id="pa-ip-error" role="status"></p>
+      <p class="mt-3 text-sm" id="site-ip-note" role="status"></p>
+      <div class="flex justify-end mt-4">
+        <button class="btn btn-primary" type="submit">Save IP Access</button>
+      </div>
+    </fieldset>
+  </form>
+  {{ else }}
+  <!-- IP Blocking -->
+  <div class="surface p-5 mb-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <h3 class="text-sm font-semibold">IP Blocking</h3>
+    </div>
+    {{ if len(IPBlocks) > 0 }}
+    <div class="overflow-x-auto mb-4">
+      <table class="w-full text-sm text-left">
+        <thead>
+          <tr class="text-xs uppercase tracking-wide">
+            <th class="py-2 pr-4">IP</th>
+            <th class="py-2">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{ range _, b := IPBlocks }}
+          <tr class="border-b">
+            <td class="py-2.5 pr-4 font-medium font-mono text-xs">{{ b.IP }}</td>
+            <td class="py-2.5">
+              <form action="/websites/{{ Item.ID }}/manage/security/ip-block/{{ b.ID }}/delete" method="post" style="display:inline" data-confirm-message="Delete this blocked IP entry?">
+                <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+                <button class="text-xs hover:underline" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Delete</button>
+              </form>
+            </td>
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+    </div>
+    {{ else }}
+    <p class="text-sm opacity-70 mb-4">No IP addresses blocked.</p>
+    {{ end }}
+    <form class="flex flex-wrap items-end gap-2" action="/websites/{{ Item.ID }}/manage/security/ip-block" method="post">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <label class="block flex-1 text-sm font-medium">IP Address
+        <input class="field mt-2" name="ip" {{ if CacheOn }}disabled{{ end }} placeholder="192.168.1.1" required>
+      </label>
+      <button class="btn btn-primary" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Add IP</button>
+    </form>
+  </div>
+
+  {{ end }}
+
+  <details class="surface pa-fold">
+    <summary>Maintenance Access <span>{{ if Item.MaintenanceBypassIPs }}Exceptions configured{{ else }}No exceptions{{ end }}</span></summary>
+    <p class="pa-note">These exceptions apply only during maintenance. Other site access rules still apply.</p>
+    <form action="/websites/{{ Item.ID }}" method="post">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <input type="hidden" name="type" value="{{ Item.Type }}">
+      <input type="hidden" name="root_path" value="{{ Item.RootPath }}">
+      <label class="block text-sm font-medium">Allowed IPs / CIDRs
+        <textarea class="field mt-2 font-mono text-xs" name="maintenance_bypass_ips" rows="4" placeholder="203.0.113.10&#10;198.51.100.0/24">{{ Item.MaintenanceBypassIPs }}</textarea>
+      </label>
+      <p class="text-xs opacity-70 mt-2">Leave blank to show the maintenance page to everyone.{{ if ManagedVhost }} Up to 64 addresses or networks.{{ end }}</p>
+      <label class="block mt-4 text-sm font-medium">Public maintenance message <span class="font-normal opacity-70">(optional)</span>
+        <input class="field mt-2" type="text" name="maintenance_message" maxlength="200" value="{{ Item.MaintenanceMessage }}" aria-describedby="maintenance-help">
+      </label>
+      <p id="maintenance-help" class="text-xs opacity-70 mt-2">Visitors see this during maintenance. Leave blank for the default message.</p>
+      <div class="mt-4 flex justify-end">
+        <button class="btn btn-primary" type="submit">Save Maintenance Access</button>
+      </div>
+    </form>
+  </details>
+
+  <details class="surface pa-fold">
+    <summary>Bot protection <span>{{ len(BotBlocks) }} blocked</span></summary>
+    {{ range _, b := BotBlocks }}
+    <form class="pa-row" action="/websites/{{ Item.ID }}/manage/security/bot-block/{{ b.ID }}/delete" method="post" data-confirm-message="Allow requests from {{ b.BotName }} again?">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <code>{{ b.BotName }}</code>
+      <button class="btn btn-danger" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Remove</button>
+    </form>
+    {{ else }}
+    <p class="pa-note">No bots blocked. Enter a bot name from your access logs to block its requests.</p>
+    {{ end }}
+    <form class="flex flex-wrap items-end gap-2" action="/websites/{{ Item.ID }}/manage/security/bot-block" method="post">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <label class="block flex-1 text-sm font-medium">Bot Name
+        <input class="field mt-2" name="bot_name" {{ if CacheOn }}disabled{{ end }} placeholder="AhrefsBot" required>
+      </label>
+      <button class="btn btn-primary" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Add Bot</button>
+    </form>
+  </details>
+
+  <!-- Basic Authentication -->
+  <div class="surface p-5 mb-5">
+    <form action="/websites/{{ Item.ID }}/manage/security/basic-auth" method="post">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <div class="pa-switch">
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input type="checkbox" name="enabled" value="true" class="sr-only peer" {{ if CacheOn }}disabled{{ end }} {{ if BasicAuth }}{{ if BasicAuth.Enabled }}checked{{ end }}{{ end }}>
+          <span class="toggle-track"></span>
+        </label>
+        <span class="text-sm font-semibold">Basic Authentication</span>
+      </div>
+      <div data-auth-fields data-saved="{{ if BasicAuth && BasicAuth.PasswordEnc }}yes{{ end }}" {{ if !BasicAuth || !BasicAuth.Enabled }}hidden{{ end }}>
+      <div class="form-grid">
+        <label class="block text-sm font-medium">Username
+          <input class="field mt-2" name="username" {{ if CacheOn }}disabled{{ end }} value="{{ if BasicAuth }}{{ BasicAuth.Username }}{{ end }}" placeholder="john.doe">
+        </label>
+        <label class="block text-sm font-medium">Password
+          <input class="field mt-2" type="password" name="password" {{ if CacheOn }}disabled{{ end }} autocomplete="new-password" placeholder="{{ if BasicAuth && BasicAuth.PasswordEnc }}Leave blank to keep current password{{ else }}Enter a new password{{ end }}">
+        </label>
+      </div>
+      <label class="block text-sm font-medium mt-3">IP exceptions
+        <input class="field mt-2" name="whitelisted_ips" {{ if CacheOn }}disabled{{ end }} value="{{ if BasicAuth }}{{ BasicAuth.WhitelistedIPs }}{{ end }}" placeholder="192.0.2.1, 192.0.2.2">
+        <span class="text-xs opacity-50 mt-1">These IPs bypass the password prompt. Separate entries with commas.</span>
+      </label>
+      </div>
+      <div class="mt-4 flex justify-end" {{ if CacheOn }}hidden{{ end }}>
+        <button class="btn btn-primary" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Save authentication</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Cloudflare -->
+  <div class="surface p-5">
+    <form action="/websites/{{ Item.ID }}/manage/security/cloudflare" method="post">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <div class="pa-switch">
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input type="checkbox" name="enabled" value="true" class="sr-only peer" {{ if CacheOn }}disabled{{ end }} {{ if CloudflareConfig }}{{ if CloudflareConfig.Enabled }}checked{{ end }}{{ end }}>
+          <span class="toggle-track"></span>
+        </label>
+        <span class="text-sm font-semibold">Cloudflare real IP</span>
+      </div>
+      <p class="text-sm opacity-70">Use the visitor’s IP in Nginx logs and apps when Cloudflare proxying is enabled.</p>
+      <details class="pa-note"><summary>Nginx configuration</summary>Adds <code>set_real_ip_from</code> and <code>real_ip_header CF-Connecting-IP</code> to the nginx server block so logs and apps see the actual visitor IP instead of Cloudflare's proxy IP. Requires the proxy (orange cloud) to be enabled in Cloudflare DNS.</details>
+      <div class="mt-4 flex justify-end" {{ if CacheOn }}hidden{{ end }}>
+        <button class="btn btn-primary" type="submit" {{ if CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Save Cloudflare</button>
+      </div>
+    </form>
+  </div>
+</div>

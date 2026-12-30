@@ -1,0 +1,87 @@
+<div class="manage-panel" data-panel="cron-jobs">
+  <div class="surface op-section">
+    <div class="op-head">
+      <h3 id="cron-panel-title">Scheduled jobs <span class="pa-count">{{ len(CronJobs) }}</span></h3>
+      <button type="button" class="btn btn-primary" data-cron-new><i data-lucide="plus"></i>New job</button>
+    </div>
+    <p class="op-note">Server time {{ serverZone() }}{{ if Item.SiteUser }} · Runs as <code>{{ Item.SiteUser.Username }}</code>{{ end }}</p>
+    {{ range _, cj := CronJobs }}
+    <div class="cron-job-card">
+      <div><strong class="cron-human-label" data-schedule="{{ cj.Schedule }}">{{ cj.Schedule }}</strong><code>{{ cj.Schedule }}</code></div>
+      <code class="cron-job-command">{{ cj.Command }}</code>
+      <div data-pm-menu="Actions for job #{{ cj.ID }}">
+        <button type="button" class="btn" data-cron-edit="{{ cj.ID }}">Edit</button>
+        <form action="/websites/{{ Item.ID }}/manage/cron-jobs/{{ cj.ID }}/delete" method="post" data-confirm-title="Delete job #{{ cj.ID }}?" data-confirm-message="Remove job #{{ cj.ID }} scheduled for {{ cj.Schedule }}? This cannot be undone." data-confirm-cta="Delete job">
+          <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+          <button class="btn btn-danger btn-sm" type="submit">Delete</button>
+        </form>
+      </div>
+    </div>
+    {{ else }}
+    <div class="op-part"><strong>No cron jobs configured</strong><p class="op-note">Create a job to run a command on a schedule.</p></div>
+    {{ end }}
+    <dialog class="pm-dialog pm-form-dialog" id="cron-dialog" aria-labelledby="cron-heading">
+      <button type="button" class="btn pm-close" data-close-dialog>Close</button>
+      <h3 id="cron-heading">Create cron job</h3>
+      <form class="db-fields" action="/websites/{{ Item.ID }}/manage/cron-jobs" method="post" id="cron-job-form">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <input type="hidden" name="job_id">
+        <input type="hidden" name="schedule" id="cron-schedule">
+        <label class="block text-sm font-medium">Run pattern
+          <select class="field mt-2" id="cron-builder-mode">
+            <option value="hourly">Hourly interval</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+            <option value="custom">Custom cron expression</option>
+          </select>
+        </label>
+        <div class="cron-builder-grid">
+          <label class="block text-sm font-medium cron-hourly-field">Every
+            <select class="field mt-2" id="cron-hourly-interval">
+              <option value="1">1 hour</option>
+              <option value="2">2 hours</option>
+              <option value="4">4 hours</option>
+              <option value="6" selected>6 hours</option>
+              <option value="12">12 hours</option>
+            </select>
+          </label>
+          <label class="block text-sm font-medium cron-weekly-field">Weekday
+            <select class="field mt-2" id="cron-weekday">
+              <option value="1">Monday</option>
+              <option value="2">Tuesday</option>
+              <option value="3">Wednesday</option>
+              <option value="4">Thursday</option>
+              <option value="5">Friday</option>
+              <option value="6">Saturday</option>
+              <option value="0">Sunday</option>
+            </select>
+          </label>
+          <label class="block text-sm font-medium cron-monthly-field">Day of month
+            <input class="field mt-2" id="cron-monthday" type="number" min="1" max="31" value="1">
+          </label>
+          <label class="block text-sm font-medium cron-time-field">Hour
+            <input class="field mt-2" id="cron-hour" type="number" min="0" max="23" value="0">
+          </label>
+          <label>Minute
+            <input class="field mt-2" id="cron-minute" type="number" min="0" max="59" value="0">
+          </label>
+        </div>
+        <label class="cron-custom-field" hidden>Custom cron expression
+          <input class="field mt-2 font-mono" id="cron-custom" placeholder="0 */6 * * *" aria-describedby="cron-human-preview">
+          <small>Minute, hour, day, month and weekday, or use a shortcut like @daily.</small>
+        </label>
+        <div class="cron-preview">
+          <div class="op-head"><input id="cron-schedule-preview" aria-label="Schedule preview" readonly><span>Server time {{ serverZone() }}</span></div>
+          <div id="cron-human-preview" role="status"></div>
+        </div>
+        <label>Command
+          <textarea class="field font-mono" name="command" rows="4" spellcheck="false" placeholder="php htdocs/cron.php" required aria-describedby="cron-command-note cron-command-error"></textarea>
+        </label>
+        <p id="cron-command-error" class="op-error" role="alert" hidden></p>
+        <p id="cron-command-note">{{ if ManagedRestore }}Runs in the site home as the primary user with the selected runtime and managed Python environment when configured. Service secrets are not inherited.{{ else }}Enter the command to run on this schedule.{{ end }}</p>
+        <div class="op-actions"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Add job</button></div>
+      </form>
+    </dialog>
+  </div>
+</div>

@@ -30,7 +30,7 @@ const vSection={mounted:(el:HTMLElement,{value}:{value:HTMLElement})=>el.append(
  <Teleport v-for="group in groups" :key="group.name" :to="group.target">
   <TabsRoot :model-value="group.current.value" :unmount-on-hide="false" @update:model-value="k=>group.choose(String(k))">
    <TabsList class="pm-subnav" :aria-label="group.name">
-    <TabsTrigger v-for="pane in group.panes" :key="pane.key" :value="pane.key">{{pane.label}}</TabsTrigger>
+    <TabsTrigger v-for="pane in group.panes" :key="pane.key" :value="pane.key">{{pane.label}}<span v-if="pane.section.dataset.count" class="pa-count" aria-hidden="true">{{pane.section.dataset.count}}</span></TabsTrigger>
    </TabsList>
    <TabsContent v-for="pane in group.panes" :key="pane.key" :value="pane.key"><div v-section="pane.section"/></TabsContent>
   </TabsRoot>

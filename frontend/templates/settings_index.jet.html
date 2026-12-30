@@ -1,5 +1,7 @@
 <div class="st">
-  <div id="dc-settings" data-tab="{{ ActiveTab }}"></div>
+  <div id="dc-settings" data-tab="{{ ActiveTab }}">
+    <div class="dc-preview" aria-hidden="true"><div class="boot-tabs"></div><div class="boot-list"></div></div>
+  </div>
   <nav id="st-fallback" class="settings-tabs" aria-label="Settings">
     <a class="settings-tab" href="/settings?tab=general" data-key="general" data-icon="sliders-horizontal">General</a>
     <a class="settings-tab" href="/settings?tab=security" data-key="security" data-icon="lock-keyhole">Security</a>
@@ -780,7 +782,7 @@
         </form>
         {{ if PortInfo.Check.Checked }}
         <div class="port-info-result {{ if PortInfo.Check.Available }}port-info-result-ok{{ else }}port-info-result-bad{{ end }}">
-          <i data-lucide="{{ if PortInfo.Check.Available }}check-circle-2{{ else }}circle-alert{{ end }}"></i>
+          {{ if PortInfo.Check.Available }}<i data-lucide="check-circle-2"></i>{{ else }}<i data-lucide="circle-alert"></i>{{ end }}
           <span>{{ PortInfo.Check.Message }}</span>
         </div>
         {{ else }}

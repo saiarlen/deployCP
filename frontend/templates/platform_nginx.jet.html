@@ -1,0 +1,91 @@
+<div class="manage-panel pa pm-nginx" data-panel="vhost">
+  <section class="surface">
+    <div class="pa-head"><h3>Request body limit</h3>
+      <span class="pa-note">Current limit · <strong>{{ if Item.ClientMaxBodySize }}{{ Item.ClientMaxBodySize }}{{ else if ManagedVhost }}5M{{ else }}Nginx default{{ end }}</strong></span>
+    </div>
+    <p class="pa-note">Nginx rejects larger requests with HTTP 413. PHP or your application may enforce a smaller limit.</p>
+    {{ if IsAdmin }}
+    <form action="/websites/{{ Item.ID }}/manage/upload-limit" method="post" class="cfg-line" data-preset>
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <label>Upload preset
+        <select class="field mt-2" aria-label="Upload preset">
+          <option value="5M">5 MB</option><option value="10M">10 MB</option>
+          <option value="50M">50 MB</option><option value="100M">100 MB</option>
+          <option value="1G">1 GB</option><option value="">Custom</option>
+        </select>
+      </label>
+      <label>Maximum body size
+        <input class="field mt-2" name="client_max_body_size" value="{{ if Item.ClientMaxBodySize }}{{ Item.ClientMaxBodySize }}{{ else }}5M{{ end }}" pattern="[1-9][0-9]{0,5}[kKmMgG]?" title="Enter 1–6 digits with an optional K, M or G suffix." required>
+      </label>
+      <button class="btn btn-primary" type="submit">Save upload limit</button>
+    </form>
+    <p class="pa-note">For a custom limit enter bytes or use a suffix, such as 512K, 25M or 1G.</p>
+    {{ end }}
+  </section>
+  <section class="surface">
+    <h3>Nginx Vhost Configuration</h3>
+    {{ if ManagedVhost && IsAdmin }}
+    <p class="pa-note" id="directive-help">Add one supported rule per line. DeployCP validates the rules before applying them to this site.</p>
+    <details class="pa-fold cfg-fold" data-nginx-fold>
+      <summary>Supported site rules and examples</summary>
+      <div class="ng-examples">
+        <p>Choose an example to append it to your draft.</p>
+        <div><strong>Server</strong><p>Use on or off for gzip, etag, tcp_nodelay and log_not_found. Set client_body_timeout, keepalive_timeout and send_timeout from 1s to 300s.</p>
+          <button type="button">gzip on;</button><button type="button">send_timeout 60s;</button></div>
+        {{ if Item.Type == "static" && !ProxySite }}
+        <div data-static-rules><strong>Static files</strong><p>Serve index.html for missing routes or cache static assets for 1h, 1d, 7d or 30d.</p>
+          <button type="button">spa_fallback on;</button><button type="button">asset_cache 7d;</button></div>
+        {{ end }}
+        {{ if ProxySite || Item.Type == "docker" }}
+        <div data-proxy-rules><strong>Proxy</strong><p>Allow WebSocket upgrades or set proxy_read_timeout, proxy_connect_timeout and proxy_send_timeout from 1s to 300s.</p>
+          <button type="button">websocket on;</button><button type="button">proxy_read_timeout 60s;</button></div>
+        {{ end }}
+        <div><strong>Routing</strong><p>Redirect permanently or rewrite internally. Use exact local paths without chains.</p>
+          <button type="button">redirect /old /new;</button><button type="button">rewrite /help /guide;</button></div>
+        <div><strong>Response headers</strong><p>X-Frame-Options accepts DENY or SAMEORIGIN. Referrer-Policy accepts no-referrer or strict-origin-when-cross-origin.</p>
+          <button type="button">add_header X-Content-Type-Options nosniff;</button><button type="button">add_header X-Frame-Options DENY;</button><button type="button">add_header Referrer-Policy no-referrer;</button></div>
+      </div>
+    </details>
+    {{ end }}
+    {{ if IsAdmin }}
+    <form action="/websites/{{ Item.ID }}/manage/vhost" method="post" {{ if ManagedVhost }}id="managed-vhost"{{ end }} data-nginx-editor>
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <div class="pa-head">
+        <label for="site-directives">{{ if ManagedVhost }}Server directives{{ else }}Vhost configuration{{ end }}</label>
+        <div class="pa-actions">
+          <button type="button" class="pm-link" data-ng-code hidden>Open code editor</button>
+          <button type="button" class="pm-link" data-expand aria-pressed="false">Expand</button>
+          <button type="button" class="pm-link" data-reset hidden>Reset draft</button>
+        </div>
+      </div>
+      {{ if ManagedVhost }}
+      <textarea class="field" id="site-directives" name="directives" rows="7" maxlength="1024" aria-describedby="directive-help ng-error" spellcheck="false" placeholder="Add a rule or choose an example above">{{ Item.CustomDirectives }}</textarea>
+      {{ else }}
+      <textarea class="field" id="site-directives" name="vhost_content" rows="24" spellcheck="false">{{ VhostContent }}</textarea>
+      {{ end }}
+      <div class="pm-editor" hidden></div>
+      <p class="pm-editor-error" id="ng-error" role="alert"></p>
+      <div class="pa-head cfg-footer">
+        <div><span class="pa-draft" data-ng-draft role="status"></span><span data-ng-size></span></div>
+        <button class="btn btn-primary" type="submit">{{ if ManagedVhost }}Validate and save{{ else }}Save{{ end }}</button>
+      </div>
+    </form>
+    {{ end }}
+    {{ if ManagedVhost || !IsAdmin }}
+    <details class="pa-fold cfg-fold" data-nginx-fold>
+      <summary>Generated configuration</summary>
+      <div class="ng-preview">
+        {{ if VhostContent }}
+        <div class="pa-head"><span>Read-only · Last saved configuration</span>
+          <div class="pa-actions">
+            <button type="button" class="pm-link" data-expand aria-pressed="false">Expand</button>
+            <button type="button" class="pm-link platform-copy-action" data-copy-config>Copy configuration</button>
+          </div>
+        </div>
+        <pre tabindex="0">{{ VhostContent }}</pre>
+        {{ else }}<p>No generated configuration is available to preview.</p>{{ end }}
+      </div>
+    </details>
+    {{ end }}
+  </section>
+</div>

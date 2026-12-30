@@ -1,0 +1,86 @@
+<section class="surface rt-overview" data-runtime-section>
+  <div class="runtime-service-panel rt-bar">
+    <span class="pm-icon"><span class="runtime-logo" data-logo="{{ rt.Runtime }}"></span></span>
+    <div>
+      <h3>{{ if rt.Runtime == "node" }}Node.js{{ else if rt.Runtime == "python" }}Python{{ else if rt.Runtime == "go" }}Go{{ else if rt.Runtime == "binary" }}Binary / Other{{ else }}{{ rt.Runtime }}{{ end }}</h3>
+      <p>{{ if rt.ProcessManager }}{{ rt.ProcessManager }}{{ else }}systemd{{ end }} · <code>{{ rt.Host }}:{{ rt.Port }}</code></p>
+    </div>
+    <span class="rt-state {{ if rs && rs.Service.Active }}rt-ok{{ else if rs && (rs.State == "Failed" || rs.State == "Missing") }}rt-fail{{ end }}">{{ if rs && rs.State }}{{ rs.State }}{{ else }}Unknown{{ end }}</span>
+  </div>
+  {{ if rs && rs.Service.Active && rt.HealthPath }}
+    <p class="{{ if !rs.HealthOK }}pm-warning{{ end }}">Health check <code>{{ rt.HealthPath }}</code> {{ if rs.HealthOK }}passed{{ else }}failed{{ if rs.HealthError }} · {{ rs.HealthError }}{{ end }}{{ end }}</p>
+  {{ else if rs && rs.Service.Active }}
+    <p>Service active. No HTTP health path configured.</p>
+  {{ end }}
+  <div class="rt-actions">
+    {{ if !rs || !rs.Service.Active }}
+    <form action="/apps/{{ rt.ID }}/actions/start" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn {{ if rs && (rs.State == "Stopped" || rs.State == "Failed") }}btn-primary{{ end }}" type="submit" data-loading-label="Starting…"><i data-lucide="play"></i>Start</button></form>
+    {{ end }}
+    {{ if !rs || (rs.State != "Stopped" && rs.State != "Missing") }}
+    <div class="rt-actions" {{ if !rs || !rs.Service.Active }}data-pm-menu="More service actions"{{ end }}>
+      <form action="/apps/{{ rt.ID }}/actions/restart" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-primary" type="submit" data-loading-label="Restarting…"><i data-lucide="refresh-cw"></i>Restart</button></form>
+      <form action="/apps/{{ rt.ID }}/actions/stop" method="post" data-confirm-message="Stop this service now? The application will be unavailable until the service starts again." data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-danger" type="submit" data-loading-label="Stopping…"><i data-lucide="square"></i>Stop</button></form>
+    </div>
+    {{ end }}
+    <a href="#logs" class="btn"><i data-lucide="file-text"></i>View logs</a>
+    <button class="pm-link" type="button" data-rt-refresh>Refresh status</button>
+  </div>
+  <div class="pg-actions rt-boot">
+    <span>Start automatically on boot</span>
+    {{ if rs && (rs.Autostart == "Enabled" || rs.Autostart == "Disabled") }}
+    <div class="rt-actions"><span>{{ rs.Autostart }}</span><span data-rt-switch="{{ rs.Autostart }}"></span>
+    {{ else }}<div class="rt-actions"><span>{{ if rs && rs.Autostart == "Temporary" }}Current boot only{{ else if rs && rs.Autostart == "Masked" }}Masked{{ else }}Unknown{{ end }}</span><div data-pm-menu="Autostart actions">{{ end }}
+      {{ if !rs || rs.Autostart != "Enabled" }}
+      <form action="/apps/{{ rt.ID }}/actions/enable" method="post" data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button type="submit" class="btn" data-loading-label="Enabling…">Enable autostart</button></form>
+      {{ end }}
+      {{ if !rs || rs.Autostart != "Disabled" }}
+      <form action="/apps/{{ rt.ID }}/actions/disable" method="post" data-confirm-message="Disable autostart? This service will no longer start automatically after a reboot." data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button type="submit" class="btn" data-loading-label="Disabling…">Disable autostart</button></form>
+      {{ end }}
+    {{ if !rs || (rs.Autostart != "Enabled" && rs.Autostart != "Disabled") }}</div>{{ end }}
+    </div>
+  </div>
+  {{ if isset(RuntimeStopped) && RuntimeStopped }}
+    <p class="pm-warning">{{ if rs && rs.State == "Stopped" }}Start the service to edit this runtime.{{ else if rs && rs.State == "Failed" }}Check the logs and start the service before editing.{{ else if rs && rs.State == "Missing" }}The service unit is missing. Check the service details with an administrator.{{ else }}A running service could not be verified. Refresh status before editing this runtime.{{ end }}</p>
+  {{ end }}
+</section>
+<section class="surface">
+  {{ differentVersion := PlatformKind != "app" && RuntimeSetupLocked && rh.Applicable && rh.SelectedVersion != "" && Item.ShellRuntimeVersion != "" && rh.SelectedVersion != Item.ShellRuntimeVersion }}
+  <div class="pg-heading"><h3>Runtime configuration</h3>
+    {{ if rh.Applicable }}<span class="rt-state {{ if rh.Healthy && !differentVersion }}rt-ok{{ end }}">{{ if rh.Healthy && !differentVersion }}Verified{{ else }}Needs attention{{ end }}</span>{{ end }}
+  </div>
+  {{ if PlatformKind != "app" && RuntimeSetupLocked && RuntimeSetupRuntime != "binary" }}
+    {{ include "platform_runtime_version" }}
+  {{ end }}
+  {{ if rh.Applicable }}
+    <dl class="rt-checks">
+      <div><dt>Configured service version</dt><dd>{{ if rh.SelectedVersion }}{{ rh.SelectedVersion }}{{ else }}Not recorded{{ end }}</dd></div>
+      <div><dt>SSH version</dt><dd>{{ if rh.SSHVersion }}{{ rh.SSHVersion }}{{ else }}Unavailable{{ end }}</dd></div>
+      <div><dt>Service version</dt><dd>{{ if rh.ServiceVersion }}{{ rh.ServiceVersion }}{{ else }}Unverified{{ end }}</dd></div>
+    </dl>
+    {{ if differentVersion || len(rh.Issues) > 0 }}
+      <div class="pm-warning">
+        {{ if differentVersion }}<div>The platform and service have different versions configured. Choose the intended platform version and update it to align both.</div>{{ end }}
+        {{ range _, issue := rh.Issues }}<div>{{ issue }}</div>{{ end }}
+      </div>
+    {{ end }}
+  {{ end }}
+  <dl class="pg-list">
+    <div><dt>Working directory</dt><dd><code>{{ if PlatformKind == "app" }}{{ if rt.AppWorkingDirectory }}{{ rt.AppWorkingDirectory }}{{ else }}{{ rt.WorkingDirectory }}{{ end }}{{ else }}{{ LinkedAppWorkingDir }}{{ end }}</code></dd></div>
+    {{ if rt.EntryPoint }}<div><dt>Entry point</dt><dd><code>{{ rt.EntryPoint }}</code></dd></div>{{ end }}
+  </dl>
+  <details>
+    <summary>Service details and SSH commands</summary>
+    <dl class="pg-list">
+      <div><dt>Execution mode</dt><dd>{{ if rt.ExecutionMode }}{{ rt.ExecutionMode }}{{ else }}Unknown{{ end }}</dd></div>
+      <div><dt>{{ if rt.ExecutionMode == "interpreted" }}Interpreter{{ else }}Binary{{ end }}</dt><dd><code>{{ if rt.BinaryPath }}{{ rt.BinaryPath }}{{ else }}Unverified{{ end }}</code></dd></div>
+      {{ if rh.ServiceBinary }}<div><dt>Resolved binary</dt><dd><code>{{ rh.ServiceBinary }}</code></dd></div>{{ end }}
+      <div><dt>Service name</dt><dd><code>{{ rt.ServiceName }}</code><button type="button" class="platform-copy-action" aria-label="Copy service name" data-copy-value="{{ rt.ServiceName }}" data-copy-success="Service name copied"><i data-lucide="copy"></i></button></dd></div>
+      <div><dt>Restart via SSH</dt><dd><code>systemctl restart {{ rt.ServiceName }}</code><button type="button" class="platform-copy-action" aria-label="Copy restart command" data-copy-value="systemctl restart {{ rt.ServiceName }}" data-copy-success="Restart command copied"><i data-lucide="copy"></i></button></dd></div>
+    </dl>
+    <p>Run without <code>sudo</code>. Start, stop, restart, status and is-active are limited to this platform service.</p>
+  </details>
+  {{ if PlatformKind != "app" && rt.Runtime == "python" }}
+    {{ include "platform_runtime_python" }}
+  {{ end }}
+</section>
+{{ include "platform_runtime_settings" }}

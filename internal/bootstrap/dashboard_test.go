@@ -38,6 +38,22 @@ func TestDashboardVisibilityAndHealth(t *testing.T) {
 		t.Fatal("unassigned user was shown platforms")
 	}
 	request(scoped, "GET", "/dashboard/health", "", 403)
+	for _, who := range []bool{false, true} {
+		cookie := scoped
+		if who {
+			cookie = admin
+		}
+		var summary map[string]any
+		raw := request(cookie, "GET", "/dashboard/summary", "", 200)
+		if err := json.Unmarshal([]byte(raw), &summary); err != nil || summary["host"] == nil {
+			t.Fatal("missing host summary")
+		}
+		for _, key := range []string{"websites", "apps", "databases", "services"} {
+			if _, ok := summary[key]; ok != who {
+				t.Fatalf("summary field %s, admin=%t", key, who)
+			}
+		}
+	}
 	if err := app.Repos.UserPlatformAccess.ReplaceForUser(user.ID, []uint{a.ID}); err != nil {
 		t.Fatal(err)
 	}

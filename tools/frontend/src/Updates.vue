@@ -322,7 +322,7 @@ onUnmounted(()=>{
 .up-versions{gap:28px}
 .up-versions>div{display:grid;min-width:0;gap:4px}
 .up-versions>svg{flex:none;color:var(--quiet)}
-.up-versions strong{font:600 25px/1.25 Geist,var(--font);letter-spacing:-.035em}
+.up-versions strong{font:600 25px/1.25 var(--font);letter-spacing:-.035em}
 .up-versions span,.up-foot,.up time,.up-work ol{font-size:12px}
 .up .accent,.up-notes{color:var(--accent)}
 .up .problem{color:var(--rose)}

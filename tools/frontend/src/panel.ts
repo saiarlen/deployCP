@@ -1,13 +1,20 @@
 import {createApp,h} from 'vue'
 import Feedback from './Feedback.vue'
 import Confirm from './Confirm.vue'
-import Dashboard from './Dashboard.vue'
 import {apply,request,tell,type Notice} from './client'
 import './panel.css'
 import './shell.css'
 import './management.css'
+import './general.css'
+import './runtime.css'
+import './access.css'
+import './hosting.css'
+import './operations.css'
+import './logs.css'
+import './files.css'
 import './docker.css'
 import './settings.css'
+import './loading.css'
 
 declare global{
   interface Window{
@@ -50,33 +57,41 @@ if(secret){
   secret.onclose=()=>secret.remove()
   window.addEventListener('pagehide',()=>secret.remove(),{once:true})
 }
+function loadFailure(title:string){
+  document.body.classList.remove('dc-loading')
+  tell({kind:'error',title,hint:'Refresh the page to try again.'})
+}
 if(document.getElementById('dc-shell')){
   apply()
   mount('#dc-confirm',Confirm)
-  mount('#dc-dashboard',Dashboard)
-  if(document.getElementById('dc-profile')){
-    import('./Profile.vue').then(({default:Profile})=>mount('#dc-profile',Profile))
-      .catch(()=>tell({kind:'error',title:'Could not load profile controls.',hint:'Refresh the page to try again.'}))
+  import('./workspace').then(({Shell})=>mount('#dc-shell',Shell))
+    .catch(()=>loadFailure('Could not load the panel controls.'))
+
+  // Start the current page alongside the shell. Management and Settings
+  // enhance forms initialized by the legacy DOMContentLoaded handlers.
+  const ready=new Promise<void>(resolve=>{
+    // Deferred form scripts may register their listeners after this module.
+    document.addEventListener('DOMContentLoaded',()=>setTimeout(resolve,0),{once:true})
+  })
+  async function page(id:string,load:()=>Promise<{default:any}>){
+    if(!document.getElementById(id))return
+    try{
+      const component=await load()
+      if(id==='pm-switch'||id==='dc-settings')await ready
+      mount('#'+id,component.default)
+    }catch{loadFailure('Could not load the page controls.')}
   }
-  if(document.getElementById('dc-updates')){
-    import('./Updates.vue').then(({default:Updates})=>mount('#dc-updates',Updates))
-      .catch(()=>tell({kind:'error',title:'Could not load update controls.',hint:'Refresh the page to retry.'}))
+  page('dc-dashboard',()=>import('./Dashboard.vue'))
+  page('dc-platforms',()=>import('./Platforms.vue'))
+  page('dc-profile',()=>import('./Profile.vue'))
+  page('dc-updates',()=>import('./Updates.vue'))
+  page('dc-settings',()=>import('./Settings.vue'))
+  page('dc-docker',()=>import('./DockerWorkspace.vue'))
+  page('dc-db-tabs',()=>import('./DockerDatabase.vue'))
+  page('pm-switch',()=>import('./Management.vue'))
+  if(document.querySelector('#sa-form select')){
+    import('./versions').then(({enhanceVersions})=>enhanceVersions(Icon))
+      .catch(()=>loadFailure('Could not load runtime controls.'))
   }
-  if(document.getElementById('dc-settings')){
-    import('./Settings.vue').then(async ({default:Settings})=>{
-      if(document.readyState==='loading')await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}))
-      mount('#dc-settings',Settings)
-    }).catch(()=>tell({kind:'error',title:'Could not load settings controls.',hint:'Refresh the page to try again.'}))
-  }
-  import('./workspace').then(async ({Shell,Platforms,Management,enhanceVersions,DockerWorkspace,DockerDatabase})=>{
-    if(document.getElementById('pm-switch')&&document.readyState!=='complete'&&!document.querySelector('#manage-tabs [role=tab]'))
-      await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}))
-    mount('#dc-shell',Shell)
-    mount('#dc-platforms',Platforms)
-    mount('#dc-docker',DockerWorkspace)
-    mount('#dc-db-tabs',DockerDatabase)
-    mount('#pm-switch',Management)
-    enhanceVersions(Icon)
-  }).catch(()=>tell({kind:'error',title:'Could not load the panel controls.',hint:'Refresh the page to try again.'}))
 }
-window.lucide?.createIcons()
+if(document.querySelector('i[data-lucide]'))window.lucide?.createIcons()

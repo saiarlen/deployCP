@@ -1,6 +1,26 @@
 package linux
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"deploycp/internal/config"
+	"deploycp/internal/system"
+)
+
+func TestServiceStatusWithNonzeroExit(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Paths.SystemctlBinary = filepath.Join(t.TempDir(), "status-fixture")
+	script := "#!/bin/sh\ncase $1 in\nis-active) echo inactive; exit 3;;\nis-enabled) echo disabled; exit 1;;\nesac\nexit 2\n"
+	if err := os.WriteFile(cfg.Paths.SystemctlBinary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	status, err := New(cfg, system.NewRunner(nil)).Services().Status(t.Context(), "fixture")
+	if err != nil || status.Active || status.Enabled || status.ActiveState != "inactive" || status.UnitFileState != "disabled" {
+		t.Fatalf("unexpected service state %+v: %v", status, err)
+	}
+}
 
 func TestServiceProperties(t *testing.T) {
 	s := parseServiceStatus("example", "LoadState=loaded\nActiveState=active\nSubState=running\nFragmentPath=/etc/systemd/system/example.service\nUnitFileState=enabled")

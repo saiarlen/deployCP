@@ -2,7 +2,7 @@
 import {computed,ref,nextTick,onMounted,onUnmounted} from 'vue'
 import {DialogRoot,DialogPortal,DialogOverlay,DialogContent,DialogTitle,DialogTrigger,TooltipProvider,
  DropdownMenuRoot,DropdownMenuTrigger,DropdownMenuPortal,DropdownMenuContent,DropdownMenuRadioGroup,DropdownMenuRadioItem} from 'reka-ui'
-import {config,admin,theme,preference,saving} from './client'
+import {config,admin,theme,preference,saving,settingsTab} from './client'
 import ShellNav from './ShellNav.vue'
 import ShellSearch from './ShellSearch.vue'
 import ShellJobs from './ShellJobs.vue'
@@ -21,7 +21,7 @@ const pages=nav.flatMap(group=>group.items)
 const modes=[['light','sun','Light'],['dark','moon','Dark'],['system','monitor','System']]
 const shortcut=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘ K':'Ctrl K'
 const breakpoint=matchMedia('(max-width:900px)')
-const compact=ref(breakpoint.matches),folded=ref(false)
+const compact=ref(breakpoint.matches),folded=ref(document.body.classList.contains('folded'))
 const mobile=ref(false),search=ref(false),jobs=ref(false)
 const url=ref(new URL(location.href))
 const page=document.body.dataset.page
@@ -29,7 +29,7 @@ const platform=page==='platforms_show'||page==='platforms_new'||!!document.getEl
 const docker=(page==='platforms_new'&&url.value.searchParams.get('type')==='docker')||!!document.querySelector('[data-docker=site],#dc-database,.pm-back[href="/docker"]')
 const settings:Record<string,string>={general:'General',events:'Activity',ports:'Ports',firewall:'Firewall',services:'Services',users:'Users',security:'Security'}
 const profile:Record<string,string>={security:'Security','two-factor':'Two-factor authentication',appearance:'Appearance','active-sessions':'Sessions',sessions:'Sessions'}
-const tab=computed(()=>url.value.searchParams.get('tab')||'general')
+const tab=computed(()=>settingsTab(url.value))
 const current=computed(()=>{
  if(platform)return docker?'/docker':'/platforms'
  if(page==='settings_index')return ['events','firewall','services'].includes(tab.value)?'/settings?tab='+tab.value:'/settings'
@@ -68,8 +68,6 @@ function keydown(e:KeyboardEvent){
 }
 function showJobs(){if(admin&&!mobile.value&&!search.value)jobs.value=true}
 onMounted(()=>{
- try{folded.value=localStorage.getItem('dc.fold')==='true'}catch{}
- document.body.classList.toggle('folded',folded.value)
  breakpoint.addEventListener('change',resize)
  addEventListener('keydown',keydown)
  if(admin)addEventListener('dc-jobs',showJobs)
@@ -89,7 +87,7 @@ onUnmounted(()=>{
 
 <template>
  <TooltipProvider :delay-duration="300">
-  <ShellNav v-if="!compact" :groups="nav" :current="current" :folded="folded"/>
+  <ShellNav v-if="!compact" :groups="nav" :current="current" :folded="folded" @fold="fold"/>
   <header class="dc shell-bar">
    <div class="shell-inner">
     <DialogRoot v-if="compact" v-model:open="mobile">
@@ -102,17 +100,16 @@ onUnmounted(()=>{
       </DialogContent>
      </DialogPortal>
     </DialogRoot>
-    <PlatformHint v-else :label="folded?'Expand sidebar':'Collapse sidebar'">
-     <button class="plain" aria-label="Toggle sidebar" aria-controls="shell-nav" :aria-expanded="!folded" @click="fold"><Icon :name="folded?'panel-left-open':'panel-left-close'"/></button>
-    </PlatformHint>
     <nav class="shell-path" aria-label="Breadcrumb">
-     <PlatformHint :label="config.host!"><a class="shell-host" href="/"><Icon name="server"/><span>{{config.host}}</span></a></PlatformHint>
-     <template v-if="parent"><Icon name="chevron-right"/><a :href="parent[1]">{{parent[0]}}</a></template>
-     <Icon name="chevron-right"/><span aria-current="page" :title="title">{{title}}</span>
+     <a v-if="parent&&platform" class="shell-back" :href="parent[1]"><Icon name="arrow-left"/>{{docker?'Docker applications':'Platforms'}}</a>
+     <template v-else>
+      <template v-if="parent"><a :href="parent[1]">{{parent[0]}}</a><Icon name="chevron-right"/></template>
+      <span aria-current="page" :title="title">{{title}}</span>
+     </template>
     </nav>
     <div class="shell-tools">
      <DialogRoot v-model:open="search">
-      <DialogTrigger class="finder" aria-label="Search" aria-keyshortcuts="Control+K Meta+K"><Icon name="search"/><span>Search…</span><kbd>{{shortcut}}</kbd></DialogTrigger>
+      <DialogTrigger class="finder" aria-label="Search" aria-keyshortcuts="Control+K Meta+K"><Icon name="search"/><span>Search DeployCP</span><kbd>{{shortcut}}</kbd></DialogTrigger>
       <DialogPortal>
        <DialogOverlay class="pm-shade"/>
        <ShellSearch v-if="search" :pages="pages" @close="search=false"/>

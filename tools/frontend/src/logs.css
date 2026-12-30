@@ -1,0 +1,102 @@
+/* The log output is the only scrolling surface inside the viewer. */
+#ui-root .manage-shell .manage-panel>.log-panel{
+  container-type:inline-size;display:flex;flex-direction:column;min-height:350px;
+  height:calc(100dvh - var(--log-offset,240px));padding:0;overflow:hidden;scroll-margin-top:72px;
+  border:1px solid var(--line);border-radius:12px;background:var(--surface);
+  color:var(--sub);font:500 12px/1.45 var(--font);font-variant-numeric:tabular-nums
+}
+.pm-fullscreen #ui-root .manage-shell .manage-panel-active>.log-panel{min-height:min(350px,100dvh)}
+.log-toolbar{
+  display:grid;grid-template-columns:minmax(0,1fr) 115px auto auto auto;
+  gap:10px;align-items:center;padding:12px;border-bottom:1px solid var(--line)
+}
+.log-source,.log-limit{min-width:0}
+.log-toolbar .pm-files input{min-width:0;text-overflow:ellipsis}
+.log-toolbar :is(.pm-files,.panel-select,.field){min-height:34px;font-size:13px;padding:6px 10px}
+.log-actions,.log-toggle,.log-options,.log-filter,#log-matches,.log-footer{display:flex;align-items:center}
+.log-actions,.log-options{gap:4px}
+.log-options{grid-column:4/-1;justify-content:space-between}
+.log-toggle{gap:7px;white-space:nowrap;cursor:pointer;padding-inline:4px}
+.log-panel .lucide{width:15px;height:15px;flex:none}
+.log-panel button:where(.log-actions button,#log-expand,#log-wrap,.log-filter button,#log-jump){
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  color:inherit;border-radius:6px;min-width:32px;height:32px;white-space:nowrap
+}
+.log-panel button:disabled{cursor:default;opacity:.48}
+.log-panel :is(.log-actions,.log-filter) button:enabled:hover,#log-expand:hover,#log-wrap:hover{background:var(--hover);color:var(--text)}
+#log-expand{border:1px solid var(--line);padding-inline:10px}
+#log-wrap,#log-regex{padding-inline:8px}
+.log-panel :is(#log-wrap,#log-regex)[aria-pressed=true]{color:var(--accent);background:var(--faint)}
+.log-filter{grid-column:1/4;min-width:0;gap:7px;background:var(--inset);border:1px solid var(--line);border-radius:8px;padding:3px 4px 3px 10px}
+.log-filter:focus-within{border-color:var(--accent)}
+#log-search{background:transparent;font:400 13px var(--font);outline:none;border:none;flex:1;min-width:0;width:100%;color:var(--text);padding:0}
+#log-search::placeholder{color:var(--muted)}
+.log-panel .log-filter button{min-width:26px;height:26px}
+#log-position{padding-inline:4px;white-space:nowrap;color:var(--muted)}
+#log-warning{padding:7px 14px;color:var(--orange);background:var(--inset)}
+.log-footer{padding:6px 12px;min-height:38px;border-top:1px solid var(--line);gap:12px;color:var(--muted)}
+.log-footer>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#log-summary-label,#log-summary-count{flex:none}
+#log-summary-count{margin-left:auto}
+#log-meta{font-family:var(--mono);color:var(--sub)}
+#log-jump{color:var(--accent);height:26px}
+.log-footer:has(#log-jump:not([hidden])) :is(.log-info,#log-meta){display:none}
+.log-terminal{
+  flex:1;min-height:0;overflow:auto;overscroll-behavior-x:contain;background:var(--inset);
+  font:400 13px/1.55 var(--mono);letter-spacing:0;color:var(--text);padding-block:7px;
+  tab-size:4;overflow-anchor:none;scrollbar-width:thin
+}
+.log-terminal:focus-visible{outline-offset:-2px}
+.log-terminal .log-line{display:grid;grid-template-columns:44px minmax(0,1fr);padding:2px 12px 2px 0;
+  color:inherit;word-break:normal;white-space:normal;border:0;column-gap:14px}
+.log-terminal .log-line:hover{background:var(--hover)}
+.log-line-no{text-align:right;color:var(--muted);font-size:12px;user-select:none}
+.log-line-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.log-terminal.no-wrap .log-line{grid-template-columns:44px max-content;width:max-content;min-width:100%}
+.log-terminal.no-wrap .log-line-text{white-space:pre}
+.log-terminal .log-date,.log-terminal .log-debug{color:var(--muted)}
+.log-terminal .log-ip,.log-terminal .log-method,.log-terminal .log-info-level{color:var(--blue)}
+.log-terminal .log-path{color:var(--purple)}
+.log-terminal .log-ok{color:var(--mint)}
+.log-terminal .log-redirect,.log-terminal .log-warn{color:var(--orange)}
+.log-terminal .log-err{color:var(--rose)}
+.log-terminal .log-line.current{background:var(--faint);box-shadow:inset 2px 0 var(--accent)}
+.log-terminal mark{color:inherit;background:color-mix(in srgb,var(--orange) 28%,transparent);border-radius:2px}
+.log-terminal mark:empty{border-left:2px solid var(--accent)}
+.log-terminal mark.active{color:var(--on);background:var(--accent)}
+.log-terminal .log-empty{min-height:100%;font:400 13px var(--font);color:var(--muted);padding:16px;text-align:center}
+@container (max-width:640px){
+ .log-toolbar{display:flex;flex-wrap:wrap;gap:7px;padding:9px}
+ .log-source{flex:1}
+ .log-limit{width:106px}
+ .log-limit .panel-select{gap:3px;padding-inline:6px}
+ #log-expand{order:1;padding-inline:7px}
+ .log-filter{order:2;flex-basis:100%;gap:3px;flex-wrap:wrap}
+ #log-search{min-width:68px;width:0}
+ #log-matches{margin-left:auto}
+ .log-actions{order:3;gap:0}
+ .log-toggle{order:4;font-size:11px;padding:0;gap:4px}
+ .log-options{order:5;flex:1;justify-content:end;gap:8px}
+ .log-options #log-wrap span,.log-footer :is(#log-meta,.log-info){display:none}
+ .log-toolbar .pm-switch{transform:scale(.87)}
+ .log-footer{font-size:11px;gap:6px;padding:6px 10px}
+ .log-footer:has(#log-jump:not([hidden])) #log-summary-label{display:none}
+ .log-terminal{font-size:12px}
+ .log-terminal .log-line{grid-template-columns:34px minmax(0,1fr);column-gap:9px}
+ .log-terminal.no-wrap .log-line{grid-template-columns:34px max-content}
+}
+
+@container (max-width:355px){
+ .log-toolbar{padding:7px;gap:5px}
+ .log-options{gap:3px}
+ .log-toggle{gap:1px}
+ .log-toolbar .pm-files{padding-inline:6px;gap:3px}
+ .log-footer{gap:3px;padding-inline:7px}
+ #log-position{font-size:11px}
+}
+@container (max-width:326px){
+ .log-source{min-width:135px}
+ .log-filter{order:1}
+ #log-expand{order:3;margin-left:auto}
+ .log-toggle:not(.log-follow){flex-basis:38%}
+}

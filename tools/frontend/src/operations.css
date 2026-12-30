@@ -1,0 +1,63 @@
+/* Platform schedules and operations use the same divided, single-surface layout. */
+.op-section{container-type:inline-size;font:400 13px/1.55 var(--font);overflow-wrap:anywhere}
+.op-section h4,.op-section strong,.cron-human-label{font-weight:600}
+.op-head,.op-actions,.op-line,.op-key-form,.op-progress{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.op-head{justify-content:space-between}
+.op-actions{justify-content:flex-end}
+.op-line{gap:6px 12px}
+.op-section :is(.op-note,small),.cron-job-card div code,.op-metrics span,.cron-preview span,.cron-custom-field small{color:var(--muted)}
+.op-section>p,.op-section>.op-line,.op-section .op-part>p,.op-key-form,.op-part>textarea,.op-history>p,.op-history>.op-note,.op-backup .op-note{margin-top:6px}
+.op-part,.cron-job-card{border-top:1px solid var(--rule);padding-top:16px;margin-top:16px}
+.op-section .op-part>h4,.op-section .op-line h4{font-size:14px;margin:0}
+.op-section .op-list{list-style:disc;margin:14px 0;padding-left:20px}
+.op-list li::marker{color:var(--accent)}
+.op-check{display:flex;align-items:baseline;gap:9px;cursor:pointer}
+.op-check input{flex:none;accent-color:var(--accent)}
+.op-section .pm-field,.op-section .panel-select span{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.op-section .op-backup .cfg-fold{margin:5px 0 0;padding:0;border:0}
+.op-backup .cfg-trigger{width:fit-content;gap:4px;color:var(--sub);font-size:12px}
+.op-backup{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start}
+.op-scopes{display:flex;gap:5px;flex-wrap:wrap}
+.op-scopes button{font:500 13px var(--font);padding:10px 12px;border:1px solid var(--line);border-radius:7px}
+.op-scopes button[aria-checked=true]{border-color:var(--accent);color:var(--accent);background:var(--faint)}
+.op-scopes button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.op-progress{scroll-margin-top:80px;margin-top:14px;padding:12px;background:var(--inset);border-radius:8px}
+.op-progress:has(span:empty){display:none}
+.op-progress a{color:var(--accent);text-decoration:underline}
+.op-progress .is-error,.db-fields .op-error,.op-section .op-error{color:var(--rose)}
+.op-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;background:var(--inset);padding:14px 16px;margin-top:16px;border-radius:8px}
+.op-metrics strong{display:block;font-size:15px;margin-top:3px}
+.op-history{margin-top:12px}
+.op-history+.op-history{border-top:1px solid var(--rule);padding-top:12px}
+.op-form,.op-repo,.op-section .form-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;margin-top:10px}
+.op-form .op-part{margin:2px 0}
+.op-form .op-note{margin-top:-5px}
+.op-form label,.cron-builder-grid label{min-width:0;font-size:13px}
+.op-output,.cron-job-command{white-space:pre-wrap;overflow-wrap:anywhere;max-height:15rem;overflow:auto;font:12px/1.6 var(--font)}
+.op-output{margin-top:10px;padding:12px;border-radius:6px;background:var(--inset)}
+.cron-job-card{display:grid;grid-template-columns:minmax(0,32%) minmax(0,1fr) auto;gap:14px;align-items:center}
+.cron-job-card div code{display:block;margin-top:3px;font-size:12px}
+.cron-builder-grid{display:flex;gap:12px;flex-wrap:wrap}
+.cron-builder-grid label{flex:1 1 75px}
+.cron-builder-grid :is(.cron-weekly-field,.cron-monthly-field,.cron-hourly-field){flex-basis:140px}
+.cron-preview{background:var(--inset);padding:12px;border-radius:8px}
+.cron-preview input{min-width:0;flex:1 1 140px;background:transparent;font:500 13px var(--font);color:var(--text)}
+.cron-preview span,.cron-custom-field small{display:block;font-size:12px}
+#cron-human-preview,.cron-custom-field small{margin-top:6px}
+@container (min-width:540px){
+ .op-repo{grid-template-columns:minmax(0,1fr) minmax(145px,25%)}
+ .op-section .form-grid{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
+}
+@container (max-width:539px){
+ .op-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .cron-job-card{grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}
+ .cron-job-command{grid-row:2;grid-column:1/-1}
+}
+@container (max-width:360px){
+ .op-backup{grid-template-columns:minmax(0,1fr)}
+ .op-backup button{justify-self:start}
+}
+@media(max-width:480px){
+ .cron-builder-grid :is(.cron-weekly-field,.cron-monthly-field){flex-basis:100%}
+ .op-scopes{flex-direction:column}
+}

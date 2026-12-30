@@ -1,5 +1,9 @@
-<div id="dc-dashboard" data-host="{{ Metrics.Hostname }}" data-ip="{{ Metrics.PublicIPv4 }}" data-os="{{ Metrics.OperatingSystem }}" data-uptime="{{ Metrics.Uptime }}" data-cpu-size="{{ Metrics.SizeCPU }}" data-ram="{{ Metrics.SizeRAM }}" data-total="{{ Metrics.DiskTotal }}" data-free="{{ Metrics.DiskAvailable }}" data-cpu_usage="{{ formatFloat1(Metrics.CPUUsage) }}" data-memory_used="{{ formatFloat1(Metrics.MemoryUsedPct) }}" data-disk_used="{{ formatFloat1(Metrics.DiskUsedPct) }}" data-load="{{ formatFloat1(Metrics.Load1) }}" {{ if ShowServerCounts }}data-websites="{{ Metrics.WebsitesCount }}" data-apps="{{ Metrics.AppsCount }}" data-services="{{ if Metrics.ServicesUnavailable }}—{{ else }}{{ Metrics.ServicesCount }}{{ end }}" data-databases="{{ Metrics.DatabasesCount }}"{{ end }}>
-  <h1 class="page-title">Dashboard</h1>
-  <p>{{ Metrics.Hostname }} · {{ Metrics.OperatingSystem }} · {{ Metrics.Uptime }}</p>
-  <p>CPU {{ formatPct(Metrics.CPUUsage) }} · Memory {{ formatPct(Metrics.MemoryUsedPct) }} · Disk {{ formatPct(Metrics.DiskUsedPct) }}</p>
+<div id="dc-dashboard" data-host="{{ if Metrics.Hostname }}{{ Metrics.Hostname }}{{ else }}—{{ end }}" data-ip="—" data-os="{{ if Metrics.OperatingSystem }}{{ Metrics.OperatingSystem }}{{ else }}—{{ end }}" data-uptime="{{ if Metrics.Live.Uptime }}{{ Metrics.Live.Uptime }}{{ else }}—{{ end }}" data-cpu-size="—" data-ram="—" data-total="—" data-free="—" data-load="—">
+  <div class="dc home">
+    <div class="between pagehead"><div class="heading"><div class="row"><h1>Dashboard</h1></div><div class="meta"><span>{{ Metrics.OperatingSystem }}</span><span>{{ Metrics.Hostname }}</span>{{ if Metrics.Live.Uptime }}<span>Uptime {{ Metrics.Live.Uptime }}</span>{{ end }}</div></div></div>
+    <div class="dc-preview" aria-hidden="true"><div class="readings"><i></i><i></i><i></i><i></i></div><div class="boot-chart"></div></div>
+    <div class="dc-fallback-content">
+      {{ if Metrics.Live.Timestamp }}<p>CPU {{ formatPct(Metrics.Live.CPUUsage) }} · Memory {{ formatPct(Metrics.Live.MemoryUsed) }} · Disk {{ formatPct(Metrics.Live.DiskUsed) }}</p>{{ else }}<p>Live readings are unavailable. Refresh to retry.</p>{{ end }}
+    </div>
+  </div>
 </div>

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import {computed,ref,shallowRef,onMounted,onUnmounted,watch} from 'vue'
+import {computed,reactive,ref,shallowRef,onMounted,onUnmounted,watch} from 'vue'
 import {admin,config,sslNames,directory,directoryState,request,tell,describeJob,type Job,type Item} from './client'
 import ServerHealth from './ServerHealth.vue'
 
 const props=defineProps<{data:DOMStringMap}>()
-const data=props.data
+const data=reactive<DOMStringMap>({websites:'—',apps:'—',services:'—',databases:'—',...props.data})
 type Field='cpu_usage'|'memory_used'|'disk_used'|'load_1'|'load_5'|'load_15'|'network_rx_bps'|'network_tx_bps'
 type Values=Record<Field,number>
 type Sample=Values & {timestamp:number,cpu_core_usage?:number[],uptime?:string,memory_bytes?:number,memory_total?:number,disk_bytes?:number,disk_free?:number,disk_total?:number}
@@ -153,9 +153,23 @@ function refresh(){
   source.addEventListener('renew',()=>{source.close();if(id===generation)refresh()})
 }
 let life=new AbortController(),timerUI=0
+async function summary(signal:AbortSignal){
+ try{
+  const result=await request<Record<string,string|number>>('/dashboard/summary',{signal:AbortSignal.any([signal,AbortSignal.timeout(20000)])})
+  if(signal.aborted)return
+  for(const key of ['host','ip','os','uptime','cpuSize','ram','free','total','websites','apps','services','databases']){
+    data[key]=String(result[key]??'—')
+  }
+ }catch{
+  if(signal.aborted)return
+  data.ip='Unavailable'
+  data.websites=data.apps=data.services=data.databases='—'
+ }
+}
 async function overview(){
  const signal=life.signal
  lastOverview=Date.now()
+ summary(signal)
  health.value?.refresh(signal)
  if(!directory.value.length)directoryState.value='loading'
  try{
@@ -343,7 +357,7 @@ const runtimeNames:Record<string,string>={php:'PHP',go:'Go',node:'Node.js',pytho
   <span>Public IPv4 <b id="public-ipv4-text">{{data.ip}}</b><button v-if="data.ip&&data.ip!=='—'&&data.ip!=='Unavailable'" aria-label="Copy public IPv4 address" class="plain" @click="copy"><Icon name="copy"/></button></span>
   <span>Load · 1 min <b>{{current?.load_1?.toFixed(2)??data.load}}</b></span>
   <span>{{data.cpuSize}} vCPU · {{current?.memory_total?bytes(current.memory_total):data.ram}} RAM · {{current?.disk_total?bytes(current.disk_total):data.total}} disk</span>
-  <span v-if="admin">{{directoryState==='ready'?directory.length:data.websites}} websites · {{data.apps}} apps · {{data.services}} services · {{data.databases}} databases</span>
+  <span v-if="admin">{{directoryState==='ready'?directory.length:data.websites}} websites · {{data.apps}} apps · {{health?.inventoryCount??data.services}} services · {{data.databases}} databases</span>
  </section>
 </div>
 </template>

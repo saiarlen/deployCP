@@ -1,0 +1,164 @@
+<div class="manage-panel pa" data-panel="ssh">
+  <section class="surface" data-pane="SSH users" data-count="{{ len(SSHUsers) }}">
+    <div class="pa-head"><h3>SSH Users</h3>
+      <button class="btn btn-primary" type="button" data-pa-open="pa-add-ssh">Add SSH user</button>
+    </div>
+    <p class="pa-note">{{ if isset(ServerAddress) && ServerAddress }}SSH host <code>{{ ServerAddress }}</code> · {{ end }}{{ if PlatformKind != "app" }}Manage the primary login in General.{{ else }}Only enabled accounts can sign in.{{ end }}</p>
+    {{ range _, u := SSHUsers }}
+    <article class="pa-user">
+      <div class="pa-head">
+        <div class="pa-name">
+          <strong>{{ u.Username }}</strong>
+          {{ if u.ID == PrimarySSHUserID }}<span class="badge badge-neutral">Primary</span>{{ end }}
+          {{ if u.IsActive }}<span class="badge badge-ok">Active</span>{{ else }}<span class="badge badge-danger">Inactive</span>{{ end }}
+          <span class="badge badge-neutral">{{ if u.SSHEnabled }}SSH enabled{{ else }}SSH disabled{{ end }}</span>
+        </div>
+        {{ if u.ID != PrimarySSHUserID }}
+        <div data-pm-menu="SSH actions for {{ u.Username }}">
+          {{ if u.IsActive && u.SSHEnabled }}<button type="button" data-pa-open="pa-reset-ssh-{{ u.ID }}">Reset Password</button>{{ end }}
+          <form action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/site-user/{{ u.ID }}/delete" method="post" data-confirm-message="Delete SSH user {{ u.Username }}?">
+            <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+            <button class="btn btn-danger" type="submit">Delete user</button>
+          </form>
+        </div>
+        {{ end }}
+      </div>
+      <div class="pa-facts">
+        <div><span>Home directory</span><code>{{ u.HomeDirectory }}</code></div>
+        <div><span>Shell</span><code>{{ u.Shell }}</code></div>
+      </div>
+      {{ if u.IsActive && u.SSHEnabled }}
+      {{ if isset(SSHCommands) && SSHCommands[u.Username] }}
+      <div class="runtime-copy-row mt-2"><code>{{ SSHCommands[u.Username] }}</code><button type="button" class="platform-copy-action" data-copy-value="{{ SSHCommands[u.Username] }}">Copy SSH command</button></div>
+      {{ else }}<p class="pa-note">SSH command unavailable. Verify the server address and SSH port before connecting.</p>{{ end }}
+      {{ end }}
+        {{ if PlatformKind != "app" && IsAdmin && ManagedVhost && u.IsActive && u.SSHEnabled }}
+        <details data-forwarding class="mt-3 pt-3 border-t border-[var(--border)] text-xs">
+          <summary class="cursor-pointer font-semibold">TCP forwarding <span data-forward-state></span></summary>
+          <output class="block mt-3" aria-live="polite">Loading permissions…</output>
+          <form hidden class="mt-3 space-y-3" action="/websites/{{ Item.ID }}/manage/site-user/{{ u.ID }}/forwarding" method="post" data-ssh="{{ SSHCommands[u.Username] }}">
+            <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+            <input type="hidden" name="revision">
+            <label class="flex items-center gap-2 font-medium"><input type="checkbox" name="enabled"> Allow local TCP forwarding for {{ u.Username }}</label>
+            <fieldset class="space-y-2">
+              <legend class="font-medium mb-2">Allowed destinations <span data-selected aria-live="polite"></span></legend>
+            </fieldset>
+            <p class="opacity-70">Choose 1–16 services this user may reach. A shared database port reaches the whole server. Database credentials still apply.</p>
+            <p data-reconnect hidden>Changing permissions closes this login’s existing SSH sessions.</p>
+            <button type="submit" class="btn btn-primary">Save forwarding</button>
+          </form>
+        </details>
+        {{ end }}
+    </article>
+    {{ if u.ID != PrimarySSHUserID && u.IsActive && u.SSHEnabled }}
+    <dialog class="pm-dialog pm-form-dialog" aria-label="Reset Password" id="pa-reset-ssh-{{ u.ID }}">
+      <form class="pg-account" action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/site-user/{{ u.ID }}/password" method="post" data-confirm-message="Replace the password for {{ u.Username }}?{{ if PlatformKind != "app" && ManagedVhost }} This also revokes this login’s TCP forwarding permissions.{{ end }}" data-managed="{{ if ManagedRestore }}yes{{ end }}">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <h3>Reset password for {{ u.Username }}</h3>
+        <label for="ssh-password-{{ u.ID }}">Password</label>
+        <div class="pg-secret">
+          <input class="field" type="password" name="password" id="ssh-password-{{ u.ID }}" autocomplete="new-password" placeholder="Optional">
+          <button type="button" class="btn" data-reveal aria-pressed="false">Show</button>
+          <button type="button" class="btn" data-generate>Generate</button>
+        </div>
+        <p>Leave blank to generate a password on save.</p>
+        <p data-pw-error role="status"></p>
+        {{ if PlatformKind != "app" && ManagedVhost }}<p class="pm-warning">Resetting the password also revokes this login’s TCP forwarding permissions.</p>{{ end }}
+        <div class="pg-controls"><button class="btn" type="button" data-close-dialog>Cancel</button>
+          <button class="btn btn-primary" type="submit">Update Password</button></div>
+      </form>
+    </dialog>
+    {{ end }}
+    {{ else }}
+    <p class="pa-empty">No SSH users configured.</p>
+    {{ end }}
+    <dialog class="pm-dialog pm-form-dialog" aria-label="Add SSH user" id="pa-add-ssh">
+      <form class="pg-account" action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/site-user" method="post" data-managed="{{ if ManagedRestore }}yes{{ end }}">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <h3>Add SSH user</h3>
+        <label>Username<input class="field" name="username" autocomplete="username" required placeholder="siteuser"></label>
+        <label for="{{ if PlatformKind == "app" }}app-{{ end }}ssh-password">Password</label>
+        <div class="pg-secret">
+          <input class="field" type="password" name="password" id="{{ if PlatformKind == "app" }}app-{{ end }}ssh-password" autocomplete="new-password" placeholder="Optional">
+          <button type="button" class="btn" data-reveal aria-pressed="false">Show</button>
+          <button type="button" class="btn" data-generate>Generate</button>
+        </div>
+        <p>Leave blank to generate a password on save.</p>
+        <p data-pw-error role="status"></p>
+        <div class="pg-controls"><button class="btn" type="button" data-close-dialog>Cancel</button>
+          <button class="btn btn-primary" type="submit">Add SSH User</button></div>
+      </form>
+    </dialog>
+  </section>
+  <section class="surface" data-pane="FTP users" data-section="ftp" data-count="{{ len(FTPUsers) }}">
+    <div class="pa-head"><h3>FTP Users</h3>
+      <button class="btn btn-primary" type="button" data-pa-open="pa-add-ftp">Add FTP user</button>
+    </div>
+    <p class="pa-note">{{ if isset(ServerAddress) && ServerAddress }}<code>{{ ServerAddress }}</code> · {{ end }}Use explicit FTPS (FTP over TLS) on port 21. Verify the server certificate before connecting. Plain FTP is disabled on managed servers.</p>
+    {{ range _, u := FTPUsers }}
+    <article class="pa-user">
+      <div class="pa-head">
+        <div class="pa-name">
+          <strong>{{ u.Username }}</strong>
+          {{ if u.IsActive }}<span class="badge badge-ok">Active</span>{{ else }}<span class="badge badge-danger">Inactive</span>{{ end }}
+        </div>
+        <div data-pm-menu="FTP actions for {{ u.Username }}">
+          <button type="button" data-pa-open="pa-reset-ftp-{{ u.ID }}">Reset Password</button>
+          <form action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/ftp-users/{{ u.ID }}/delete" method="post" data-confirm-message="Delete FTP user {{ u.Username }}?">
+            <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+            <button class="btn btn-danger" type="submit">Delete user</button>
+          </form>
+        </div>
+      </div>
+      <div class="pa-facts">
+        <div><span>Home directory</span><code>{{ u.HomeDir }}</code></div>
+      </div>
+    </article>
+    <dialog class="pm-dialog pm-form-dialog" aria-label="Reset Password" id="pa-reset-ftp-{{ u.ID }}">
+      <form class="pg-account" action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/ftp-users/{{ u.ID }}/password" method="post" data-confirm-message="Replace the password for {{ u.Username }}?" data-managed="{{ if ManagedRestore }}yes{{ end }}" data-ftp>
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <h3>Reset password for {{ u.Username }}</h3>
+        <label for="ftp-password-{{ u.ID }}">Password</label>
+        <div class="pg-secret">
+          <input class="field" type="password" name="password" id="ftp-password-{{ u.ID }}" autocomplete="new-password" placeholder="Optional">
+          <button type="button" class="btn" data-reveal aria-pressed="false">Show</button>
+          <button type="button" class="btn" data-generate>Generate</button>
+        </div>
+        <p>Leave blank to generate a password on save.</p>
+        <p data-pw-error role="status"></p>
+        <div class="pg-controls"><button class="btn" type="button" data-close-dialog>Cancel</button>
+          <button class="btn btn-primary" type="submit">Update Password</button></div>
+      </form>
+    </dialog>
+    {{ else }}
+    <p class="pa-empty">No FTP users configured.</p>
+    {{ end }}
+    <dialog class="pm-dialog pm-form-dialog" aria-label="Add FTP user" id="pa-add-ftp">
+      <form class="pg-account" action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/ftp-users" method="post" data-managed="{{ if ManagedRestore }}yes{{ end }}" data-ftp>
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <h3>Add FTP user</h3>
+        <label>Username<input class="field" name="username" autocomplete="username" required placeholder="ftpuser"></label>
+        <label for="{{ if PlatformKind == "app" }}app-{{ end }}ftp-password">Password</label>
+        <div class="pg-secret">
+          <input class="field" type="password" name="password" id="{{ if PlatformKind == "app" }}app-{{ end }}ftp-password" autocomplete="new-password" placeholder="Optional">
+          <button type="button" class="btn" data-reveal aria-pressed="false">Show</button>
+          <button type="button" class="btn" data-generate>Generate</button>
+        </div>
+        <p>Leave blank to generate a password on save.</p>
+        <p data-pw-error role="status"></p>
+        {{ if PlatformKind == "app" }}
+        <label>Home directory<input class="field" name="home_dir" value="{{ DefaultHomeDir }}" {{ if ManagedRestore }}readonly{{ end }}></label>
+        <p>The account is limited to this folder. Defaults to the application working directory.</p>
+        {{ else }}
+        <label class="block text-sm font-medium">Home Directory
+          <input class="field mt-2 font-mono text-xs" name="home_dir" {{ if ManagedRestore }}readonly value="{{ RootPathBase }}"{{ else }}value="{{ DefaultHomeDir }}" placeholder="/home/site/htdocs"{{ end }}>
+          <span class="text-xs opacity-50 mt-1">This folder is the base for the account.</span>
+        </label>
+        {{ if ManagedRestore }}<label class="block text-sm font-medium">Existing subfolder (optional)<input class="field mt-2 font-mono text-xs" name="ftp_subdir" maxlength="255" placeholder="uploads/images"><span class="text-xs opacity-60">Relative to htdocs. Leave empty for the entire folder.</span></label><p data-ftp-preview role="status"></p>{{ end }}
+        {{ end }}
+        <div class="pg-controls"><button class="btn" type="button" data-close-dialog>Cancel</button>
+          <button class="btn btn-primary" type="submit">Add FTPS User</button></div>
+      </form>
+    </dialog>
+  </section>
+</div>

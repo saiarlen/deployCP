@@ -290,7 +290,7 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 			return c.Status(code).Render("partials_error", fiber.Map{
 				"Error": msg, "Notice": notice,
 				"StatusCode":   code,
-				"AssetVersion": fmt.Sprintf("%d", time.Now().Unix()),
+				"AssetVersion": handlers.AssetVersion(),
 			})
 		},
 	})
@@ -317,23 +317,12 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 		return c.Next()
 	})
 	app.Use(func(c *fiber.Ctx) error {
-		path := c.Path()
-		if strings.HasPrefix(path, "/assets/") {
-			c.Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-			c.Set("Pragma", "no-cache")
-			c.Set("Expires", "0")
-		} else if c.Method() == fiber.MethodGet {
-			c.Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-			c.Set("Pragma", "no-cache")
-			c.Set("Expires", "0")
-		}
+		c.Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+		c.Set("Pragma", "no-cache")
+		c.Set("Expires", "0")
 		return c.Next()
 	})
-	app.Static("/assets", "./frontend/assets", fiber.Static{
-		Browse:        false,
-		MaxAge:        0,
-		CacheDuration: 0,
-	})
+	app.Static("/assets", "./frontend/assets", fiber.Static{ModifyResponse: handlers.CachePanelAsset})
 
 	app.Use(middleware.InjectAuthUser(sessionManager, repos.Users, repos.UserPlatformAccess))
 	app.Use(middleware.InjectTheme(sessionManager, repos.Settings, repos.UserPrefs))
@@ -862,6 +851,7 @@ func (a *Application) registerRoutes() {
 	secured.Post(dockerDB, dbGate, a.WebsiteHandler.DockerDatabase)
 	secured.Get("/dashboard/health", adminOnly, a.DashboardHandler.Health)
 	secured.Get("/dashboard/platforms", a.DashboardHandler.Platforms)
+	secured.Get("/dashboard/summary", a.DashboardHandler.Summary)
 	secured.Get("/dashboard/live", a.DashboardHandler.Live)
 	secured.Get("/dashboard/stream", a.DashboardHandler.Stream)
 	secured.Get("/platforms/directory", a.AppHandler.Directory)

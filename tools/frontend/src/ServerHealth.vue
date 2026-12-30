@@ -2,7 +2,7 @@
 import {ref,computed} from 'vue'
 import {directory,directoryState,request,sslIssues,sslNames} from './client'
 type Unit={name:string,state:string}
-type Snapshot={checked:number,services:Unit[]|null,firewall:string,docker?:string,backup:string,backup_at?:number,backup_site?:number}
+type Snapshot={checked:number,inventory_count?:number,services:Unit[]|null,firewall:string,docker?:string,backup:string,backup_at?:number,backup_site?:number}
 const info=ref<Snapshot>(),error=ref(false),expanded=ref(false)
 let receivedAt=0
 async function refresh(signal:AbortSignal){
@@ -13,7 +13,7 @@ async function refresh(signal:AbortSignal){
   if(!signal.aborted){receivedAt=Date.now();info.value=data;error.value=false}
  }catch{if(!signal.aborted){info.value=undefined;error.value=true}}
 }
-defineExpose({refresh})
+defineExpose({refresh,inventoryCount:computed(()=>info.value?.inventory_count)})
 const names:Record<string,string>={nginx:'Nginx',mariadb:'MariaDB',postgresql:'PostgreSQL','redis-server':'Redis',fail2ban:'Fail2ban',varnish:'Varnish',proftpd:'ProFTPD'}
 const services='/settings?tab=services'
 function serviceIcon(name:string){

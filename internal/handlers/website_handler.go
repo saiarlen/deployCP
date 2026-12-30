@@ -32,6 +32,19 @@ import (
 
 var sshHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
 
+func accountSSHCommands(ctx context.Context, separated bool, address string, users []models.SiteUser) map[string]string {
+	commands := make(map[string]string, len(users))
+	if len(users) > 0 {
+		prefix := sshCommandPrefix(ctx, separated)
+		for _, u := range users {
+			if u.IsActive && u.SSHEnabled {
+				commands[u.Username] = siteSSHCommand(prefix, u.Username, address)
+			}
+		}
+	}
+	return commands
+}
+
 func siteSSHCommand(prefix, username, address string) string {
 	username = strings.TrimSpace(username)
 	if prefix == "" || validators.ValidateUsername(username) != nil || (net.ParseIP(address) == nil && !sshHost.MatchString(address)) {
@@ -211,7 +224,7 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 	if err != nil {
 		return c.Status(404).SendString("website not found")
 	}
-	dbItems, _ := h.databases.List()
+	dbItems, _ := h.databases.ForWebsite(id)
 	sslItems, _ := h.sslRepo.List()
 
 	// Vhost config content
@@ -267,7 +280,7 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 	nodeVersions := h.runtimeVersions("node")
 
 	scopedDB := websiteDBItems(item, dbItems)
-	redisItems, _ := h.databaseService.ListRedis()
+	redisItems, _ := h.databaseService.RedisForWebsite(id)
 	scopedRedis := websiteRedisItems(item, redisItems)
 
 	phpCfg := services.ParsePhpSettings(item.PhpSettings)
@@ -297,18 +310,9 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 	scopedSSL := websiteSSLItems(item, sslItems)
 	serverAddress := displayServerAddress(h.base.Config, c.Hostname())
 	sshCommand := ""
-	sshCommands := map[string]string{}
-	if len(sshUsers) > 0 {
-		prefix := sshCommandPrefix(c.Context(), h.base.Config.App.Separated)
-		for _, u := range sshUsers {
-			sshCommands[u.Username] = ""
-			if u.IsActive && u.SSHEnabled {
-				sshCommands[u.Username] = siteSSHCommand(prefix, u.Username, serverAddress)
-			}
-		}
-		if item.SiteUser != nil {
-			sshCommand = sshCommands[item.SiteUser.Username]
-		}
+	sshCommands := accountSSHCommands(c.Context(), h.base.Config.App.Separated, serverAddress, sshUsers)
+	if item.SiteUser != nil {
+		sshCommand = sshCommands[item.SiteUser.Username]
 	}
 	runtimeSetupRuntime := lockedWebsiteRuntime(item)
 	opsView := services.PlatformOpsView{}
@@ -387,9 +391,34 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		}
 	}
 	publicRoot, suffix := item.RootPath, rootPathSuffix(item.RootPath)
+	cacheOn := h.base.Config.App.Separated && varnishCfg != nil && varnishCfg.Enabled
+	// Surface known blockers from the loaded records. Retirement still checks
+	// dependencies in its transaction and verifies the host before deletion.
+	var blockers []struct{ Label, Tab string }
+	ownerUnavailable := false
 	if h.base.Config.App.Separated {
 		suffix = item.PublicSubpath
 		publicRoot = filepath.Join(item.RootPath, suffix)
+		owner := item.SiteUser
+		ownerUnavailable = owner == nil || !owner.IsActive || owner.UID == nil || owner.GID == nil
+		block := func(when bool, label, tab string) {
+			if when {
+				blockers = append(blockers, struct{ Label, Tab string }{label, tab})
+			}
+		}
+		block(ownerUnavailable, "Review site owner", "ssh")
+		block(cacheOn, "Disable Varnish", "varnish")
+		block(slices.ContainsFunc(dbItems, func(db models.DatabaseConnection) bool {
+			return db.WebsiteID != nil && *db.WebsiteID == id
+		}), "Remove databases", "databases")
+		block(slices.ContainsFunc(redisItems, func(db models.RedisConnection) bool {
+			return db.WebsiteID != nil && *db.WebsiteID == id
+		}), "Remove Redis connections", "databases")
+		block(len(cronJobs) > 0, "Remove cron jobs", "cron-jobs")
+		block(len(ftpUsers) > 0, "Remove FTP users", "ftp")
+		block(slices.ContainsFunc(sshUsers, func(u models.SiteUser) bool {
+			return u.ID != primarySSHUserID
+		}), "Remove extra SSH accounts", "ssh")
 	}
 	return h.base.Render(c, "platforms_show", fiber.Map{
 		"Title":         item.Name,
@@ -425,7 +454,9 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		"VhostContent":  vhostContent,
 		"CronJobs":      cronJobs,
 		"CacheStatus":   cacheStatus, "CacheReady": cacheReady,
-		"CacheOn":              h.base.Config.App.Separated && varnishCfg != nil && varnishCfg.Enabled,
+		"CacheOn":              cacheOn,
+		"OwnerUnavailable":     ownerUnavailable,
+		"DeletionBlocks":       blockers,
 		"CacheBlocked":         h.base.Config.App.Separated && (!cacheReady || !item.Enabled || len(ipBlocks)+len(botBlocks) > 0 || basicAuth != nil && basicAuth.Enabled),
 		"VarnishCfg":           varnishCfg,
 		"IPBlocks":             ipBlocks,
@@ -446,6 +477,7 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		"SSHUsers":             sshUsers,
 		"PrimarySSHUserID":     primarySSHUserID,
 		"RuntimeSetupRuntime":  runtimeSetupRuntime,
+		"PlatformVersions":     map[string][]string{"go": goVersions, "node": nodeVersions, "python": pythonVersions}[runtimeSetupRuntime],
 		"RuntimeSetupLabel":    runtimeDisplayLabel(runtimeSetupRuntime),
 		"PlatformVersionLabel": strings.TrimPrefix(item.ShellRuntimeVersion, runtimeSetupRuntime),
 		"RuntimeSetupLocked":   runtimeSetupRuntime != "",
@@ -466,11 +498,15 @@ func (h *WebsiteHandler) Update(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(404).SendString("website not found")
 	}
+	destination := platformURL("website", id)
+	if submittedField(c, "maintenance_bypass_ips") || submittedField(c, "maintenance_message") {
+		destination = platformURLWithTab("website", id, "security")
+	}
 	if h.base.Config.App.Separated {
 		root := strings.TrimSpace(c.FormValue("root_path"))
 		if root != "" && root != current.RootPath || current.ManagedDomain() == "" {
 			h.base.Sessions.SetFlash(c, "Keep the managed document root and domain")
-			return c.Redirect(platformURL("website", id))
+			return c.Redirect(destination)
 		}
 		for _, key := range []string{"domains", "application_domain", "primary_domain"} {
 			domains := utils.SplitLinesComma(c.FormValue(key))
@@ -484,28 +520,28 @@ func (h *WebsiteHandler) Update(c *fiber.Ctx) error {
 			}
 			if len(domains) > 1 || len(domains) == 1 && !strings.EqualFold(domains[0], current.ManagedDomain()) {
 				h.base.Sessions.SetFlash(c, "Keep the managed domain")
-				return c.Redirect(platformURL("website", id))
+				return c.Redirect(destination)
 			}
 		}
 	}
 	form, err := h.payload(c, current)
 	if err != nil {
 		h.base.Sessions.Failure(c, err)
-		return c.Redirect(platformURL("website", id))
+		return c.Redirect(destination)
 	}
 	if authUserRole(c) != "admin" {
 		form.Website.CustomDirectives = current.CustomDirectives
 	}
 	if err := h.validatePHPFPMSelection(&form.Website); err != nil {
 		h.base.Sessions.Failure(c, err)
-		return c.Redirect(platformURL("website", id))
+		return c.Redirect(destination)
 	}
 	if err := h.service.Update(c.Context(), id, form.Website, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.Failure(c, err)
-		return c.Redirect(platformURL("website", id))
+		return c.Redirect(destination)
 	}
 	h.base.Sessions.Success(c, "Platform updated")
-	return c.Redirect(platformURL("website", id))
+	return c.Redirect(destination)
 }
 
 func (h *WebsiteHandler) Delete(c *fiber.Ctx) error {
@@ -1024,7 +1060,7 @@ func (h *WebsiteHandler) ManageAlias(c *fiber.Ctx) error {
 	} else {
 		h.base.Sessions.Success(c, msg)
 	}
-	return c.Redirect(platformURLWithTab(kind, id, "domains"))
+	return c.Redirect(platformURLWithTab(kind, id, "ssl"))
 }
 
 func (h *WebsiteHandler) ManageAddDomain(c *fiber.Ctx) error {
@@ -1039,7 +1075,7 @@ func (h *WebsiteHandler) ManageAddDomain(c *fiber.Ctx) error {
 	newDomain := strings.TrimSpace(strings.ToLower(c.FormValue("domain")))
 	if newDomain == "" {
 		h.base.Sessions.SetFlash(c, "domain is required")
-		return c.Redirect(platformURLWithTab("website", id, "domains"))
+		return c.Redirect(platformURLWithTab("website", id, "ssl"))
 	}
 	domains := domainsFromWebsite(site.Domains)
 	domains = append(domains, newDomain)
@@ -1062,7 +1098,7 @@ func (h *WebsiteHandler) ManageAddDomain(c *fiber.Ctx) error {
 	} else {
 		h.base.Sessions.Success(c, "Domain added")
 	}
-	return c.Redirect(platformURLWithTab("website", id, "domains"))
+	return c.Redirect(platformURLWithTab("website", id, "ssl"))
 }
 
 func (h *WebsiteHandler) ManageSSLLetsEncrypt(c *fiber.Ctx) error {
@@ -1248,7 +1284,7 @@ func (h *WebsiteHandler) ManageUpdateDatabasePassword(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
-	site, _, err := h.websiteDatabaseItem(id, dbid)
+	site, connection, err := h.websiteDatabaseItem(id, dbid)
 	if err != nil {
 		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("website", id, "databases"))
@@ -1257,7 +1293,11 @@ func (h *WebsiteHandler) ManageUpdateDatabasePassword(c *fiber.Ctx) error {
 	if err := h.databaseService.UpdateDatabasePassword(dbid, password, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.Success(c, "Database password updated")
+		message := "Database password updated"
+		if !services.LocalDatabaseHost(connection.Host) {
+			message = "Saved connection password updated. The external database is unchanged."
+		}
+		h.base.Sessions.Success(c, message)
 	}
 	return c.Redirect(platformURLWithTab("website", site.ID, "databases"))
 }
@@ -1653,13 +1693,17 @@ func (h *WebsiteHandler) ManageUpdateVarnish(c *fiber.Ctx) error {
 		}
 		return c.Redirect(platformURLWithTab("website", id, "varnish"))
 	}
+	// A purge from a stale managed tab must never replace legacy settings.
+	if c.FormValue("cache_action") != "" {
+		return fiber.ErrBadRequest
+	}
 	if err := h.varnish.Upsert(item); err != nil {
 		h.base.Sessions.Failure(c, err)
+	} else if h.varnishService == nil || h.varnishService.ApplyWebsiteConfig(c.Context(), site, item, currentUserID(c), c.IP()) != nil {
+		h.base.Sessions.Warning(c, "Settings saved, but Varnish could not apply them. Check the service and configuration before retrying.")
+	} else if err := h.service.RefreshConfig(c.Context(), id); err != nil {
+		h.base.Sessions.Warning(c, "Varnish settings saved, but the website configuration could not be refreshed. Check the active Nginx configuration.")
 	} else {
-		if h.varnishService != nil {
-			_ = h.varnishService.ApplyWebsiteConfig(c.Context(), site, item, currentUserID(c), c.IP())
-		}
-		_ = h.service.RefreshConfig(c.Context(), id)
 		h.base.Sessions.Success(c, "Varnish config saved")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "varnish"))
@@ -1997,19 +2041,29 @@ func (h *WebsiteHandler) ManageSaveVhost(c *fiber.Ctx) error {
 		}
 		return c.Redirect(platformURLWithTab("website", id, "vhost"))
 	}
+	if !submittedField(c, "vhost_content") {
+		return fiber.ErrBadRequest
+	}
 	content := c.FormValue("vhost_content")
 	nginxCfg, err := h.nginxSites.FindByWebsite(id)
 	if err != nil || nginxCfg.ConfigPath == "" {
 		h.base.Sessions.SetFlash(c, "No nginx config found for this website")
 		return c.Redirect(platformURLWithTab("website", id, "vhost"))
 	}
-	previous, _ := os.ReadFile(nginxCfg.ConfigPath)
+	previous, err := os.ReadFile(nginxCfg.ConfigPath)
+	if err != nil {
+		h.base.Sessions.Warning(c, "Could not read the existing Nginx configuration. Check the file and permissions before retrying. No changes were made.")
+		return c.Redirect(platformURLWithTab("website", id, "vhost"))
+	}
 	if err := utils.WriteFileAtomic(nginxCfg.ConfigPath, []byte(content), 0o644); err != nil {
 		h.base.Sessions.SetFlash(c, "Failed to save: "+err.Error())
 	} else {
 		if h.platform != nil && h.base.Config.Features.EnableNginxManage {
 			if err := h.platform.Nginx().Validate(c.Context(), h.base.Config.Paths.NginxBinary); err != nil {
-				_ = utils.WriteFileAtomic(nginxCfg.ConfigPath, previous, 0o644)
+				if restoreErr := utils.WriteFileAtomic(nginxCfg.ConfigPath, previous, 0o644); restoreErr != nil {
+					h.base.Sessions.Warning(c, "Nginx validation failed and the previous configuration could not be restored. Repair the configuration before reloading Nginx.")
+					return c.Redirect(platformURLWithTab("website", id, "vhost"))
+				}
 				h.base.Sessions.SetFlash(c, "Invalid nginx config. Changes were not saved: "+err.Error())
 				return c.Redirect(platformURLWithTab("website", id, "vhost"))
 			}
@@ -2254,7 +2308,7 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 	domains := utils.SplitLinesComma(c.FormValue("domains"))
 	if existing != nil {
 		domains = domainsFromWebsite(existing.Domains)
-		if h.base.Config.App.Separated && !submittedField(c, "type") {
+		if !submittedField(c, "type") {
 			siteType = existing.Type
 		}
 	}
@@ -2272,7 +2326,7 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 	}
 
 	name := strings.TrimSpace(c.FormValue("name"))
-	if existing != nil && h.base.Config.App.Separated && !submittedField(c, "name") {
+	if existing != nil && !submittedField(c, "name") {
 		name = existing.Name
 	}
 	if name == "" && len(domains) > 0 {
@@ -2298,13 +2352,15 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 			value := strings.TrimSpace(c.FormValue("root_subpath"))
 			publicSubpath = &value
 		}
-	} else if existing != nil {
+	} else if existing != nil && submittedField(c, "root_subpath") {
 		if submittedSuffix, ok, suffixErr := websiteRootSubpathValue(c.FormValue("root_subpath")); ok {
 			if suffixErr != nil {
 				return websiteFormInput{}, suffixErr
 			}
 			root = buildWebsiteRootFromSubpath(platformHomeFromRoot(existing.RootPath), submittedSuffix)
 		}
+	} else if existing != nil {
+		root = existing.RootPath
 	}
 	if root == "" {
 		folder := name
@@ -2328,18 +2384,25 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 
 	phpVersion := strings.TrimSpace(c.FormValue("php_version"))
 	proxyTarget := strings.TrimSpace(c.FormValue("proxy_target"))
+	directives := c.FormValue("custom_directives")
 	shellRuntime := strings.TrimSpace(c.FormValue("shell_runtime"))
 	shellRuntimeVersion := strings.TrimSpace(c.FormValue("shell_runtime_version"))
 	if existing != nil {
 		shellRuntime = existing.ShellRuntime
 		shellRuntimeVersion = existing.ShellRuntimeVersion
-		if h.base.Config.App.Separated {
-			if !submittedField(c, "php_version") {
-				phpVersion = existing.PHPVersion
-			}
-			if !submittedField(c, "proxy_target") {
-				proxyTarget = existing.ProxyTarget
-			}
+		// General posts the served folder only. Omission is not a request
+		// to clear settings maintained by other sections.
+		if !submittedField(c, "php_version") {
+			phpVersion = existing.PHPVersion
+		}
+		if !submittedField(c, "proxy_target") {
+			proxyTarget = existing.ProxyTarget
+		}
+		if !submittedField(c, "custom_directives") {
+			directives = existing.CustomDirectives
+		}
+		if !submittedField(c, "site_user_id") {
+			siteUserID = existing.SiteUserID
 		}
 	}
 	if siteType != "php" {
@@ -2369,7 +2432,7 @@ func (h *WebsiteHandler) payload(c *fiber.Ctx, existing *models.Website) (websit
 			PHPVersion:           phpVersion,
 			ProxyTarget:          proxyTarget,
 			Domains:              domains,
-			CustomDirectives:     c.FormValue("custom_directives"),
+			CustomDirectives:     directives,
 			MaintenanceBypassIPs: bypass,
 			MaintenanceMessage:   message,
 			SiteUserID:           siteUserID,

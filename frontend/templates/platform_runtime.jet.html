@@ -1,0 +1,24 @@
+{{ if PlatformKind == "app" || Item.Type == "php" || RuntimeSetupLocked || ProxySite }}
+<div class="manage-panel" data-panel="runtime">
+ <div class="platform-settings-stack pm-runtime">
+  {{ if PlatformKind == "app" }}
+    {{ rt := Status.App }}
+    {{ rs := Status }}
+    {{ rh := RuntimeHealth }}
+    {{ include "platform_runtime_service" }}
+  {{ else if Item.Type == "php" }}
+    {{ include "platform_runtime_php" }}
+  {{ else if ProxySite && isset(LinkedApp) && LinkedApp != nil }}
+    {{ rt := LinkedApp }}
+    {{ rs := LinkedAppStatus }}
+    {{ rh := LinkedRuntimeHealth }}
+    {{ include "platform_runtime_service" }}
+  {{ else }}
+    {{ if RuntimeSetupLocked && RuntimeSetupRuntime != "binary" }}
+      <section class="surface">{{ include "platform_runtime_version" }}</section>
+    {{ end }}
+    {{ if ProxySite }}{{ include "platform_runtime_setup" }}{{ end }}
+  {{ end }}
+ </div>
+</div>
+{{ end }}

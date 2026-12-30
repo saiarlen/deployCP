@@ -252,3 +252,40 @@ func TestLatestCertificateFailure(t *testing.T) {
 		t.Fatal("stale failure displayed after renewal")
 	}
 }
+
+func TestSettingsPlatformsLoadsOnlyRuntimeSelection(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "choices.sqlite")), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	if err = db.AutoMigrate(&models.Website{}, &models.WebsiteDomain{}, &models.AppEnvVar{}); err != nil {
+		t.Fatal(err)
+	}
+	site := models.Website{Name: "example", Type: "proxy", AppRuntime: "node", RootPath: "/site", Domains: []models.WebsiteDomain{{Domain: "example.test", Primary: true}}}
+	if err = db.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	apps := &GoAppRepository{db: db, secret: "isolated-settings-test"}
+	if err = apps.replaceEnvironment(db, site.ID, map[string]string{"RUNTIME_VERSION": "node22", "OTHER": "unused"}); err != nil {
+		t.Fatal(err)
+	}
+	// An unrelated unreadable environment value cannot hide user assignments.
+	if err = db.Model(&models.AppEnvVar{}).Where("key = ?", "OTHER").Update("value", "unreadable").Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, versions := range []bool{false, true} {
+		rows, err := apps.SettingsPlatforms(versions)
+		if err != nil || len(rows) != 1 || rows[0].ID != site.ID || rows[0].ManagedDomain() != "example.test" || rows[0].AppRuntime != "node" || rows[0].RootPath != "" {
+			t.Fatalf("platform picker: %v", err)
+		}
+		env := rows[0].EnvVars
+		if (!versions && len(env) != 0) || (versions && (len(env) != 1 || env[0].Key != "RUNTIME_VERSION" || env[0].Value != "node22")) {
+			t.Fatal("incorrect runtime projection")
+		}
+	}
+}

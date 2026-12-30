@@ -1,0 +1,59 @@
+/* General uses the platform surface, field and action styles. */
+.pm-general{container-type:inline-size}
+.pm-general .surface,.pg-account{font:400 13px/1.5 var(--font);color:var(--text)}
+.pg-heading,.pg-actions,.pg-controls,.pg-secret,.pg-list dd,.pg-blockers ul{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pg-heading,.pg-actions{justify-content:space-between;gap:10px 18px}
+.pg-heading{margin-bottom:12px}
+.pm-general .pm-link{display:inline-flex;gap:6px;align-items:center}
+.pm-general .lucide{width:15px;height:15px;flex:none}
+.pg-list{margin:0}
+.pg-list>div{display:grid;grid-template-columns:136px minmax(0,1fr);align-items:center;padding:9px 0;min-height:43px;gap:6px}
+.pg-list>div+div,#pg-directory,.pg-list+.pg-actions{border-top:1px solid var(--rule)}
+.pg-list dd{margin:0;min-width:0}
+.pg-list dd>:first-child,.pg-actions p{min-width:0;overflow-wrap:anywhere}
+.pg-list .pm-link,.pg-state{margin-left:auto}
+.pg-list .pm-link+.pm-link{margin-left:6px}
+.pm-general code,.pg-path,#pg-preview{font:400 12.5px/1.55 var(--font)}
+.pm-general code{background:none;padding:0;color:var(--text);border:none;white-space:normal}
+.pg-list .platform-copy-action{display:grid;place-items:center;border:0;border-radius:6px;width:29px;height:29px;min-width:0;padding:0;background:none;color:var(--muted)}
+.pg-list .platform-copy-action:is(:hover,:focus-visible,.is-copied){color:var(--accent);background:var(--faint)}
+.pm-general p,.pg-account p,.pg-list dt,.pg-path span{color:var(--muted)}
+.pg-list+p,#pg-help,#pg-preview:not(:empty),.pg-account p{margin-top:7px}
+#pg-directory,.pg-list+.pg-actions{padding-top:14px}
+#pg-directory label,.pg-account label{font-weight:550;display:block;margin-bottom:6px}
+.pg-path{flex:1;min-width:140px;display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:0 11px}
+.pg-path:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--faint)}
+.pg-path:has(input:read-only){background:var(--inset)}
+.pg-path:has([aria-invalid=true]){border-color:var(--rose)}
+#pg-subfolder{min-height:36px;width:0;flex:1;color:var(--text);padding:0;background:none;border:0;outline:none;font:inherit;box-shadow:none}
+#pg-preview{color:var(--text);overflow-wrap:anywhere}
+#pg-preview.pg-error,#pg-password-error{color:var(--rose);font:inherit}
+.pm-general .pm-warning,.pg-account .pm-warning{margin-top:12px;color:var(--text);border-left:3px solid var(--orange);background:color-mix(in srgb,var(--orange) 8%,var(--surface))}
+.pg-state{padding:3px 8px;border-radius:6px;background:var(--inset);font-size:12px;color:var(--sub)}
+.pg-active{background:var(--faint);color:var(--accent)}
+.pg-actions p{flex:1 1 250px}
+.pg-account h3{font:600 17px/1.4 var(--font);overflow-wrap:anywhere}
+.pg-account label .field{margin:6px 0 10px;width:100%}
+.pg-secret input{min-width:150px;flex:1}
+.pg-account .pg-controls{margin-top:22px;justify-content:flex-end}
+@media(max-width:520px){
+ .pg-secret input{flex-basis:100%}
+ .pg-secret button{flex:1}
+}
+.pm-general .surface.pm-danger{border-color:color-mix(in srgb,var(--rose) 30%,var(--line))}
+.pg-blockers{padding-bottom:14px;border-bottom:1px solid var(--rule);margin-bottom:14px}
+.pg-blockers ul{gap:6px 16px;margin-top:8px;list-style:none;padding:0}
+.pg-blockers .pm-link{font-size:12px}
+.pg-blockers .lucide{width:13px}
+.pm-general .btn-danger{color:var(--rose);border-color:color-mix(in srgb,var(--rose) 30%,var(--line))}
+.pm-general .btn-danger:hover:enabled{background:color-mix(in srgb,var(--rose) 8%,var(--surface))}
+@container(max-width:550px){
+ .pg-list>div{grid-template-columns:minmax(0,1fr);gap:3px}
+ .pg-list dt{font-size:12px}
+ .pg-list dd code{max-width:calc(100% - 38px)}
+ .pg-path{flex-basis:100%}
+ .pg-controls{justify-content:flex-end}
+ .pg-heading{gap:6px 12px}
+ .pg-heading .pm-link{font-size:12px}
+ .pg-actions{align-items:start}
+}

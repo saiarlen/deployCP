@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ if Approval }}Confirm identity{{ else }}Two-factor authentication{{ end }} · DeployCP</title>
-  <link rel="stylesheet" href="/assets/css/app.css">
+  <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
+  <link rel="stylesheet" href="/assets/vendor/auth.css?v={{ AssetVersion }}">
   <style>
-    body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,sans-serif}
-    /* No web fonts or scripts on credential and recovery pages. */
-    body.factor{--font:system-ui,sans-serif;--bg:#0e0f11;--surface:#16171a;--inset:#121316;--line:#2a2c31;--muted:#9a9ea8;--on:#101618;--mint:#57dfb0;--purple:#ad93ff;--blue:#67b2ff;--orange:#ffb366;--rose:#ff91aa;--accent:var(--mint);--primary:var(--accent)}
+    body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 var(--font)}
+    /* Local stylesheet only. Credential and recovery pages stay script-free. */
+    body.factor{--bg:#0e0f11;--surface:#16171a;--inset:#121316;--line:#2a2c31;--muted:#9a9ea8;--on:#101618;--mint:#57dfb0;--purple:#ad93ff;--blue:#67b2ff;--orange:#ffb366;--rose:#ff91aa;--accent:var(--mint);--primary:var(--accent)}
     body[data-accent=blue]{--accent:var(--blue)}
     body[data-accent=violet]{--accent:var(--purple)}
     body[data-accent=rose]{--accent:var(--rose)}

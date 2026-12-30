@@ -1,4 +1,9 @@
 <div id="dc-docker" data-items="{{ DockerJSON }}" data-managed="{{ if Managed }}true{{ else }}false{{ end }}">
-  <h1 class="page-title">Docker</h1>
-  {{ range _, item := Items }}<p><a href="{{ item.Link }}#docker">{{ item.Name }}</a></p>{{ end }}
+  <div class="dc pl">
+    <div class="between pagehead"><h1>Docker</h1></div>
+    <div class="dc-preview" aria-hidden="true"><div class="boot-summary"></div><div class="boot-list"></div></div>
+    <div class="dc-fallback-content">
+      {{ range _, item := Items }}<p><a href="{{ item.Link }}#docker">{{ item.Name }}</a></p>{{ end }}
+    </div>
+  </div>
 </div>

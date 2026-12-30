@@ -148,11 +148,14 @@ func (m *serviceManager) Status(ctx context.Context, name string) (platform.Serv
 		return parseServiceStatus(name, data), err
 	}
 	res, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"is-active", name}, Timeout: 5 * time.Second})
-	if err != nil {
+	active := strings.TrimSpace(res.Stdout)
+	// is-active returns a nonzero exit status for stopped and failed units.
+	if err != nil && active != "inactive" && active != "failed" && active != "activating" && active != "deactivating" {
 		return platform.ServiceStatus{Name: name, Active: false, RawOutput: strings.TrimSpace(res.Stdout + res.Stderr)}, nil
 	}
 	enRes, _ := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"is-enabled", name}, Timeout: 5 * time.Second})
-	status := platform.ServiceStatus{Name: name, Active: strings.TrimSpace(res.Stdout) == "active", Enabled: strings.TrimSpace(enRes.Stdout) == "enabled", RawOutput: strings.TrimSpace(res.Stdout)}
+	boot := strings.TrimSpace(enRes.Stdout)
+	status := platform.ServiceStatus{Name: name, Active: active == "active", ActiveState: active, Enabled: boot == "enabled", UnitFileState: boot, RawOutput: active}
 	if status.Active {
 		status.SubState = "running"
 	}

@@ -1,0 +1,144 @@
+<div class="manage-panel pa" data-panel="ssl">
+  {{ if isset(CacheOn) && CacheOn && IsAdmin }}<p class="pm-warning"><a href="#varnish">Disable the Varnish policy</a> before adding or removing aliases.</p>{{ end }}
+  {{ include "platform_aliases" }}
+  <section class="surface">
+    <div class="pa-head">
+      <h3>Certificates</h3>
+      <div data-pm-menu="Manage certificates" data-menu-text="Manage">
+        <button type="button" data-pa-open="pa-letsencrypt">Let's Encrypt</button>
+        <button type="button" data-pa-open="pa-import">Import certificate</button>
+        <button type="button" data-pa-open="pa-self-signed">Self-signed certificate</button>
+      </div>
+    </div>
+    {{ if PlatformKind != "app" }}
+    {{ if ManagedVhost && RenewFailed }}<p class="pm-warning">Automatic renewal failed {{ formatTimePtr(RenewFailed) }}. Next retry expected around {{ formatTimePtr(RenewRetry) }}. Check DNS and port 80 for every domain.</p>{{ end }}
+    {{ if ManagedVhost && len(CertificateCoverage)>0 }}<p class="pa-note" data-coverage-note></p>{{ end }}
+    {{ range _, cert := SSLItems }}
+    {{ aliasRecord := ManagedVhost && !sameDomain(cert.Domain, PrimaryDomain) }}
+    <article class="pa-cert">
+      <div class="pa-head">
+        <div class="pa-name"><strong>{{ if cert.Issuer }}{{ cert.Issuer }}{{ else }}Unknown issuer{{ end }}</strong>
+          <span class="badge {{ if cert.Status == "active" }}badge-ok{{ else }}badge-warn{{ end }}">{{ if cert.Status == "active" }}Active record{{ else }}{{ cert.Status }}{{ end }}</span>
+        </div>
+        <div class="pa-actions">
+          {{ if cert.Status == "active" && (!ManagedVhost || cert.Issuer == "Let's Encrypt") }}
+          <form action="/websites/{{ Item.ID }}/manage/ssl/{{ cert.ID }}/renew" method="post">
+            <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+            <button class="btn" type="submit" {{ if aliasRecord }}disabled{{ end }}>Renew</button>
+          </form>
+          {{ end }}
+          <form action="/websites/{{ Item.ID }}/manage/ssl/{{ cert.ID }}/delete" method="post" data-confirm-message="Delete the certificate for {{ cert.Domain }}?">
+            <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+            <button class="btn btn-danger" type="submit" {{ if aliasRecord }}disabled{{ end }}>Delete</button>
+          </form>
+        </div>
+      </div>
+      <div class="pa-facts">
+        <div><span>Domain</span><code>{{ cert.Domain }}</code></div>
+        <div><span>Expires</span>{{ if cert.NotAfter }}<time datetime="{{ cert.NotAfter.Format("2006-01-02") }}" data-expiry="{{ cert.NotAfter.Unix }}">{{ cert.NotAfter.Format("Jan 2, 2006") }}</time>{{ else }}Unknown{{ end }}</div>
+      </div>
+      {{ if aliasRecord }}
+      <p class="pa-note">This alias is managed through the certificate for {{ PrimaryDomain }}. It cannot be renewed or deleted separately.</p>
+      {{ else if ManagedVhost && cert.Status == "active" }}
+      <div class="pa-note">{{ if cert.Issuer == "Let's Encrypt" }}Auto-renewal {{ if cert.AutoRenew }}on{{ if cert.RenewalNextAt }} · due {{ cert.RenewalNextAt.Format("Jan 2, 2006") }}{{ end }}{{ else }}off{{ end }}
+      {{ if cert.RenewalLastAt }}<br>Last updated {{ cert.RenewalLastAt.Format("Jan 2, 2006") }}{{ end }}
+      {{ else }}Manual replacement{{ end }}</div>
+      {{ end }}
+    </article>
+    {{ else }}<p class="pa-note">No certificates found. Choose Manage to issue or import one.</p>
+    {{ end }}
+    {{ else }}<p class="pa-note">Choose Manage to request, import or generate a certificate for the app domain.</p>{{ end }}
+  </section>
+  <!-- Let's Encrypt -->
+  <dialog class="pm-dialog pm-form-dialog" id="pa-letsencrypt" aria-label="Let's Encrypt">
+    <button class="btn pm-close" type="button" data-close-dialog>Close</button>
+    <div class="pa-option">
+    <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+      <div>
+        <h3 class="text-sm font-semibold mb-1">Let's Encrypt</h3>
+        <p class="text-sm opacity-70">Issue a trusted certificate {{ if PlatformKind == "app" }}for the app domain{{ else }}for all site domains{{ end }}. DNS must already point here and port 80 must be reachable.</p>
+      </div>
+      <span class="badge badge-neutral">HTTP-01</span>
+    </div>
+    {{ if PlatformKind == "app" || len(Item.Domains) > 0 }}
+    {{ if PlatformKind != "app" }}
+    <div class="flex flex-wrap gap-2 mb-4">
+      {{ range _, d := Item.Domains }}
+        <span class="badge badge-neutral">{{ d.Domain }}</span>
+      {{ end }}
+    </div>
+    {{ end }}
+    <div class="ssl-progress-shell hidden" id="{{ if PlatformKind == "app" }}app{{ else }}site{{ end }}-ssl-progress">
+      <div class="ssl-progress-item is-active">Validating domains and Nginx challenge path</div>
+      <div class="ssl-progress-item">Requesting certificate from Let’s Encrypt</div>
+      <div class="ssl-progress-item">Updating certificate records and reloading Nginx</div>
+    </div>
+    <form class="ssl-issue-form" data-runtime-loading action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/ssl/letsencrypt" method="post" {{ if ManagedRestore }}data-confirm-message="This will replace any active certificate for the site and all aliases. Continue?"{{ end }} data-progress-target="#{{ if PlatformKind == "app" }}app{{ else }}site{{ end }}-ssl-progress">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      {{ if PlatformKind == "app" }}
+      <label class="block text-sm font-medium mb-4">Domain
+        <input class="field mt-2" name="domain" placeholder="example.com" required>
+      </label>
+      {{ end }}
+      <button class="btn btn-primary" type="submit" data-loading-label="Requesting certificate...">Issue Let's Encrypt Certificate</button>
+    </form>
+    <details class="mt-4 text-sm opacity-75">
+      <summary class="cursor-pointer select-none">Troubleshooting</summary>
+      <div class="mt-2 leading-6">
+        If issuance fails, confirm the domain resolves to this server, <code>/.well-known/acme-challenge/</code> is reachable on port 80, and inspect <span class="font-mono text-xs">/var/log/letsencrypt/letsencrypt.log</span>.
+      </div>
+    </details>
+    {{ else }}
+    <p class="text-sm opacity-70">No domains configured. Configure a primary domain before requesting a certificate.</p>
+    {{ end }}
+    </div>
+  </dialog>
+
+  <!-- Import Certificate -->
+  <dialog class="pm-dialog pm-form-dialog" id="pa-import" aria-label="Import certificate">
+    <button class="btn pm-close" type="button" data-close-dialog>Close</button>
+    <div class="pa-option">
+    <h3 class="text-sm font-semibold mb-2">Import Certificate</h3>
+    <p class="text-sm opacity-70 mb-4">Paste your existing certificate PEM files below.</p>
+    <form class="space-y-4" action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/ssl/import" method="post" {{ if ManagedRestore }}data-confirm-message="This will replace any active certificate for the site and all aliases. Continue?"{{ end }}>
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      {{ if PlatformKind == "app" }}
+      <label class="block text-sm font-medium mb-4">Domain
+        <input class="field mt-2" name="domain" placeholder="example.com" required>
+      </label>
+      {{ else }}<input type="hidden" name="domain" value="{{ PrimaryDomain }}">{{ end }}
+      <label class="block text-sm font-medium">Private Key *
+        <textarea class="field mt-2 font-mono text-xs" name="private_key" rows="4" spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----" required></textarea>
+      </label>
+      <label class="block text-sm font-medium">Certificate *
+        <textarea class="field mt-2 font-mono text-xs" name="certificate" rows="4" spellcheck="false" autocomplete="off" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" required></textarea>
+      </label>
+      <label class="block text-sm font-medium">Certificate Chain / Bundle
+        <textarea class="field mt-2 font-mono text-xs" name="certificate_chain" rows="4" placeholder="-----BEGIN CERTIFICATE-----&#10;(intermediate + root CA, optional)&#10;-----END CERTIFICATE-----"></textarea>
+        <span class="text-xs opacity-50 mt-1">Paste intermediate and root CA certificates here. Leave blank if your certificate file already includes the full chain.</span>
+      </label>
+      <div class="flex justify-end">
+        <button class="btn btn-primary" type="submit">Import Certificate</button>
+      </div>
+    </form>
+    </div>
+  </dialog>
+
+  <!-- Self-Signed -->
+  <dialog class="pm-dialog pm-form-dialog" id="pa-self-signed" aria-label="Self-signed certificate">
+    <button class="btn pm-close" type="button" data-close-dialog>Close</button>
+    <div class="pa-option">
+    <h3 class="text-sm font-semibold mb-2">Self-Signed Certificate</h3>
+    <p class="text-sm opacity-70 mb-4">Generate a self-signed certificate for development or internal use. Browsers will show a warning.</p>
+    <form action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/manage/ssl/self-signed" method="post" {{ if ManagedRestore }}data-confirm-message="A self-signed certificate causes browser warnings. This will replace any active certificate for the site and all aliases. Continue?"{{ end }}>
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      {{ if PlatformKind == "app" }}
+      <label class="block text-sm font-medium mb-4">Domain
+        <input class="field mt-2" name="domain" placeholder="example.com" required>
+      </label>
+      {{ end }}
+      <button class="btn" type="submit">Generate Self-Signed Certificate</button>
+    </form>
+    </div>
+  </dialog>
+</div>

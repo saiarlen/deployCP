@@ -7,7 +7,7 @@ import PlatformDialogs from './PlatformDialogs.vue'
 import PlatformMenu from './PlatformMenu.vue'
 import SettingsPlatforms from './SettingsPlatforms.vue'
 import SettingsFilters from './SettingsFilters.vue'
-import {tell} from './client'
+import {settingsTab,tell} from './client'
 
 const {data}=defineProps<{data:DOMStringMap}>()
 const all=(selector:string)=>Array.from(document.querySelectorAll<HTMLElement>(selector))
@@ -47,8 +47,8 @@ function section(key:string){
 }
 function sync(){
  const url=new URL(location.href)
- const key=url.searchParams.get('tab')||'general'
- if(tabs.some(t=>t.key===key))show(key)
+ const key=settingsTab(url)
+ show(tabs.some(t=>t.key===key)?key:'general')
  const anchor=location.hash.slice(1)
  pane.value=sections.find(s=>s.key===anchor || s.panel.contains(document.getElementById(anchor)))?.key||
    (url.searchParams.has('profile')&&!anchor?'installation':'system')

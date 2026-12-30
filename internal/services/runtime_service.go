@@ -555,7 +555,7 @@ func (s *RuntimeService) InspectAppRuntime(app *models.GoApp, records ...*hostop
 	selected := appEnvValue(app.EnvVars, "RUNTIME_VERSION")
 	inspection.SelectedVersion = selected
 	if selected == "" {
-		inspection.Issues = append(inspection.Issues, "No runtime version is selected for this platform.")
+		inspection.Issues = append(inspection.Issues, "The service has no recorded runtime version. Check the platform version and reconfigure the service.")
 		return inspection
 	}
 	root := platformRuntimeRootForApp(app)

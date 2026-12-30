@@ -1,0 +1,70 @@
+/* Keep runtime actions next to the verified state and fold configuration by task. */
+.pm-runtime{container-type:inline-size}
+.pm-runtime .surface{font:400 13px/1.5 var(--font);color:var(--text)}
+.pm-runtime p,.pm-runtime dt,.pm-runtime label>span:not(.pm-field):not([id$=title]),.rt-boot .rt-actions{color:var(--muted)}
+.pm-runtime p.pm-warning{color:var(--orange)}
+.pm-runtime code,.rt-path{font:400 12.5px/1.5 var(--font);overflow-wrap:anywhere;white-space:normal}
+.rt-bar,.rt-actions:not([hidden]),.rt-save,.pm-runtime .btn{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.rt-bar{gap:12px}
+.rt-bar .pm-icon{width:40px;height:40px;border-radius:10px}
+.rt-bar .pm-icon [data-logo=binary]:after{line-height:40px}
+.rt-bar>div{min-width:0}
+.pm-runtime .rt-bar h3{margin:0}
+.rt-overview>p{margin-top:10px}
+.pm-runtime .rt-editor h3{margin-bottom:12px}
+.rt-editor:not(:has(details[open],label>select[name=runtime_version])) .rt-save:not(:has([role=status]:not(:empty))){display:none}
+.pm-runtime .btn-danger{color:var(--rose);border-color:color-mix(in srgb,var(--rose) 30%,var(--line))}
+.pm-runtime .btn-danger:hover:enabled{background:color-mix(in srgb,var(--rose) 8%,var(--surface))}
+.pm-runtime .rt-editor>label+.rt-save,.pm-runtime .rt-editor>label+details{margin-top:12px}
+.rt-state{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:550;color:var(--sub);background:var(--hover);padding:4px 9px;border-radius:6px}
+.rt-state:before{content:"";background:currentColor;width:6px;height:6px;border-radius:50%}
+.rt-ok,.rt-fail{background:color-mix(in srgb,currentColor 9%,transparent)}
+.rt-ok{color:var(--mint)}
+.rt-fail{color:var(--rose)}
+.pm-runtime .lucide{width:15px;height:15px;flex:none}
+.pm-runtime .btn:not([hidden]){justify-content:center;font-size:13px;gap:6px}
+.rt-actions .pm-link{margin-left:auto}
+.rt-overview>.rt-actions,.pm-runtime .pm-warning,.rt-save,.pm-runtime .pg-list+details,.pm-runtime .rt-grid+details,.pm-runtime details+label,.pm-runtime .rt-grid+label,.pm-runtime p+label,.pm-runtime label+p,.pm-runtime h3+p,.pm-runtime h3+details,.rt-checks,.pm-runtime h3+form,.pm-runtime .pm-danger .pg-actions{margin-top:12px}
+.rt-boot,.pm-runtime .pg-actions+.pg-actions,.pm-runtime form.surface h3{border-top:1px solid var(--rule);padding-top:14px;margin-top:16px}
+[data-rt-switch]:has(button)+form,#rt-remove{display:none}
+.rt-checks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;background:var(--inset);padding:12px 14px;border-radius:8px}
+.rt-checks dd{margin:3px 0 0;font-weight:550}
+.pm-runtime .pg-list{margin-top:6px}
+.pm-runtime details{border-top:1px solid var(--rule)}
+.pm-runtime details[open]{padding-bottom:12px}
+.pm-runtime details:last-child{padding-bottom:0}
+.pm-runtime summary{display:flex;align-items:center;gap:8px;font-weight:550;min-height:42px;list-style:none}
+.pm-runtime summary::-webkit-details-marker{display:none}
+.pm-runtime summary:before{content:"";flex:none;width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 4px 0 2px}
+.pm-runtime details[open]>summary:before{transform:rotate(45deg)}
+.rt-version summary span{margin-left:auto;color:var(--accent)}
+.surface>.rt-version:first-child{border:0}
+.rt-editor .rt-save{border-top:1px solid var(--rule);padding-top:14px;margin:0}
+.rt-save{justify-content:flex-end}
+.rt-save p,.rt-save [role=status]{margin-right:auto}
+.rt-save [role=status]:empty{display:none}
+.rt-save [role=status]{color:var(--accent)}
+.rt-grid,.pm-runtime #runtime-settings-form,.pm-runtime .runtime-venv-grid{display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.rt-grid,.pm-runtime .runtime-venv-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px}
+.pm-runtime label{display:block;min-width:0;font:500 13px/1.5 var(--font)}
+.pm-runtime label>code,.pm-runtime label>span:not(.pm-field):not([id$=title]){display:block;font:400 12px/1.5 var(--font);margin-top:5px;opacity:1;color:var(--muted)}
+.pm-runtime label>code{font-family:var(--font)}
+.pm-runtime .rt-error{color:var(--rose);margin-top:6px;font-size:12px}
+.pm-runtime [aria-invalid=true]{border-color:var(--rose)}
+.pm-runtime .runtime-copy-row code{white-space:normal;overflow-wrap:anywhere}
+.pm-runtime .runtime-copy-label{color:var(--muted)}
+.pm-runtime [hidden]{display:none}
+@container (max-width:560px){
+ .rt-grid,.pm-runtime .runtime-venv-grid,.rt-checks{grid-template-columns:minmax(0,1fr)}
+ .rt-checks>div{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+ .rt-checks dd{margin:0}
+ .rt-actions .pm-link{margin-left:0}
+ .rt-bar{gap:8px}
+ .pm-runtime .rt-actions>.btn,.pm-runtime .rt-actions form{flex:auto}
+ .rt-actions form button,.pm-runtime .rt-save .btn{width:100%}
+ .pm-runtime .rt-boot{gap:6px}
+ .rt-boot .rt-actions{margin-left:auto}
+ .pm-runtime .pg-list>div{grid-template-columns:minmax(0,1fr)}
+ .pm-runtime .pg-list dt{font-size:12px}
+ .rt-version summary{flex-wrap:wrap}
+}

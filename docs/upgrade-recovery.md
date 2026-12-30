@@ -1,8 +1,8 @@
 # Upgrade and recovery runbook
 
-DeployCP v1.4.0 retains the managed v1.2 installation layout. Older v1.1 installations require a separate migration. Keep an independent backup and test recovery before updates.
+DeployCP v1.4.2 retains the managed v1.2 installation layout. Older v1.1 installations require a separate migration. Keep an independent backup and test recovery before updates.
 
-## Verify v1.4.0
+## Verify v1.4.2
 
 Check that existing sites and runtimes remain available. Upgrades leave Docker unchanged, even for an existing Full profile. Use Settings → Services → Docker hosting to enable its dedicated rootless engine. Check the [Docker hosting and recovery guide](docker-hosting.md) before enabling it. Recover the pre-upgrade database together with its matching binary if rolling back the migration.
 
@@ -195,7 +195,7 @@ Run `bash tests/upgrade-linux.sh` in a fresh Debian container with no host mount
 
 ## Platform file recovery
 
-Platform backups skip private SSH history and caches in the site root’s `.deploycp-user-state` directory. A files-only backup skips linked data stores, including during the safety copy before a file restore. New managed archives use a stable platform directory and authentication tied to the site and backup IDs. In the platform's Operations tab, choose **Restore files** on a completed backup. This replaces the entire `htdocs` directory. It removes files added since the backup and can briefly interrupt a running app. Pause external writes and check that the restored code will work with the current database schema. Check free space for a new safety archive and a staged copy of the document root.
+Platform backups skip private SSH history and caches in the site root’s `.deploycp-user-state` directory. A files-only backup skips linked data stores, including during the safety copy before a file restore. New managed archives use a stable platform directory and authentication tied to the site and backup IDs. In the platform's Operations tab, open **Backups** and choose **Restore** on a completed backup. Keep the default files-only scope and confirm **Restore files**. This replaces the entire `htdocs` directory. It removes files added since the backup and can briefly interrupt a running app. Pause external writes and check that the restored code will work with the current database schema. Check free space for a new safety archive and a staged copy of the document root.
 
 The administrator's POST to `/platforms/:ref/manage/ops/restore` includes the CSRF token, `backup_id` and `scope=files`. A request without an explicit scope is refused for backups or platforms with attached data stores. The controller verifies the platform, archive location, size and status and takes a pre-restore backup. If an attached database cannot be dumped, resolve that error before retrying. A pre-restore archive can exist even if the subsequent restore fails.
 
@@ -207,7 +207,7 @@ After a crash, timeout or failed reversal, inspect the job, service journal, cur
 
 ## Platform data recovery
 
-Use **Restore data** in Operations for an authenticated platform archive with attached databases. **Data only** leaves files unchanged. **Files and data** applies the data first and then replaces `htdocs` using the file recovery procedure above. Settings, runtime configuration and other home directories remain unchanged.
+Under **Operations → Backups**, choose **Restore** on an authenticated platform archive with attached data. Pause writes and acknowledge the selected scope. Changing scope clears the acknowledgement. **Data only** leaves files unchanged. **Files and data** applies the data first and then replaces `htdocs` using the file recovery procedure above. Settings, runtime configuration and other home directories remain unchanged.
 
 1. Pause application writes, including queues and scheduled work. The confirmation records an operator decision. It does not stop writers. Take an independent protected copy. Allow room for both archives, both sets of uncompressed dumps and any staged files.
 2. Verify the target site and backup date. A restore requires the same connections, creation timestamps, server details, database names and users or Redis indexes. The controller uses current credentials. Only registered local MariaDB and PostgreSQL databases and dedicated managed Redis instances are supported. A stopped managed app, a shared endpoint, changed connection ownership or any unsupported attachment prevents data recovery for the whole set.

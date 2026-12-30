@@ -36,6 +36,13 @@ func TestConcurrentDashboardSampling(t *testing.T) {
 			t.Fatal("cached metrics leaked a mutable slice")
 		}
 	}
+	// The previous reading must remain visible while the next sample is in progress.
+	s.sampleMu.Lock()
+	preview := s.Preview()
+	s.sampleMu.Unlock()
+	if preview.Live.Timestamp == 0 || preview.Live.Timestamp != points[0].Timestamp || preview.Live.CPUCoreUsage != nil {
+		t.Fatal("preview did not preserve the last reading")
+	}
 	old := s.sampledAt
 	s.sampledAt = time.Now().Add(-2 * time.Second)
 	if _, err := s.Live(); err != nil || !s.sampledAt.After(old) {

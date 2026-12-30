@@ -1,36 +1,48 @@
 <script setup lang="ts">
 import {ref,onMounted,shallowRef} from 'vue'
-import PanelSelect from './PanelSelect.vue'
 import DockerSite from './DockerSite.vue'
 import PlatformTabs from './PlatformTabs.vue'
 import PlatformFields from './PlatformFields.vue'
 import PlatformDialogs from './PlatformDialogs.vue'
+import FileMenu from './FileMenu.vue'
 import PlatformMenu from './PlatformMenu.vue'
 import PlatformHint from './PlatformHint.vue'
-import {TooltipProvider,TooltipRoot,TooltipTrigger,TooltipPortal,TooltipContent,ComboboxRoot,ComboboxInput,ComboboxAnchor,ComboboxPortal,ComboboxContent,ComboboxViewport,ComboboxItem,ComboboxEmpty,ComboboxTrigger} from 'reka-ui'
+import {RadioGroupRoot,RadioGroupItem,CollapsibleRoot,CollapsibleTrigger,CollapsibleContent,SwitchRoot,SwitchThumb,TooltipProvider,TooltipRoot,TooltipTrigger,TooltipPortal,TooltipContent,ComboboxRoot,ComboboxInput,ComboboxAnchor,ComboboxPortal,ComboboxContent,ComboboxViewport,ComboboxItem,ComboboxEmpty,ComboboxTrigger} from 'reka-ui'
 
 // The original forms own validation, permissions, and posted values.
+// Keep the switch at the last verified server state until the POST redirects.
+const boot=document.querySelector<HTMLElement>('[data-rt-switch]')
+const bootForm=boot?.nextElementSibling as HTMLFormElement|null
 const docker=!!document.querySelector('[data-docker=site]')
-const tabs=Array.from(document.querySelectorAll<HTMLButtonElement>('#manage-tabs [data-tab]'))
-const sections=Object.fromEntries(tabs.map(tab=>[tab.dataset.tab!,tab.textContent!.trim()]))
-const active=ref(document.querySelector<HTMLElement>('.manage-tab-active')!.dataset.tab!)
-const sectionOpen=ref(false),logOpen=ref(false)
-function selectSection(id:string){tabs.find(tab=>tab.dataset.tab===id)?.click()}
-
+const logOpen=ref(false)
 function placeholder(el:HTMLElement){
  const target=document.createElement('div')
  el.before(target)
  return target
 }
+// Reuse the rendered examples and read-only configuration, including copy handlers.
+const folds=Array.from(document.querySelectorAll<HTMLDetailsElement>('[data-nginx-fold],[data-op-fold]')).map(el=>({
+ el,target:placeholder(el),title:el.querySelector('summary')!.textContent,body:el.lastElementChild!,open:ref(el.open)
+}))
+const vFold={mounted:(el:HTMLElement,{value}:{value:Element})=>el.append(value)}
+// Keep scope validation and submission on the original form inside the dialog.
+const radios=document.getElementById('restore-radios')
+const scopeTarget=radios&&placeholder(radios)
+const scopes=Array.from(radios?.querySelectorAll<HTMLInputElement>('input')||[])
+const restoreScope=ref('files')
+radios?.addEventListener('change',()=>{restoreScope.value=scopes.find(field=>field.checked)?.value||'files'})
+function chooseScope(value:unknown){
+ const field=scopes.find(input=>input.value===value)
+ if(field&&!field.disabled&&!field.checked)field.click()
+}
 const menus=Array.from(document.querySelectorAll<HTMLElement>('[data-pm-menu]')).map(el=>({
- el,target:placeholder(el),label:el.dataset.pmMenu!,open:ref(false),
+ el,target:placeholder(el),label:el.dataset.pmMenu!,text:el.dataset.menuText,open:ref(false),
  items:Array.from(el.querySelectorAll<HTMLAnchorElement|HTMLButtonElement>('button,a'))
 }))
 // Portal content lives outside the panel that gets hidden on hash navigation.
 document.addEventListener('platform-section',()=>{
- sectionOpen.value=logOpen.value=false
+ logOpen.value=false
  for(const menu of menus)menu.open.value=false
- active.value=document.querySelector<HTMLElement>('.manage-tab-active')!.dataset.tab!
 })
 function setValue(el:HTMLSelectElement,value:string){
  if(el.disabled||!value)return
@@ -39,20 +51,20 @@ function setValue(el:HTMLSelectElement,value:string){
  el.dispatchEvent(new Event('change',{bubbles:true}))
 }
 
-// One tooltip for the file toolbar and all dynamically rendered file rows.
-const fileAction=shallowRef<HTMLButtonElement>()
+// Share one tooltip between platform shortcuts and File Manager controls.
+const hintButton=shallowRef<HTMLButtonElement>()
 const manager=document.querySelector('#fm')
-if(manager){
+for(const area of document.querySelectorAll<HTMLElement>(".pm-general, .pm-runtime, #fm")){
  let timer:number
- function clear(){clearTimeout(timer);fileAction.value=undefined}
+ function clear(){clearTimeout(timer);hintButton.value=undefined}
  function show(event:Event){
    const button=(event.target as Element).closest<HTMLButtonElement>('button[aria-label]')
-   if(!button||button.disabled||button===fileAction.value)return
+   if(!button||button.disabled||button===hintButton.value)return
    clear()
-   timer=window.setTimeout(()=>{if(button.isConnected)fileAction.value=button},event.type==='focusin'?0:450)
+   timer=window.setTimeout(()=>{if(button.isConnected)hintButton.value=button},event.type==='focusin'?0:450)
  }
- for(const type of ['pointerover','focusin'])manager.addEventListener(type,show)
- for(const type of ['pointerout','focusout','click','keydown'])manager.addEventListener(type,clear)
+ for(const type of ['pointerover','focusin'])area.addEventListener(type,show)
+ for(const type of ['pointerout','focusout','click','keydown'])area.addEventListener(type,clear)
  document.addEventListener('platform-section',clear)
 }
 const log=document.querySelector<HTMLSelectElement>('#log-file')
@@ -72,24 +84,41 @@ if(log){
  syncLog()
 }
 onMounted(()=>{
- for(const {el} of menus)el.hidden=true
+ if(radios)radios.hidden=true
+ for(const {el} of [...menus,...folds])el.hidden=true
  document.querySelector('.pm-nav')!.classList.add('enhanced')
 })
 </script>
 <template>
  <TooltipProvider :delay-duration="400" :disable-hoverable-content="true">
- <PanelSelect v-model:open="sectionOpen" :model-value="active" :options="sections" label="Platform section" icon="panel-left" @update:model-value="selectSection"/>
- <Teleport v-for="(menu,i) in menus" :key="i" :to="menu.target">
-  <PlatformMenu v-model:open="menu.open.value" :items="menu.items" :label="menu.label"/>
+ <Teleport v-for="(fold,i) in folds" :key="i" :to="fold.target">
+   <CollapsibleRoot v-model:open="fold.open.value" class="cfg-fold">
+     <CollapsibleTrigger class="cfg-trigger">{{fold.title}}<Icon name="chevron-down"/></CollapsibleTrigger>
+     <CollapsibleContent force-mount><div v-fold="fold.body" :hidden="!fold.open.value"/></CollapsibleContent>
+   </CollapsibleRoot>
  </Teleport>
- <TooltipRoot v-if="fileAction" open @update:open="open=>{if(!open)fileAction=undefined}">
-  <TooltipTrigger as="span" :reference="fileAction"/>
-  <TooltipPortal><TooltipContent class="pm-tip" :side-offset="6">{{fileAction.getAttribute('aria-label')}}</TooltipContent></TooltipPortal>
+ <Teleport v-for="(menu,i) in menus" :key="i" :to="menu.target">
+  <PlatformMenu v-model:open="menu.open.value" :items="menu.items" :label="menu.label" :text="menu.text"/>
+ </Teleport>
+ <TooltipRoot v-if="hintButton" open @update:open="open=>{if(!open)hintButton=undefined}">
+  <TooltipTrigger as="span" :reference="hintButton"/>
+  <TooltipPortal><TooltipContent class="pm-tip" :side-offset="6">{{hintButton.getAttribute('aria-label')}}</TooltipContent></TooltipPortal>
  </TooltipRoot>
+ <Teleport v-if="boot && bootForm" :to="boot">
+  <SwitchRoot type="button" class="pm-switch" aria-label="Start automatically on boot" :model-value="boot.dataset.rtSwitch==='Enabled'" @update:model-value="bootForm.requestSubmit()">
+   <SwitchThumb/>
+  </SwitchRoot>
+ </Teleport>
+ <Teleport v-if="scopeTarget" :to="scopeTarget">
+  <RadioGroupRoot class="op-scopes" aria-label="Restore contents" :model-value="restoreScope" @update:model-value="chooseScope">
+   <RadioGroupItem v-for="field in scopes" :key="field.value" :value="field.value">{{field.labels?.[0]?.textContent}}</RadioGroupItem>
+  </RadioGroupRoot>
+ </Teleport>
  <PlatformFields/>
  <PlatformTabs/>
  <DockerSite v-if="docker"/>
  <PlatformDialogs/>
+ <FileMenu v-if="manager"/>
  <Teleport v-if="logTarget && log && files.length" :to="logTarget">
   <ComboboxRoot v-model:open="logOpen" :model-value="selected" :disabled="loading" open-on-click @update:model-value="v=>setValue(log!,String(v))">
    <ComboboxAnchor class="pm-files">

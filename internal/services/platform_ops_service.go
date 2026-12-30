@@ -87,8 +87,10 @@ func (s *PlatformOpsService) View(ctx context.Context, websiteID uint) PlatformO
 	if s == nil || s.repos == nil {
 		return view
 	}
-	view.HealthLatest, _ = s.repos.HealthChecks.LatestByWebsite(websiteID)
 	view.HealthHistory, _ = s.repos.HealthChecks.HistoryByWebsite(websiteID, 10)
+	if len(view.HealthHistory) > 0 {
+		view.HealthLatest = &view.HealthHistory[0]
+	}
 	view.Backups, _ = s.repos.Backups.ListByWebsite(websiteID)
 	view.DeployConfig, _ = s.repos.DeployConfigs.FindByWebsite(websiteID)
 	view.OpenAlerts, _ = s.repos.Alerts.ListOpenByWebsite(websiteID)

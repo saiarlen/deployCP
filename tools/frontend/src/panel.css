@@ -1,43 +1,8 @@
-@font-face{font-family:Inter;src:url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');font-weight:100 900;font-display:swap}
-@font-face{font-family:Geist;src:url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');font-weight:100 900;font-display:swap}
-body, body[data-page]{
-  color-scheme:dark;
-  --bg:#0e0f11;--side:#131416;--surface:#16171a;--inset:#121316;--hover:#202226;
-  --line:#2a2c31;--rule:#25272b;--text:#f1f2f4;--muted:#9a9ea8;--sub:#c1c3cb;--quiet:#898e99;
-  --mint:#57dfb0;--purple:#ad93ff;--blue:#67b2ff;--orange:#ffb366;--rose:#ff91aa;
-  --on:#101618;--faint:color-mix(in srgb,var(--accent) 10%,transparent);
-  font:14px/1.45 Inter,system-ui,sans-serif;letter-spacing:-.012em;
-  font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased;
-}
-body.light-theme,body.light-theme[data-page]{
-  color-scheme:light;
-  --bg:#fafbfc;--side:#f6f7f9;--surface:#fff;--inset:#f7f8fa;--hover:#f0f1f4;
-  --line:#dfe2e7;--rule:#e9ebef;--text:#17191e;--muted:#636977;--sub:#404653;--quiet:#686f7c;
-  --mint:#008860;--purple:#8057da;--blue:#2076cf;--orange:#c46910;--rose:#d74468;--on:white;
-}
-
-body,body.light-theme {
- --rail:222px;--violet:var(--purple);--amber:var(--orange);
- --bg-subtle:var(--side);--bg-card:var(--surface);--bg-elevated:var(--surface);--bg-hover:var(--hover);--bg-input:var(--inset);
- --border:var(--line);--text-sec:var(--muted);--text-muted:var(--quiet);--success:var(--mint);
- --font:Inter,system-ui,sans-serif;--accent:var(--mint);--primary:var(--accent);--primary-light:var(--accent);
- --primary-dark:color-mix(in srgb,var(--accent),var(--text) 10%);--primary-soft:var(--faint);
- --accent-soft:var(--faint);--accent-hover:var(--primary-dark);--primary-gradient:var(--primary);--accent-gradient:var(--primary);
-}
-body[data-accent=blue]{--accent:var(--blue)}
-body[data-accent=violet]{--accent:var(--purple)}
-body[data-accent=rose]{--accent:var(--rose)}
-body[data-accent=amber]{--accent:var(--amber)}
-body.light-theme {--mint:#08765b;--blue:#1b60c0;--purple:#7243c4;--rose:#bf3560;--orange:#995504}
+@import './base.css';
 body[data-page] {font-family:var(--font);background:var(--bg);color:var(--text);margin:0}
-body[data-page=dashboard_index],body[data-page=platforms_index],body[data-page=platforms_new]{
- --font:Geist,system-ui,sans-serif;
- font-feature-settings:normal;letter-spacing:normal;
-}
 body[data-page] .app-main{margin:0 0 0 var(--rail);width:calc(100% - var(--rail));max-width:none;padding:0 clamp(20px,2.7vw,54px)}
 .page-shell{max-width:1540px;margin-inline:auto}
 body[data-page] .page-title{letter-spacing:-.04em;font-size:26px;font-weight:600}
-.dc{font:13px/1.45 var(--font);color:var(--text)}
 .dc.home{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;padding-top:30px}
 .dc a{color:inherit;text-decoration:none}
 .dc a:hover{color:var(--accent)}
@@ -50,20 +15,9 @@ body[data-page] .page-title{letter-spacing:-.04em;font-size:26px;font-weight:600
 .dc .metric[aria-pressed=true]{border-color:var(--accent)}
 .dc .tile{color:var(--accent)}
 .dc .tile.failed,.dc .tile.timeout,.dc .tile.interrupted{color:var(--danger)}
-.dc-fallback{padding:14px;min-height:62px}
-.dc *{box-sizing:border-box}
-.dc h1, .dc h2, .dc h3, .dc p{margin:0}
-.dc h1, .dc h2, .dc b, .dc strong{font-weight:590}
 .dc h1{font-size:27px;line-height:1.28;letter-spacing:-.044em;overflow-wrap:anywhere}
 .dc h2{font-size:15.5px;letter-spacing:-.026em;display:flex;align-items:center;gap:9px}
 .dc h3{font-size:13.5px;color:var(--sub);font-weight:490}
-.dc p, .dc small, .dc time{color:var(--muted);font-weight:400}
-.dc small, .dc time, .dc kbd{font-size:12px}
-.dc svg{display:block;flex-shrink:0}
-.dc .lucide{width:17px;height:17px;stroke-width:1.8}
-.dc button, .dc input, .dc select{font:inherit;letter-spacing:inherit;color:inherit;outline-offset:3px;border:1px solid var(--line);border-radius:7px;background:var(--surface)}
-.dc :focus-visible{outline:2px solid var(--accent)}
-.dc button, .dc .row, .dc .between{display:flex;align-items:center;gap:8px}
 .dc .between{justify-content:space-between}
 .dc button{font-weight:510;cursor:pointer;justify-content:center;padding:8px 13px;line-height:18px;transition:background .14s,color .14s}
 .dc button:disabled{cursor:default;opacity:.53}
@@ -74,9 +28,6 @@ body[data-page] .page-title{letter-spacing:-.04em;font-size:26px;font-weight:600
 .dc input, .dc select{min-width:0;padding:9px 11px;background:var(--inset);font-weight:410}
 .dc select{cursor:pointer}
 .dc input::placeholder{color:var(--quiet)}
-.dc .plain,.dc .segment button{border:0;background:transparent}
-.dc .plain{color:var(--muted);padding:7px}
-.dc .plain:hover, .dc .link:hover{color:var(--text)}
 .dc .link{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12.5px;border-radius:5px;padding:4px 6px;margin-right:-6px}
 .dc .link svg{width:14px}
 .dc h2 small{display:inline-flex;align-items:center;justify-content:center;background:var(--hover);font-size:11px;border-radius:5px;height:19px;padding:0 6px;font-weight:510}
@@ -135,7 +86,6 @@ body[data-page] .page-title{letter-spacing:-.04em;font-size:26px;font-weight:600
 .dc .pagehead:has(>.row){flex-direction:column;gap:12px}
 }
 @media(max-width:560px){
-.dc-fallback{min-height:54px}
 .dc h1{font-size:23px}
 .dc h2{font-size:14px}
 .dc .pagehead{position:relative;margin:0;gap:10px}
@@ -159,7 +109,6 @@ body[data-page] .page-title{letter-spacing:-.04em;font-size:26px;font-weight:600
 .dc .choices .theme-check{color:var(--accent);margin-left:auto}
 /* Panel forms keep their server-rendered controls and validation attributes. */
 body[data-page] .btn,body[data-page] .field{border-radius:7px;font-size:13px}
-body .btn.btn-primary,body .btn.btn-primary:hover,body .auth-submit,body .pw-submit-btn{background:var(--primary);border-color:transparent;color:var(--on)}
 body .btn.btn-primary:hover{filter:brightness(1.07)}
 body[data-page] :is(.surface,.content-card,.manage-header){border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:none}
 body .settings-tabs,body .manage-tabs{display:flex;flex-wrap:wrap;align-items:center;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0;gap:4px 16px;background:none;box-shadow:none}
@@ -174,17 +123,6 @@ body[data-page] .page-body{min-width:0}
 #dc-confirm p,#issued-secret p{margin:12px 0 18px;color:var(--sub);line-height:1.55}
 #issued-secret code{display:block;padding:12px;background:var(--inset);user-select:all;margin-bottom:18px}
 #dc-confirm input{margin-top:8px}
-.dc .notice{display:flex;align-items:start;gap:10px;padding:14px 16px;border:1px solid var(--line);border-left:3px solid var(--warning);margin:12px auto;border-radius:9px;background:var(--surface);overflow-wrap:anywhere}
-.dc .notice>svg{color:var(--warning)}
-.dc .notice p{margin-top:4px;color:var(--sub)}
-.dc .notice .plain{margin:-6px -6px -6px auto}
-.dc .notice.error{border-left-color:var(--danger)}
-.dc .notice.error>svg{color:var(--danger)}
-.dc .notice.success{position:fixed;bottom:16px;right:18px;z-index:1100;border-left-color:var(--mint);max-width:min(94vw,480px);box-shadow:0 6px 28px #0002}
-.dc .notice.success>svg{color:var(--mint)}
-body:not([data-page]) #dc-feedback{max-width:440px}
-body[data-page] #dc-feedback:has(.notice:not(.success)){margin:0 3vw 0 calc(var(--rail) + 3vw)}
-.dc .notice small{display:block;margin-top:5px}
 @media(max-width:760px){.dc.home{gap:14px;padding-top:19px}body[data-page] .app-main{padding-inline:14px}.dc .status{flex-shrink:0}.dc .pagehead{flex-wrap:wrap}}
 @media(max-width:560px){.dc .meta span{overflow-wrap:anywhere}.dc .pagehead .primary{font-size:12px;padding:6px 8px}.dc .meta span+span:before{margin:0 4px}}
 .dc .core-values{margin-bottom:8px;color:var(--sub);font-size:12px}
@@ -469,7 +407,7 @@ body[data-page] .manage-header-top>a.btn:hover{color:var(--accent)}
 .pc .field::placeholder{color:var(--quiet);opacity:1}
 .pc .field:read-only:not(select){background:var(--inset)}
 .pc .pc-root{margin-top:15px}
-.pc .pc-root .field{font:12.5px/18px ui-monospace,monospace}
+.pc .pc-root .field{font:12.5px/18px var(--font)}
 .pc .pc-root textarea.field{field-sizing:content;min-height:38px;height:auto;padding-block:9px;resize:none;overflow-wrap:anywhere}
 .pc .pc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
 .pc-runtime{margin-top:17px}

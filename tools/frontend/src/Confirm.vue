@@ -23,7 +23,7 @@ onMounted(()=>{
     const label=(trigger?.dataset.confirmLabel||trigger?.textContent||'').replace(/\s+/g,' ').trim()
     const action=(form.getAttribute('action')||'').toLowerCase()
     const reason=action.match(/\/(delete|manage\/delete-app|actions\/stop|actions\/disable)(?:$|[/?#])/)
-    if(!form.matches('[data-confirm],[data-confirm-message]')&&!reason&&
+    if(!trigger?.dataset.confirmMessage&&!form.matches('[data-confirm],[data-confirm-message]')&&!reason&&
       form.querySelector<HTMLInputElement>('input[name=enabled]')?.value.toLowerCase()!=='false'&&
       !/(delete|remove|disable|stop|destroy|terminate|purge|revoke)/i.test(label))return
     event.preventDefault()
@@ -35,7 +35,7 @@ onMounted(()=>{
     active.value=form;button=trigger
     title.value=form.dataset.confirmTitle||'Confirm action'
     cta.value=form.dataset.confirmCta||label||'Confirm'
-    message.value=form.dataset.confirmOverride||form.dataset.confirmMessage||hints[reason?.[1]||'']||
+    message.value=form.dataset.confirmOverride||trigger?.dataset.confirmMessage||form.dataset.confirmMessage||hints[reason?.[1]||'']||
       (label?'Are you sure you want to '+label.toLowerCase()+'?':'Continue with this action?')
     expected.value=(form.dataset.confirmInputMatch||'').trim()
     typed.value=''

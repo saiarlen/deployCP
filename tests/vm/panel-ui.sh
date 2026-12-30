@@ -9,10 +9,10 @@ check_panel_ui() (
     grep -q '/assets/vendor/panel.js?' /tmp/page
     if grep -q 'jquery.min.js' /tmp/page; then return 1; fi
   done
-  for asset in platform.js files.js logs.js docker.js docker-database.js vendor/panel.js vendor/panel.css; do
+  for asset in platform.js files.js logs.js log-search.js docker.js docker-database.js vendor/panel.js vendor/panel.css vendor/auth.js vendor/auth.css vendor/auth-icons.js; do
     curl -fsS "$url/assets/$asset" | cmp - "/lab/now/frontend/assets/$asset"
   done
-  for file in /lab/now/frontend/assets/vendor/{charts-*.js,client-*.js,workspace-*.js,Settings-*.js,PanelSelect*.js,TooltipContent*.js,dockerHistory-*.js,reka-ui.license.txt,reka-ui.notice.txt,inter-*.woff2,geist-*.woff2,geist.license.txt}; do
+  for file in /lab/now/frontend/assets/vendor/{charts-*.js,client-*.js,workspace-*.js,Settings-*.js,PanelSelect*.js,TooltipContent*.js,dockerHistory-*.js,reka-ui.license.txt,reka-ui.notice.txt,inter-*.woff2,inter.license.txt}; do
     curl -fsS "$url/assets/vendor/${file##*/}" | cmp - "$file"
   done
   echo 'PASS panel pages and offline assets including lazy charts'
@@ -30,7 +30,7 @@ check_panel_ui() (
   [[ $status == 403 ]]
   grep -q SESSION_EXPIRED /tmp/invalid-ui
   echo 'PASS persisted personal appearance and CSRF rejection'
-  for route in /dashboard/live /dashboard/health /dashboard/platforms /dashboard/history?range={1h,6h,1d,24h,7d,30d,90d} /settings/jobs /platforms/directory /updates/status; do
+  for route in /dashboard/live /dashboard/summary /dashboard/health /dashboard/platforms /dashboard/history?range={1h,6h,1d,24h,7d,30d,90d} /settings/jobs /platforms/directory /updates/status; do
     curl -fsS -b /tmp/jar -H 'Accept: application/json' "$url$route" | python3 -c 'import json,sys;assert isinstance(json.load(sys.stdin),(list,dict))'
   done
   # Intentionally stop the 24-second stream after observing multiple live events.

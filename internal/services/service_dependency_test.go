@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"deploycp/internal/config"
 	"deploycp/internal/models"
@@ -166,7 +167,6 @@ func TestDashboardServiceInventory(t *testing.T) {
 	adapter := &inventoryAdapter{Adapter: base, ServiceManager: base.Services()}
 	svc := NewServiceService(cfg, repos.Services, repos.Settings, adapter, nil, nil)
 	dashboard := NewDashboardService(repos, svc)
-	dashboard.rememberPublicIP("192.0.2.1")
 	check := func() int {
 		t.Helper()
 		items, err := svc.ListSystem(t.Context())
@@ -211,5 +211,28 @@ func TestDashboardServiceInventory(t *testing.T) {
 	}
 	if m, _ := dashboard.Build(t.Context(), true); !m.ServicesUnavailable {
 		t.Fatal("inventory error presented as zero services")
+	}
+}
+
+func TestDashboardInventoryDoesNotBlockSummary(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Features.PlatformMode = "linux"
+	s := NewDashboardService(nil, &ServiceService{cfg: cfg})
+	s.healthMu.Lock()
+	done := make(chan error, 1)
+	go func() { _, err := s.serviceCount(t.Context()); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("busy inventory presented as available")
+		}
+	case <-time.After(time.Second):
+		t.Error("summary waited for the health probe")
+	}
+	count := 9
+	s.health = DashboardHealth{Checked: time.Now().Unix(), InventoryCount: &count}
+	s.healthMu.Unlock()
+	if n, err := s.serviceCount(t.Context()); err != nil || n != count {
+		t.Fatal("cached inventory count unavailable")
 	}
 }

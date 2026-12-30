@@ -1,0 +1,60 @@
+/* Shared access and certificate rows follow the available panel width. */
+.pa{container-type:inline-size}
+.pa .surface,.pa-option{font:400 13px/1.5 var(--font);color:var(--text);overflow-wrap:anywhere}
+.pa .surface h3{margin:0}
+.pa .badge,.pa-option .badge{font:500 12px/1.4 var(--font);letter-spacing:0;text-transform:none;white-space:normal}
+.pa code,.pa-option code{font:400 12.5px/1.5 var(--font);overflow-wrap:anywhere;white-space:normal}
+.pa-head,.pa-name,.pa-actions,.pa-switch,.pa-row,.pa-fold>summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pa-head,.pa-row{justify-content:space-between}
+.pa-head>*,.pa-row>*,.pa-name>*{min-width:0}
+.pa-name{flex:1}
+.pa-name strong{font-weight:600;font-size:14px}
+.pa-head .btn{gap:6px;font-size:13px}
+.pa-head .btn svg{width:15px;height:15px}
+.pa-count{margin-left:6px;color:var(--muted);font-size:12px}
+.pa-note,.pa-facts span,.pa-empty,.pa-fold>summary span,.pa [data-selected],.pa [data-forward-state]{color:var(--muted);font-size:13px;font-weight:400}
+.pa-note{margin-top:8px;max-width:76ch}
+.pa-empty{margin-top:16px;border-top:1px solid var(--rule);padding-top:16px}
+.pa-user,.pa-row,.pa-cert{border-top:1px solid var(--rule);padding-top:15px;margin-top:15px}
+.pa-facts{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;margin-top:12px}
+.pa-facts span{display:block;margin-bottom:2px;font-size:12px}
+.pa-facts>div:only-child{grid-column:1/-1}
+.pa-expiring,.pa-draft{color:var(--orange)}
+.pa-cert .pa-actions{gap:12px}
+.pa .btn-danger{color:var(--rose);border-color:color-mix(in srgb,var(--rose) 26%,var(--line))}
+.pa-option .btn{white-space:normal}
+.pa-option .btn-primary{max-width:100%}
+.pa-option textarea{resize:vertical}
+.pa-fold>summary,.pa-switch>span{font:600 15px/1.45 var(--font);letter-spacing:-.02em}
+.pa-fold>summary{list-style:none}
+.pa-fold>summary::-webkit-details-marker{display:none}
+.pa-fold>summary span{margin-left:auto}
+.pa-fold>summary:after{content:"";width:7px;height:7px;border-bottom:1.5px solid;border-right:1.5px solid;transform:rotate(45deg);margin:0 3px 4px 5px}
+.pa-fold[open]>summary:after{transform:rotate(225deg);margin-bottom:-3px}
+.pa-fold form,[data-auth-fields]{margin-top:16px}
+.pa-switch{justify-content:space-between;flex-direction:row-reverse}
+.pa-draft{font-size:12px;margin-right:12px;align-self:center}
+.pa-draft:empty{display:none}
+.pa .justify-end:has(.pa-draft){flex-wrap:wrap;gap:6px}
+.pa [aria-invalid=true],.pg-account [aria-invalid=true]{border-color:var(--rose)}
+#pa-ip-error:not(:empty),.pg-account #pa-domain-error,.pg-account [data-pw-error]{color:var(--rose);margin-top:6px;font-size:13px}
+.pa [data-forwarding]{font-size:13px;border-color:var(--rule)}
+.pa [data-forward-state]{margin-left:6px}
+.pa [data-forwarding] output:not(:empty){color:var(--orange)}
+.pa [data-forwarding] label{overflow-wrap:anywhere}
+.pa [data-forwarding] fieldset{min-width:0}
+.pa [data-forwarding] fieldset label{padding:5px 0}
+.pa [data-forwarding] input[type=checkbox]{accent-color:var(--accent)}
+.pa [data-forwarding] [hidden],.pa [data-pm-menu][hidden],.pa [data-auth-fields][hidden],.pa form div[hidden]{display:none!important}
+@container (max-width:540px){
+ .pa-facts{grid-template-columns:minmax(0,1fr)}
+ .pa-row .pa-name{flex-basis:100%}
+ .pa-user .pa-head{align-items:start}
+ .pa-name strong{flex-basis:100%}
+ .pa-fold>summary span{font-size:12px}
+ .pa .btn{min-height:38px}
+}
+[data-ftp-preview]{font:12px/1.5 var(--font);overflow-wrap:anywhere}
+.pg-account label:has([aria-invalid=true])+[data-ftp-preview]{color:var(--rose)}
+.pa .pa-actions .btn-danger{font-weight:500}
+.pa .pa-cert .pa-name strong{flex-basis:auto}

@@ -3,10 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
-	"io"
 	"math"
-	"net"
-	"net/http"
 	"runtime"
 	"strings"
 	"sync"
@@ -29,21 +26,12 @@ type DashboardMetrics struct {
 	ServicesCount       int
 	ServicesUnavailable bool
 	DatabasesCount      int64
-	RedisCount          int64
-	SiteUsersCount      int64
 	OperatingSystem     string
 	Hostname            string
-	PublicIPv4          string
-	Size                string
 	SizeCPU             string
 	SizeRAM             string
-	SizeDisk            string
 	DiskTotal           string
 	DiskAvailable       string
-	CPUUsage            float64
-	MemoryUsedPct       float64
-	DiskUsedPct         float64
-	Load1               float64
 	Uptime              string
 }
 
@@ -96,18 +84,13 @@ type DashboardService struct {
 	done          chan struct{}
 	mu            sync.Mutex
 
-	sampleMu  sync.Mutex
-	sampledAt time.Time
-	latest    DashboardLiveMetrics
-
-	lastNetAt time.Time
-	lastRx    uint64
-	lastTx    uint64
-
+	sampleMu      sync.Mutex
+	sampledAt     time.Time
+	preview       DashboardPreview
+	lastNetAt     time.Time
+	lastRx        uint64
+	lastTx        uint64
 	lastCleanupAt time.Time
-
-	lastPublicIP        string
-	lastPublicIPCheckAt time.Time
 }
 
 func NewDashboardService(repos *repositories.Repositories, services *ServiceService) *DashboardService {
@@ -123,15 +106,41 @@ func (s *DashboardService) StartCollector() {
 	})
 }
 
-// Reuse the last inventory without blocking page renders behind a host check.
-func (s *DashboardService) serviceCount(ctx context.Context) (int, error) {
-	if !s.healthMu.TryLock() {
-		return 0, context.DeadlineExceeded
+type DashboardPreview struct {
+	Live                      DashboardLiveMetrics
+	Hostname, OperatingSystem string
+}
+
+// Never wait for an in-progress CPU sample or host probe on the HTML path.
+func (s *DashboardService) Preview() DashboardPreview {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	preview := s.preview
+	preview.Live.CPUCoreUsage = nil
+	return preview
+}
+
+func (s *DashboardService) refreshHost() {
+	if info, err := host.Info(); err == nil {
+		s.mu.Lock()
+		s.preview.Hostname = info.Hostname
+		s.preview.OperatingSystem = strings.TrimSpace(info.Platform + " " + info.PlatformVersion)
+		s.mu.Unlock()
 	}
-	h := s.health
-	s.healthMu.Unlock()
-	if h.Services != nil && time.Since(time.Unix(h.Checked, 0)) < time.Minute {
-		return h.inventoryCount, nil
+}
+
+func (s *DashboardService) serviceCount(ctx context.Context) (int, error) {
+	// The admin health request supplies the count on a cold cache. Never
+	// queue the rest of the dashboard behind systemd, Docker or the firewall.
+	if s.services.cfg.Features.PlatformMode != "dryrun" {
+		if s.healthMu.TryLock() {
+			h := s.health
+			s.healthMu.Unlock()
+			if h.InventoryCount != nil && time.Since(time.Unix(h.Checked, 0)) < time.Minute {
+				return *h.InventoryCount, nil
+			}
+		}
+		return 0, fmt.Errorf("inventory unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -140,63 +149,43 @@ func (s *DashboardService) serviceCount(ctx context.Context) (int, error) {
 }
 
 func (s *DashboardService) Build(ctx context.Context, admin bool) (DashboardMetrics, error) {
-	var websites, apps, db, redis, siteUsers int64
+	var websites, apps, db int64
 	var serviceCount int
 	var inventoryErr error
 	if admin {
-		websites, _ = s.repos.Websites.Count()
-		apps, _ = s.repos.GoApps.Count()
+		var err error
+		if websites, err = s.repos.Websites.Count(); err != nil {
+			return DashboardMetrics{}, err
+		}
+		if apps, err = s.repos.GoApps.Count(); err != nil {
+			return DashboardMetrics{}, err
+		}
 		serviceCount, inventoryErr = s.serviceCount(ctx)
-		db, _ = s.repos.Databases.Count()
-		redis, _ = s.repos.Redis.Count()
-		siteUsers, _ = s.repos.SiteUsers.Count()
+		if db, err = s.repos.Databases.Count(); err != nil {
+			return DashboardMetrics{}, err
+		}
 	}
 	live, _ := s.Live()
-	uptime := live.Uptime
-	osName := "unknown"
-	hostname := "unknown"
-	if h, err := host.Info(); err == nil {
-		uptime = humanUptime(h.Uptime)
-		hostname = h.Hostname
-		osName = stringsTrim(fmt.Sprintf("%s %s", h.Platform, h.PlatformVersion))
+	preview := s.Preview()
+	if preview.Hostname == "" {
+		s.refreshHost()
+		preview = s.Preview()
 	}
 	sizeCPU := fmt.Sprintf("%d", runtime.NumCPU())
 	sizeRAM := compactHumanBytes(live.MemoryTotal)
-	sizeDisk := compactHumanBytes(live.DiskTotal)
-	size := strings.Join([]string{
-		fmt.Sprintf("%s vCPU", sizeCPU),
-		fmt.Sprintf("%s RAM", sizeRAM),
-		fmt.Sprintf("%s Disk", sizeDisk),
-	}, " / ")
-	if sizeCPU == "" || sizeRAM == "" || sizeDisk == "" {
-		size = "unknown"
-		sizeCPU = "unknown"
-		sizeRAM = "unknown"
-		sizeDisk = "unknown"
-	}
-
 	return DashboardMetrics{
 		WebsitesCount:       websites,
 		AppsCount:           apps,
 		ServicesCount:       serviceCount,
 		ServicesUnavailable: inventoryErr != nil,
 		DatabasesCount:      db,
-		RedisCount:          redis,
-		SiteUsersCount:      siteUsers,
-		OperatingSystem:     osName,
-		Hostname:            hostname,
-		PublicIPv4:          s.resolvePublicIPv4(),
-		Size:                size,
+		OperatingSystem:     preview.OperatingSystem,
+		Hostname:            preview.Hostname,
 		SizeCPU:             sizeCPU,
 		SizeRAM:             sizeRAM,
-		SizeDisk:            sizeDisk,
 		DiskTotal:           humanBytes(live.DiskTotal),
 		DiskAvailable:       humanBytes(live.DiskFree),
-		CPUUsage:            live.CPUUsage,
-		MemoryUsedPct:       live.MemoryUsed,
-		DiskUsedPct:         live.DiskUsed,
-		Load1:               live.Load1,
-		Uptime:              uptime,
+		Uptime:              live.Uptime,
 	}, nil
 }
 
@@ -209,10 +198,12 @@ func (s *DashboardService) Live() (DashboardLiveMetrics, error) {
 		if err != nil {
 			return DashboardLiveMetrics{}, err
 		}
-		s.latest = metrics
+		s.mu.Lock()
+		s.preview.Live = metrics
+		s.mu.Unlock()
 		s.sampledAt = time.Now()
 	}
-	result := s.latest
+	result := s.preview.Live
 	result.CPUCoreUsage = append([]float64{}, result.CPUCoreUsage...)
 	return result, nil
 }
@@ -290,23 +281,17 @@ func (s *DashboardService) collectorLoop() {
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
 
-	initial, err := s.Live()
-	if err == nil {
-		_ = s.persistSnapshot(initial)
-	}
-	_ = s.cleanupSnapshots(false)
-
 	for {
+		s.refreshHost()
+		if metrics, err := s.Live(); err == nil {
+			_ = s.persistSnapshot(metrics)
+		}
+		_ = s.cleanupSnapshots(false)
 		select {
 		case <-s.stop:
 			return
 		case <-ticker.C:
 		}
-		metrics, mErr := s.Live()
-		if mErr == nil {
-			_ = s.persistSnapshot(metrics)
-		}
-		_ = s.cleanupSnapshots(false)
 	}
 }
 
@@ -417,41 +402,6 @@ func (s *DashboardService) cleanupSnapshots(force bool) error {
 	return s.repos.SystemData.PruneHistory(now)
 }
 
-func (s *DashboardService) resolvePublicIPv4() string {
-	s.mu.Lock()
-	if s.lastPublicIP != "" && time.Since(s.lastPublicIPCheckAt) < 10*time.Minute {
-		ip := s.lastPublicIP
-		s.mu.Unlock()
-		return ip
-	}
-	s.mu.Unlock()
-
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	resp, err := client.Get("https://api.ipify.org")
-	if err != nil {
-		return s.rememberPublicIP("Unavailable")
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64))
-	if err != nil {
-		return s.rememberPublicIP("Unavailable")
-	}
-	ipText := stringsTrim(string(raw))
-	ip := net.ParseIP(ipText)
-	if ip == nil || ip.To4() == nil {
-		return s.rememberPublicIP("Unavailable")
-	}
-	return s.rememberPublicIP(ipText)
-}
-
-func (s *DashboardService) rememberPublicIP(ip string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.lastPublicIP = ip
-	s.lastPublicIPCheckAt = time.Now()
-	return ip
-}
-
 func humanUptime(seconds uint64) string {
 	d := time.Duration(seconds) * time.Second
 	days := int(d.Hours()) / 24
@@ -492,10 +442,6 @@ func avg(items []float64) float64 {
 		total += v
 	}
 	return total / float64(len(items))
-}
-
-func stringsTrim(v string) string {
-	return strings.TrimSpace(v)
 }
 
 func safeIOCounters() (stats []gnet.IOCountersStat, err error) {

@@ -1,0 +1,93 @@
+<div class="manage-panel pa pm-cache" data-panel="varnish">
+  <section class="surface">
+    <form action="/websites/{{ Item.ID }}/manage/varnish" method="post" {{ if ManagedVhost }}id="varnish-policy"{{ end }}>
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <div class="pa-head">
+        <h3>Varnish policy</h3>
+        <div class="pa-actions">
+          <span class="pa-draft" data-cache-draft role="status"></span>
+          <label class="relative inline-flex items-center">
+            <input type="checkbox" name="enabled" value="true" class="sr-only peer" {{ if VarnishCfg && VarnishCfg.Enabled }}checked{{ end }} {{ if CacheBlocked }}disabled{{ end }} aria-label="Varnish policy">
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+      </div>
+      {{ if ManagedVhost }}
+      <dl class="cache-status">
+        <div><dt>Saved policy</dt><dd>{{ if CacheOn }}Enabled{{ else }}Off{{ end }}</dd></div>
+        <div><dt>Varnish service</dt><dd>{{ if CacheReady }}Active{{ else }}{{ CacheStatus }}{{ end }}</dd></div>
+        <div><dt>Traffic routing</dt><dd class="pm-warning-text">Unverified</dd></div>
+      </dl>
+      <p class="pm-warning">Traffic routing is unverified. Managed Nginx does not forward requests to Varnish. This policy only applies to traffic routed through local Varnish.</p>
+      {{ if CacheBlocked }}
+      <div class="cache-blocked">
+        <strong>Policy activation unavailable</strong>
+        {{ if !CacheReady }}<p>Varnish must be running. {{ if IsAdmin }}<a class="pm-link" href="/settings?tab=services">Check services</a>{{ else }}Ask an administrator to check the service.{{ end }}</p>{{ end }}
+        {{ if !Item.Enabled }}<p>This platform is disabled. <a class="pm-link" href="#settings">Review General</a></p>{{ end }}
+        {{ if len(IPBlocks) || len(BotBlocks) || (BasicAuth && BasicAuth.Enabled) }}
+        <p>Incompatible with the current <a class="pm-link" href="#security">security settings</a>.</p>
+        <ul>
+          {{ if len(IPBlocks) }}<li>IP access rules are active.</li>{{ end }}
+          {{ if len(BotBlocks) }}<li>Bot blocking is active.</li>{{ end }}
+          {{ if BasicAuth && BasicAuth.Enabled }}<li>Basic authentication is enabled.</li>{{ end }}
+        </ul>
+        {{ end }}
+      </div>
+      {{ else }}
+      <p class="pa-note" data-cache-off {{ if CacheOn }}hidden{{ end }}>Turn on the policy to edit it. Disabling keeps the saved settings.</p>
+      {{ end }}
+      {{ end }}
+      <p class="pa-note">Varnish server · <code>{{ if VarnishCfg }}{{ VarnishCfg.Server }}{{ else }}127.0.0.1:6081{{ end }}</code></p>
+      {{ if ManagedVhost }}<button class="pm-link mt-3" type="button" data-cache-view hidden aria-controls="cache-fields" aria-expanded="false">View settings</button>{{ end }}
+      <fieldset id="cache-fields" {{ if CacheBlocked || (ManagedVhost && !CacheOn) }}disabled{{ end }} class="min-w-0">
+        <input type="hidden" name="server" value="{{ if VarnishCfg }}{{ VarnishCfg.Server }}{{ else }}127.0.0.1:6081{{ end }}">
+        <div class="cfg-line" data-preset>
+          <label>Cache lifetime
+            <select class="field mt-2" aria-label="Cache lifetime">
+              <option value="3600">1 hour</option><option value="21600">6 hours</option>
+              <option value="86400">1 day</option><option value="604800">7 days</option><option value="">Custom</option>
+            </select>
+          </label>
+          <label>Seconds
+            <input class="field mt-2" name="cache_lifetime" required min="1" max="31536000" type="number" value="{{ if VarnishCfg }}{{ VarnishCfg.CacheLifetime }}{{ else }}604800{{ end }}">
+          </label>
+          <label>Cache tag prefix
+            <input class="field mt-2" name="cache_tag_prefix" maxlength="60" pattern="[a-zA-Z0-9_\-]{1,60}" value="{{ if VarnishCfg }}{{ VarnishCfg.CacheTagPrefix }}{{ end }}" placeholder="Se10">
+          </label>
+        </div>
+        <p class="pa-note">Use 1 to 31,536,000 seconds. The optional tag prefix affects response headers only.</p>
+        <div class="cache-excludes">
+          <label>Skip cache for query parameters
+            <input class="field mt-2" name="excluded_params" value="{{ if VarnishCfg }}{{ VarnishCfg.ExcludedParams }}{{ end }}" placeholder="__SID,noCache">
+            <span>Separate names with commas.{{ if ManagedVhost }} Leave blank to use __SID and noCache.{{ end }}</span>
+          </label>
+          <label>Skip cache for path prefixes
+            <textarea class="field mt-2" name="excludes" rows="3" placeholder="/admin/&#10;/cart/">{{ if VarnishCfg }}{{ VarnishCfg.Excludes }}{{ end }}</textarea>
+            <span>One literal prefix per line. Use /admin/ for the entire directory.</span>
+          </label>
+        </div>
+      </fieldset>
+      <div class="cfg-save">
+        <button class="btn btn-primary" type="submit" {{ if ManagedVhost && !CacheOn }}disabled{{ end }}>{{ if CacheBlocked && CacheOn }}Disable policy{{ else }}Save{{ end }}</button>
+      </div>
+    </form>
+  </section>
+  <section class="surface">
+    <h3>Purge Cache</h3>
+    {{ if CacheOn && CacheReady }}
+    <form action="/websites/{{ Item.ID }}/manage/varnish" method="post" class="cfg-line" data-confirm data-confirm-title="Purge path" data-confirm-cta="Purge path">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <input type="hidden" name="cache_action" value="purge-path">
+      <label>Exact path<input class="field mt-2" name="purge_path" required maxlength="120" placeholder="/news"></label>
+      <button class="btn" type="submit">Purge path</button>
+    </form>
+    <p class="pa-note">Clears this path and its query variants. Omit the domain and query string.</p>
+    <form class="pa-row" action="/websites/{{ Item.ID }}/manage/varnish" method="post" data-confirm-title="Purge entire site" data-confirm-cta="Purge entire site" data-confirm-message="Clear all cached paths for {{ Item.Name }} and its aliases?">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <input type="hidden" name="cache_action" value="purge-site">
+      <p>All cached paths on this site and its aliases</p>
+      <button class="btn btn-danger" type="submit">Purge entire site</button>
+    </form>
+    {{ else }}<p class="pa-note">Purging requires an enabled managed policy and an active Varnish service.</p>{{ end }}
+  </section>
+</div>

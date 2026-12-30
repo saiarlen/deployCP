@@ -16,7 +16,7 @@ func (h *AuthHandler) Factor(c *fiber.Ctx) error {
 	}
 	current, _ := c.Locals("verified_login").(string)
 	protectFactorPage(c)
-	data := fiber.Map{"Approval": false, "EnrollmentRequired": false, "CSRFToken": csrfTokenFromContext(c), "Accent": c.Locals("ui_accent"), "Theme": c.Locals("ui_theme"), "Codes": []string{}}
+	data := fiber.Map{"AssetVersion": AssetVersion(), "Approval": false, "EnrollmentRequired": false, "CSRFToken": csrfTokenFromContext(c), "Accent": c.Locals("ui_accent"), "Theme": c.Locals("ui_theme"), "Codes": []string{}}
 	fail := func(message string) error {
 		h.base.Sessions.SetFlash(c, message)
 		return c.Redirect("/profile#two-factor")

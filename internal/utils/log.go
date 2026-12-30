@@ -12,6 +12,16 @@ const maxLogBytes = 2 << 20
 // TailLog preserves Split/Join semantics (including a final empty line), but
 // scans backward and limits the response even for a single oversized entry.
 func TailLog(path string, lines int) (string, error) {
+	return tailLog(path, lines, false)
+}
+
+// TailLogEntries counts a final newline as a terminator, as in tail -n.
+// Keep the newline in the result so a final blank entry remains distinguishable.
+func TailLogEntries(path string, lines int) (string, error) {
+	return tailLog(path, lines, true)
+}
+
+func tailLog(path string, lines int, skipTerminator bool) (string, error) {
 	if lines <= 0 {
 		return "", nil
 	}
@@ -42,6 +52,9 @@ func TailLog(path string, lines int) (string, error) {
 		buf := block[:count]
 		if _, err := f.ReadAt(buf, start); err != nil {
 			return "", err
+		}
+		if skipTerminator && start+count == size {
+			buf = bytes.TrimSuffix(buf, []byte("\n"))
 		}
 		for lines > 0 {
 			pos := bytes.LastIndexByte(buf, '\n')

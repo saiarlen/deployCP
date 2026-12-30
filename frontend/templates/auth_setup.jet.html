@@ -4,14 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ Title }} - {{ AppName }}</title>
-  <link rel="stylesheet" href="/assets/vendor/utilities.css">
+  <link rel="stylesheet" href="/assets/vendor/utilities.css?v={{ AssetVersion }}">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
 
-  <script src="/assets/vendor/lucide.min.js"></script>
-  <link rel="stylesheet" href="/assets/vendor/panel.css?v={{ AssetVersion }}">
-  <script type="module" src="/assets/vendor/panel.js?v={{ AssetVersion }}"></script>
+  <script defer src="/assets/vendor/auth-icons.js?v={{ AssetVersion }}"></script>
+  <link rel="stylesheet" href="/assets/vendor/auth.css?v={{ AssetVersion }}">
+  <script type="module" src="/assets/vendor/auth.js?v={{ AssetVersion }}"></script>
 </head>
 <body class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}">
+  {{ if Theme == "system" }}<script>document.body.classList.toggle('light-theme', !matchMedia('(prefers-color-scheme:dark)').matches);</script>{{ end }}
   <div class="auth-shell">
     <div class="auth-topbar">
       <div class="auth-brand">

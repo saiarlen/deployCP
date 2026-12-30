@@ -315,6 +315,7 @@ func (h *AppHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		"DBTools":          databaseToolVisibility(c, h.settings),
 		"AdminerURL":       h.databaseService.AdminerURL(),
 		"SSHUsers":         sshUsers,
+		"SSHCommands":      accountSSHCommands(c.Context(), h.base.Config.App.Separated, serverAddress, sshUsers),
 		"PrimarySSHUserID": primarySSHUserID,
 		"FTPUsers":         ftpUsers,
 		"DefaultHomeDir":   defaultHomeDir,
@@ -416,7 +417,7 @@ func (h *AppHandler) Action(c *fiber.Ctx) error {
 	if kind, refID, ok := platformRefFromReferer(c.Get("Referer")); ok && kind == utils.PlatformKindWebsite && refID == id {
 		return c.Redirect(platformURLWithTab(kind, id, "runtime"))
 	}
-	return c.Redirect(platformURL("app", id))
+	return c.Redirect(platformURLWithTab("app", id, "runtime"))
 }
 
 func (h *AppHandler) ManageCreateDatabase(c *fiber.Ctx) error {
@@ -494,7 +495,7 @@ func (h *AppHandler) ManageUpdateDatabasePassword(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
-	app, _, err := h.appDatabaseItem(id, dbid)
+	app, connection, err := h.appDatabaseItem(id, dbid)
 	if err != nil {
 		h.base.Sessions.Failure(c, err)
 		return c.Redirect(platformURLWithTab("app", id, "databases"))
@@ -503,7 +504,11 @@ func (h *AppHandler) ManageUpdateDatabasePassword(c *fiber.Ctx) error {
 	if err := h.databaseService.UpdateDatabasePassword(dbid, password, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		h.base.Sessions.Success(c, "Database password updated")
+		message := "Database password updated"
+		if !services.LocalDatabaseHost(connection.Host) {
+			message = "Saved connection password updated. The external database is unchanged."
+		}
+		h.base.Sessions.Success(c, message)
 	}
 	return c.Redirect(platformURLWithTab("app", app.ID, "databases"))
 }

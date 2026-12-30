@@ -257,7 +257,7 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	firewallBackend := ""
 	firewallHostActive := false
 	firewallUnavailable := false
-	if h.firewallService != nil && !h.base.Config.App.Separated {
+	if activeTab == "firewall" && h.firewallService != nil && !h.base.Config.App.Separated {
 		backend, active, rules, err := h.firewallService.HostStatus(c.Context())
 		if err != nil {
 			// A background status lookup must not replace the preceding action's result.
@@ -311,23 +311,25 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 		}
 	}
 
-	customDomain, _ := h.service.Get("panel_custom_domain")
-	proftpdMasqueradeAddress, _ := h.service.Get("proftpd_masquerade_address")
-	panelTimezone, _ := h.service.Get("panel_timezone")
+	// Combined already contains the stored values overlaid on defaults.
+	values := make(map[string]string, len(items))
+	for _, item := range items {
+		values[item.Key] = item.Value
+	}
+	customDomain := values["panel_custom_domain"]
+	proftpdMasqueradeAddress := values["proftpd_masquerade_address"]
+	panelTimezone := values["panel_timezone"]
 	if panelTimezone == "" {
 		panelTimezone = "UTC"
 	}
-	basicAuthEnabled := false
-	if v, _ := h.service.Get("panel_basic_auth_enabled"); strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1" || strings.EqualFold(strings.TrimSpace(v), "on") {
-		basicAuthEnabled = true
-	}
-	basicAuthUsername, _ := h.service.Get("panel_basic_auth_username")
-	panelRobotsBlocked := settingBool(h.service, "panel_robots_block_enabled")
-	panelIPAllowlist, _ := h.service.Get("panel_ip_allowlist")
-	panelIPDenylist, _ := h.service.Get("panel_ip_denylist")
-	panelUserAgentDenylist, _ := h.service.Get("panel_user_agent_denylist")
-	panelRateLimitEnabled := settingBool(h.service, "panel_rate_limit_enabled")
-	panelRateLimitPerMinute := settingInt(h.service, "panel_rate_limit_per_min", 300)
+	basicAuthEnabled := settingBool(values["panel_basic_auth_enabled"])
+	basicAuthUsername := values["panel_basic_auth_username"]
+	panelRobotsBlocked := settingBool(values["panel_robots_block_enabled"])
+	panelIPAllowlist := values["panel_ip_allowlist"]
+	panelIPDenylist := values["panel_ip_denylist"]
+	panelUserAgentDenylist := values["panel_user_agent_denylist"]
+	panelRateLimitEnabled := settingBool(values["panel_rate_limit_enabled"])
+	panelRateLimitPerMinute := settingInt(values["panel_rate_limit_per_min"], 300)
 
 	updateView := services.UpdateView{}
 	if h.updateService != nil {
@@ -339,7 +341,10 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	if activeTab == "services" {
 		runtimeCards = h.runtimeCards()
 	}
-	platformOptions := h.platformOptions(runtimeCards)
+	platformOptions, optionsErr := h.platformOptions(runtimeCards)
+	if optionsErr != nil {
+		return fiber.NewError(fiber.StatusServiceUnavailable, "Cannot load platform assignments. Refresh settings and try again.")
+	}
 	portInfo := services.PortInfoView{}
 	if activeTab == "ports" && h.portInfoService != nil {
 		portInfo = h.portInfoService.View(c.Context(), c.Query("port"))
@@ -1285,110 +1290,52 @@ func (h *SettingsHandler) userPlatformAccessMap(users []models.User) map[uint][]
 	return out
 }
 
-func (h *SettingsHandler) platformOptions(cards []runtimeCard) []settingsPlatformOption {
-	options := []settingsPlatformOption{}
-	if h.websiteService == nil || h.appService == nil {
-		return options
+func (h *SettingsHandler) platformOptions(cards []runtimeCard) ([]settingsPlatformOption, error) {
+	if h.appService == nil {
+		return []settingsPlatformOption{}, nil
 	}
-	websites, wErr := h.websiteService.List()
-	if wErr != nil {
-		return options
+	sites, err := h.appService.SettingsPlatforms(len(cards) > 0)
+	if err != nil {
+		return nil, err
 	}
-	apps, aErr := h.appService.List()
-	if aErr != nil {
-		return options
-	}
-
-	// Reuse the lists already loaded for user assignments. Removal still checks
-	// defaults, shell fallbacks and the privileged registry independently.
+	// Count a platform once even if both the SSH shell and runtime use the same
+	// version. Runtime removal still performs its own authoritative checks.
 	for i, card := range cards {
 		counts := make(map[string]int)
 		for _, entry := range card.Catalog.Entries {
-			ids := map[uint]bool{}
-			for _, site := range websites {
-				if siteUsesVersion(site, card.Kind, entry.Version) {
-					ids[site.ID] = true
+			counts[entry.Version] = 0
+			for _, site := range sites {
+				attached := strings.EqualFold(site.AppRuntime, card.Kind) && strings.EqualFold(envVarValue(site.EnvVars, "RUNTIME_VERSION"), entry.Version)
+				if attached || siteUsesVersion(site, card.Kind, entry.Version) {
+					counts[entry.Version]++
 				}
 			}
-			for _, app := range apps {
-				if strings.EqualFold(app.Runtime, card.Kind) && strings.EqualFold(strings.TrimSpace(envVarValue(app.EnvVars, "RUNTIME_VERSION")), entry.Version) {
-					if app.WebsiteID != nil && *app.WebsiteID != 0 {
-						ids[*app.WebsiteID] = true
-					} else {
-						counts[entry.Version]++
-					}
-				}
-			}
-			counts[entry.Version] += len(ids)
 		}
 		cards[i].Assigned = counts
 	}
-
-	linkedWebsiteIDs := make(map[uint]struct{}, len(apps))
-	for _, app := range apps {
-		if app.WebsiteID != nil && *app.WebsiteID > 0 {
-			linkedWebsiteIDs[*app.WebsiteID] = struct{}{}
-		}
-	}
-	websiteByID := make(map[uint]models.Website, len(websites))
-	for _, site := range websites {
-		websiteByID[site.ID] = site
-	}
-
-	for _, site := range websites {
-		if _, linked := linkedWebsiteIDs[site.ID]; linked {
-			continue
-		}
+	options := make([]settingsPlatformOption, 0, len(sites))
+	for _, site := range sites {
 		domain := primaryWebsiteDomain(site.Domains)
-		runtime := strings.TrimSpace(site.Type)
+		kind, runtime := "website", strings.TrimSpace(site.Type)
+		if site.AppRuntime != "" {
+			kind, runtime = "app", strings.ToLower(strings.TrimSpace(site.AppRuntime))
+		}
 		if runtime == "" {
-			runtime = "website"
+			runtime = kind
 		}
 		label := strings.TrimSpace(site.Name)
-		if domain != "" {
+		switch {
+		case kind == "app" && domain != "":
+			label = fmt.Sprintf("%s (%s · %s)", label, domain, runtime)
+		case kind == "app":
+			label = fmt.Sprintf("%s (%s)", label, runtime)
+		case domain != "":
 			label = fmt.Sprintf("%s (%s)", label, domain)
 		}
-		options = append(options, settingsPlatformOption{
-			ID:      site.ID,
-			Name:    site.Name,
-			Domain:  domain,
-			Runtime: runtime,
-			Kind:    "website",
-			Label:   label,
-		})
+		options = append(options, settingsPlatformOption{ID: site.ID, Name: site.Name, Domain: domain, Runtime: runtime, Kind: kind, Label: label})
 	}
-
-	for _, app := range apps {
-		domain := ""
-		if app.WebsiteID != nil {
-			if site, ok := websiteByID[*app.WebsiteID]; ok {
-				domain = primaryWebsiteDomain(site.Domains)
-			}
-		}
-		runtime := strings.TrimSpace(strings.ToLower(app.Runtime))
-		if runtime == "" {
-			runtime = "app"
-		}
-		label := strings.TrimSpace(app.Name)
-		if domain != "" {
-			label = fmt.Sprintf("%s (%s · %s)", label, domain, runtime)
-		} else {
-			label = fmt.Sprintf("%s (%s)", label, runtime)
-		}
-		options = append(options, settingsPlatformOption{
-			ID:      app.ID,
-			Name:    app.Name,
-			Domain:  domain,
-			Runtime: runtime,
-			Kind:    "app",
-			Label:   label,
-		})
-	}
-
-	sort.Slice(options, func(i, j int) bool {
-		return strings.ToLower(options[i].Label) < strings.ToLower(options[j].Label)
-	})
-	return options
+	sort.Slice(options, func(i, j int) bool { return strings.ToLower(options[i].Label) < strings.ToLower(options[j].Label) })
+	return options, nil
 }
 
 func (h *SettingsHandler) isProtectedUsername(username string) bool {
@@ -1486,20 +1433,12 @@ func tailPanelLog(path string, lines int) (string, error) {
 	return utils.TailLog(path, lines)
 }
 
-func settingBool(service *services.SettingsService, key string) bool {
-	if service == nil {
-		return false
-	}
-	value, _ := service.Get(key)
+func settingBool(value string) bool {
 	value = strings.TrimSpace(value)
 	return strings.EqualFold(value, "true") || value == "1" || strings.EqualFold(value, "on")
 }
 
-func settingInt(service *services.SettingsService, key string, fallback int) int {
-	if service == nil {
-		return fallback
-	}
-	value, _ := service.Get(key)
+func settingInt(value string, fallback int) int {
 	n, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil {
 		return fallback

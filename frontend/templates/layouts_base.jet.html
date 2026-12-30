@@ -4,22 +4,63 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ Title }} - {{ AppName }}</title>
-  <link rel="stylesheet" href="/assets/vendor/utilities.css">
+  {{ range _, module := PreloadModules }}
+  <link rel="modulepreload" href="/assets/vendor/{{ module }}">
+  {{ end }}
+  <link rel="stylesheet" href="/assets/vendor/utilities.css?v={{ AssetVersion }}">
 
   <link rel="icon" type="image/svg+xml" href="{{ deployCPFaviconURL() }}">
   <link rel="shortcut icon" href="{{ deployCPFaviconURL() }}">
   <link rel="apple-touch-icon" href="{{ deployCPFaviconURL() }}">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
   <meta name="csrf-token" content="{{ CSRFToken }}">
-  <script src="/assets/vendor/lucide.min.js"></script>
+  <script defer src="/assets/vendor/lucide.min.js?v={{ AssetVersion }}"></script>
   <link rel="stylesheet" href="/assets/vendor/panel.css?v={{ AssetVersion }}">
-  <script type="module" src="/assets/vendor/panel.js?v={{ AssetVersion }}"></script>
+  <script id="panel-entry" type="module" src="/assets/vendor/panel.js?v={{ AssetVersion }}"></script>
 </head>
-<body data-page="{{ Page }}" class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}">
+<body data-page="{{ Page }}" data-accent="{{ Accent }}" data-theme="{{ ThemeChoice }}" class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}">
+  <script>
+    // Set the layout before the first visible element. Without JS the server
+    // links and forms remain visible. A stalled module must never strand them.
+    const panelBody = document.body;
+    if (panelBody.dataset.theme === 'system') {
+      panelBody.classList.toggle('light-theme', !matchMedia('(prefers-color-scheme:dark)').matches);
+    }
+    try { panelBody.classList.toggle('folded', localStorage.getItem('dc.fold') === 'true'); } catch {}
+    panelBody.classList.add('dc-loading');
+    const showFallback = () => panelBody.classList.remove('dc-loading');
+    document.getElementById('panel-entry').addEventListener('error', showFallback);
+    setTimeout(showFallback, 6000);
+    document.addEventListener('DOMContentLoaded', () => {
+      if (!window.panel) showFallback();
+    });
+
+    // Fail closed while the confirmation module is loading.
+    document.addEventListener('submit',function(e) {
+      if (e.target.method==='post' && document.body.dataset.confirmReady!=='true') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        alert('The panel controls are unavailable. Reload the page before submitting.');
+      }
+    }, true);
+  </script>
   <div id="ui-root" class="app-shell">
 
     <div id="dc-shell" data-managed="{{ if HostManaged && CanAccessSettings }}true{{ else }}false{{ end }}" data-name="{{ AppName }}" data-token="{{ CSRFToken }}" data-host="{{ if isset(PanelHost) }}{{ PanelHost }}{{ end }}" data-title="{{ Title }}" data-role="{{ AuthUserRole }}" data-admin="{{ if CanAccessSettings }}true{{ else }}false{{ end }}" data-version="{{ AppVersion }}{{ if AppVersionIsDev && AppVersion!="dev" }} dev{{ end }}" data-user="{{ if AuthUser }}{{ authUserLabel(AuthUser) }}{{ else }}Account{{ end }}" data-theme="{{ if isset(ThemeChoice) }}{{ ThemeChoice }}{{ end }}" data-accent="{{ if isset(Accent) }}{{ Accent }}{{ end }}">
-      <nav class="dc-fallback"><a href="/">Dashboard</a> · <a href="/platforms">Platforms</a> · <a href="/docker">Docker</a> · <a href="/profile">Profile</a>{{ if CanAccessSettings }} · <a href="/settings">Settings</a>{{ end }}</nav>
+      <div class="dc-preview" aria-hidden="true">
+        <div class="dc shell-nav">
+          <div class="shell-brand">
+            <svg width="26" height="28" viewBox="0 0 30 32" fill="currentColor"><path d="M14 1h13L15 15H2z"/><path d="M13 12h15L8 32l5-14H1l2-3h8z"/></svg>
+            <span>{{ AppName }}</span>
+          </div>
+          <div class="boot-links"></div>
+        </div>
+        <div class="shell-bar"><div class="shell-inner"><span></span><span></span></div></div>
+      </div>
+      <nav class="dc-fallback" aria-label="Basic navigation">
+        <p role="status">Some controls are unavailable. Reload the page to retry.</p>
+        <a href="/">Dashboard</a> · <a href="/platforms">Platforms</a> · <a href="/docker">Docker</a> · <a href="/profile">Profile</a>{{ if CanAccessSettings }} · <a href="/settings">Settings</a>{{ end }}
+      </nav>
     </div>
     <div id="dc-confirm"></div>
     <div id="dc-feedback"></div>
@@ -47,7 +88,7 @@
 
         {{ end }}
         {{ if Flash != "" }}
-          <div id="app-flash" class="flash-banner hidden" {{ if isset(Notice) }}data-kind="{{ Notice.Kind }}" data-code="{{ Notice.Code }}" data-reference="{{ Notice.Reference }}" data-hint="{{ Notice.Hint }}"{{ end }} data-flash="{{ Flash }}">{{ Flash }}</div>
+          <div id="app-flash" class="flash-banner dc-fallback-content" {{ if isset(Notice) }}data-kind="{{ Notice.Kind }}" data-code="{{ Notice.Code }}" data-reference="{{ Notice.Reference }}" data-hint="{{ Notice.Hint }}"{{ end }} data-flash="{{ Flash }}">{{ Flash }}</div>
         {{ end }}
 
         <div class="page-body">
@@ -60,7 +101,7 @@
     <footer class="app-footer">
       <span>&copy; {{ CurrentYear }} <a href="https://saiarlen.com" target="_blank" rel="noopener">Saiarlen</a>. All rights reserved.</span>
       {{ if CanAccessSettings }}<a class="build-version" href="/updates">{{ else }}<span class="build-version">{{ end }}
-        DeployCP {{ if AppVersion!="dev" }}{{ AppVersion }}{{ end }}{{ if AppVersionIsDev || AppVersion=="dev" }}<small>Dev</small>{{ end }}
+        <svg width="12" height="14" viewBox="0 0 30 32" aria-hidden="true" fill="currentColor"><path d="M14 1h13L15 15H2zM13 12h15L8 32l5-14H1l2-3h8z"/></svg>DeployCP {{ if AppVersion!="dev" }}{{ AppVersion }}{{ end }}{{ if AppVersionIsDev || AppVersion=="dev" }}<small>Dev</small>{{ end }}
       {{ if CanAccessSettings }}</a>{{ else }}</span>{{ end }}
     </footer>
   </div>
@@ -72,15 +113,6 @@
       const bytes = crypto.getRandomValues(new Uint8Array(18));
       return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_');
     }
-
-    // Fail closed while the confirmation module is loading.
-    document.addEventListener('submit',function(e) {
-      if (e.target.method==='post' && document.body.dataset.confirmReady!=='true') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        alert('The panel is still loading. Refresh the page if this continues.');
-      }
-    }, true);
   </script>
 </body>
 </html>

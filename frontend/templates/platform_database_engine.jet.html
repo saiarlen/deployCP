@@ -1,0 +1,77 @@
+{{ redis := engine == "redis" }}
+{{ resource := "database" }}
+{{ if redis }}{{ resource = "redis" }}{{ end }}
+<section class="db-engine">
+  <header class="pa-name">
+    <span class="db-mark" aria-hidden="true"><span class="runtime-logo" data-logo="{{ engine }}"></span></span>
+    <h3>{{ if redis }}Redis{{ else if engine == "postgres" }}PostgreSQL{{ else }}MariaDB / MySQL{{ end }}</h3>
+    <span class="db-count">{{ len(rows) }}</span>
+  </header>
+  {{ range _, db := rows }}
+  {{ local := localDatabase(db.Host) }}
+  {{ address := databaseAddress(db.Host, db.Port) }}
+  <article class="db-row">
+    <div>
+      <div class="pa-name">
+        <strong>{{ if redis }}{{ if db.Label }}{{ db.Label }}{{ else }}{{ address }}{{ end }}{{ else }}{{ db.Database }}{{ end }}</strong>
+        <span class="badge badge-neutral">{{ if local }}Local{{ else }}External{{ end }}</span>
+      </div>
+      <div class="db-meta">
+        {{ if !redis && db.Label }}<span>{{ db.Label }}</span>{{ end }}
+        {{ if !redis || db.Label }}<code>{{ address }}</code>{{ end }}
+        <span>{{ if redis }}DB <code>{{ db.DB }}</code>{{ else }}User <code>{{ db.Username }}</code>{{ end }}</span>
+      </div>
+    </div>
+    <div class="db-card-actions">
+      {{ if redis }}
+        {{ if DBTools.Redis }}<a class="btn btn-sm" href="{{ dbRoot }}/{{ dbOwner.ID }}/manage/redis/{{ db.ID }}/info"><i data-lucide="activity"></i>Info</a>{{ end }}
+      {{ else if (engine == "postgres" && DBTools.Postgres) || (engine == "mariadb" && DBTools.MariaDB) }}
+        <a class="btn btn-sm" href="{{ dbRoot }}/{{ dbOwner.ID }}/manage/database/{{ db.ID }}/{{ if engine == "postgres" }}postgres-{{ end }}adminer" target="_blank" rel="noreferrer" title="Open in Adminer"><i data-lucide="table-2"></i>Adminer</a>
+      {{ end }}
+      <div data-pm-menu="Connection actions for {{ if redis }}{{ address }} DB {{ db.DB }}{{ else }}{{ db.Database }}{{ end }}">
+        <button type="button" class="platform-copy-action" data-copy-value="{{ address }}">Copy address</button>
+        <button type="button" class="platform-copy-action" data-copy-value="{{ db.Host }}">Copy host</button>
+        <button type="button" class="platform-copy-action" data-copy-value="{{ db.Port }}">Copy port</button>
+        {{ if redis }}
+        <button type="button" class="platform-copy-action" data-copy-value="{{ db.DB }}">Copy DB number</button>
+        {{ else }}
+        <button type="button" class="platform-copy-action" data-copy-value="{{ db.Database }}">Copy database name</button>
+        <button type="button" class="platform-copy-action" data-copy-value="{{ db.Username }}">Copy username</button>
+        {{ end }}
+        <button type="button" data-pa-open="db-{{ engine }}-{{ db.ID }}">{{ if local }}Change password{{ else }}Update saved credentials{{ end }}</button>
+        <form action="{{ dbRoot }}/{{ dbOwner.ID }}/manage/{{ resource }}/{{ db.ID }}/delete" method="post"
+          {{ if redis && local }}
+          data-confirm-title="Remove Redis instance" data-confirm-cta="Remove instance"
+          data-confirm-message="Stop and remove the Redis instance on {{ address }}? Apps using it will lose access.{{ if ManagedRestore }} Its data files will remain on the server for recovery.{{ end }}">
+          {{ else if redis }}
+          data-confirm-message="Remove the saved connection to Redis on {{ address }}? The external server and its data will stay in place." data-confirm-cta="Remove connection">
+          {{ else if local }}
+          data-confirm-title="Delete database" data-confirm-cta="Delete database"
+          data-confirm-message="Permanently delete {{ db.Database }}, all its data and the database user {{ db.Username }} on {{ address }}? Make sure you have a backup."
+          data-confirm-input-match="{{ db.Database }}">
+          <input type="hidden" name="confirm_database" value="">
+          {{ else }}
+          data-confirm-message="Remove the saved connection to {{ db.Database }} on {{ address }}? The external database and user will stay in place." data-confirm-cta="Remove connection">
+          {{ end }}
+          <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+          <button class="btn btn-sm btn-danger" type="submit">{{ if !local }}Remove connection{{ else if redis }}Remove instance{{ else }}Delete database{{ end }}</button>
+        </form>
+      </div>
+    </div>
+    <dialog id="db-{{ engine }}-{{ db.ID }}" class="pm-dialog pm-form-dialog">
+      <button type="button" class="btn pm-close" data-close-dialog>Close</button>
+      <h3>{{ if local }}Change password{{ else }}Update saved credentials{{ end }}</h3>
+      <form class="db-fields" data-db-validate {{ if ManagedRestore && local }}data-managed-db="{{ engine }}"{{ end }} action="{{ dbRoot }}/{{ dbOwner.ID }}/manage/{{ resource }}/{{ db.ID }}/password" method="post">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <strong>{{ if redis }}Redis DB {{ db.DB }}{{ else }}{{ db.Username }} · {{ db.Database }}{{ end }}</strong>
+        <code>{{ address }}</code>
+        <p>{{ if local }}Update the password in any apps that use this account.{{ else }}Enter the current password for the external server. Only the saved connection changes here.{{ end }}</p>
+        {{ include "platform_database_password" }}
+        <div class="db-submit"><button class="btn btn-primary" type="submit">{{ if local }}Change password{{ else }}Save credentials{{ end }}</button></div>
+      </form>
+    </dialog>
+  </article>
+  {{ else }}
+    <p class="pa-note">No connections yet.</p>
+  {{ end }}
+</section>

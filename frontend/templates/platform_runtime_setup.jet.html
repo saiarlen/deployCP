@@ -1,0 +1,134 @@
+<div class="surface p-5 rt-setup" data-runtime-section>
+    <div class="settings-section-head">
+      <div>
+        <h3 class="settings-section-title">Runtime Setup</h3>
+        <p class="settings-section-copy">{{ if RuntimeSetupLocked }}Configure {{ RuntimeSetupLabel }} for this site. {{ end }}Upload your application in <a class="pm-link" href="#file-manager">File Manager</a> before starting the service.</p>
+      </div>
+    </div>
+      <form id="create-app-form" action="/websites/{{ Item.ID }}/manage/create-app" method="post" data-runtime-loading>
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        {{ if RuntimeSetupLocked }}
+        <input type="hidden" name="runtime_version" value="{{ Item.ShellRuntimeVersion }}">
+        {{ end }}
+        <div class="rt-grid">
+          <label class="block text-sm font-medium">Runtime
+            {{ if RuntimeSetupLocked }}
+            <input type="hidden" name="runtime" id="ca-runtime" data-root="{{ Item.RootPath }}" value="{{ RuntimeSetupRuntime }}">
+            <strong class="pm-fixed">{{ RuntimeSetupLabel }}</strong>
+            <span class="text-xs opacity-50 mt-1">Fixed for this platform.</span>
+            {{ else }}
+            <select class="field mt-2" name="runtime" id="ca-runtime" data-root="{{ Item.RootPath }}">
+              <option value="go">Go</option>
+              <option value="python">Python</option>
+              <option value="node">Node.js</option>
+              <option value="binary" selected>Binary / Other</option>
+            </select>
+              {{ end }}
+            </label>
+            {{ if !RuntimeSetupLocked }}
+            <label class="block text-sm font-medium">Runtime Version
+              <div class="ca-version-choice ca-version-go" style="display:none">
+                <select class="field mt-2 ca-version-control" data-runtime-version="go" data-field-name="runtime_version">
+                  {{ range _, v := GoVersions }}
+                  <option value="{{ v }}">{{ v }}</option>
+                  {{ end }}
+                </select>
+              </div>
+              <div class="ca-version-choice ca-version-python" style="display:none">
+                <select class="field mt-2 ca-version-control" data-runtime-version="python" data-field-name="runtime_version">
+                  {{ range _, v := PythonVersions }}
+                  <option value="{{ v }}">{{ v }}</option>
+                  {{ end }}
+                </select>
+              </div>
+              <div class="ca-version-choice ca-version-node" style="display:none">
+                <select class="field mt-2 ca-version-control" data-runtime-version="node" data-field-name="runtime_version">
+                  {{ range _, v := NodeVersions }}
+                  <option value="{{ v }}">{{ v }}</option>
+                  {{ end }}
+                </select>
+              </div>
+              <div class="ca-version-choice ca-version-binary" style="display:none">
+                <input type="hidden" class="ca-version-control" data-runtime-version="binary" data-field-name="runtime_version" value="">
+                <input class="field mt-2" type="text" value="Not required for Binary / Other" readonly>
+              </div>
+            </label>
+            {{ end }}
+          <label class="block text-sm font-medium">Process Manager
+          <select class="field mt-2" name="process_manager" id="ca-pm">
+          </select>
+        </label>
+        <label class="block text-sm font-medium" id="ca-binary-label">
+          <span id="ca-binary-title">Binary / Command Path</span>
+            <input class="field mt-2" type="text" name="binary_path" id="ca-binary-input" placeholder="{{ Item.RootPath }}/app">
+          <span class="text-xs opacity-50 mt-1" id="ca-binary-hint">Absolute path to the compiled binary or command</span>
+        </label>
+        <label class="block text-sm font-medium ca-field ca-interpreted" style="display:none" id="ca-entry-label">
+          <span id="ca-entry-title">Entry Point</span>
+          <input class="field mt-2" type="text" name="entry_point" placeholder="app.py / index.js">
+          <span class="text-xs opacity-50 mt-1" id="ca-entry-hint">Main script file to execute</span>
+        </label>
+        <label class="block text-sm font-medium">Working Directory
+          <input class="field mt-2" type="text" name="working_directory" value="{{ Item.RootPath }}" placeholder="{{ Item.RootPath }}">
+        </label>
+        <label class="block text-sm font-medium">Port
+          <input class="field mt-2" type="number" name="port" min="{{ if ManagedRestore }}1024{{ else }}1{{ end }}" max="65535" placeholder="8080" required>
+          <span class="text-xs opacity-50 mt-1">Match your app’s listening port. Nginx connects over loopback.</span>
+        </label>
+      </div>
+      <details>
+        <summary>Advanced settings</summary>
+        <div class="rt-grid">
+        {{ if ManagedRestore }}
+        <label class="block text-sm font-medium">Port variable (optional)
+          <input class="field mt-2" type="text" name="port_env" maxlength="64" pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" autocomplete="off" spellcheck="false" placeholder="APP_PORT">
+          <span class="text-xs text-[var(--text-muted)] mt-1">Use this if your app reads a different name. PORT is always set.</span>
+        </label>
+        {{ end }}
+        <label class="block text-sm font-medium">Health Path
+          <input class="field mt-2" type="text" name="health_path" placeholder="Optional, e.g. /health">
+          <span class="text-xs opacity-50 mt-1">Leave blank when the app has no dedicated health endpoint.</span>
+        </label>
+        <label class="block text-sm font-medium ca-pm-field ca-pm-pm2 ca-pm-gunicorn ca-pm-uwsgi" style="display:none">Workers
+          <input class="field mt-2" type="number" name="workers" min="0" max="256" value="0" placeholder="0 = auto/default">
+          <span class="text-xs opacity-50 mt-1">0 = use process manager default</span>
+        </label>
+        <label class="block text-sm font-medium ca-pm-field ca-pm-gunicorn ca-pm-uwsgi" style="display:none">Timeout (seconds)
+          <input class="field mt-2" type="number" name="timeout" min="0" max="86400" value="0" placeholder="0 = default">
+        </label>
+        <label class="block text-sm font-medium">Max Memory
+          <input class="field mt-2" type="text" name="max_memory" placeholder="e.g. 512M">
+        </label>
+        <label class="block text-sm font-medium">CPU limit (%)
+          <input class="field mt-2" type="number" name="cpu_quota" min="0" max="1000000" step="1" required value="0">
+          <span class="text-xs opacity-60 mt-1">100% uses one core. Set 0 for no limit.</span>
+        </label>
+        <label class="block text-sm font-medium">Restart Policy
+          <select class="field mt-2" name="restart_policy">
+            <option value="on-failure" selected>on-failure</option>
+            <option value="always">always</option>
+            <option value="no">no</option>
+          </select>
+        </label>
+        <label class="block text-sm font-medium ca-pm-field ca-pm-gunicorn" style="display:none">Worker Class
+          <select class="field mt-2" name="worker_class">
+            <option value="">default (sync)</option>
+            <option value="sync">sync</option>
+            <option value="gevent">gevent</option>
+            <option value="uvicorn.workers.UvicornWorker">uvicorn.workers.UvicornWorker</option>
+            <option value="gthread">gthread</option>
+          </select>
+        </label>
+        <label class="block text-sm font-medium ca-pm-field ca-pm-pm2" style="display:none">Exec Mode
+          <select class="field mt-2" name="exec_mode">
+            <option value="fork" selected>fork</option>
+            <option value="cluster">cluster</option>
+          </select>
+        </label>
+      </div>
+      </details>
+      <div class="rt-save">
+        <button class="btn btn-primary" type="submit" data-loading-label="Creating...">Create runtime</button>
+      </div>
+    </form>
+  </div>

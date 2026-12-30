@@ -32,7 +32,7 @@ if [[ -x "$release/candidate" ]]; then
   fi
   echo "Testing upgrade between different controller builds"
 fi
-export DEPLOYCP_VERSION=v1.4.0
+export DEPLOYCP_VERSION=v1.4.2
 sqlite3() { command sqlite3 -cmd '.timeout 10000' "$@"; }
 scratch=$(mktemp -d)
 old_tree=$(stat -c '%d:%i' "$CORE_DIR")
@@ -187,8 +187,8 @@ else
   page /profile
 fi
 cmp "$CORE_DIR/bin/deploycp" /usr/local/libexec/deploycp-transfer
-grep -qx APP_VERSION=v1.4.0 "$ENV_FILE"
-for file in vendor/panel.js vendor/panel.css platform.js files.js logs.js; do
+grep -qx APP_VERSION=v1.4.2 "$ENV_FILE"
+for file in vendor/panel.js vendor/panel.css vendor/auth.js vendor/auth.css vendor/auth-icons.js platform.js files.js logs.js log-search.js; do
   curl -fsS "http://127.0.0.1:2024/assets/$file" | cmp - "$release/frontend/assets/$file"
 done
 [[ ! -e "$CORE_DIR/frontend/assets/vendor/jquery.min.js" ]]

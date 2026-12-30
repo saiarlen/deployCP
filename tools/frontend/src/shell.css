@@ -1,39 +1,56 @@
 /* The same horizontal inset aligns the header, workspace and footer. */
-body[data-page]{--gutter:clamp(20px,2.7vw,54px);--bar:62px}
+body[data-page]{
+ --rail:clamp(222px,16.7vw,267px);--gutter:clamp(20px,2.55vw,54px);--bar:72px;--foot:64px;--edge:20px;
+ --bg:#101622;--side:var(--bg);--surface:#171f2e;--line:#2b3749;--rule:#293445;--hover:#253347;
+ --text:#ecf1fb;--muted:#aab9d0;--sub:#c7d4e9;--blue:#8babff
+}
+body.light-theme[data-page]{
+ --bg:#eff3f9;--side:var(--bg);--surface:white;--line:#e1e6ef;--rule:#e8edf4;--hover:#eef1f6;
+ --text:#152137;--muted:#586680;--sub:#38465b;--blue:#2857dd
+}
 #dc-shell{position:sticky;top:0;z-index:30}
 body[data-page] .app-main :is(a,button,input,select,textarea,[tabindex],:target){scroll-margin-top:calc(var(--bar) + 10px)}
-.shell-bar,.app-footer{margin-left:var(--rail);padding-inline:var(--gutter)}
-.shell-bar{background:var(--bg);border-bottom:1px solid var(--line)}
+.shell-bar,.app-footer{margin-left:var(--rail);padding:0 calc(var(--edge) + 10px) 0 5px}
+.shell-bar{background:var(--bg)}
 .shell-inner,.shell-tools,.shell-path,.shell-host,.shell-brand,.shell-brand a,.shell-dialog-head,.shell-dialog-foot,.shell-result,.shell-dialog-foot a,.app-footer,.build-version{display:flex;align-items:center}
-.shell-inner{max-width:1540px;margin:auto;height:calc(var(--bar) - 1px);gap:14px}
+.shell-inner{height:var(--bar);gap:14px}
 .shell-inner .plain,.shell-dialog-head .plain,.shell-brand .plain{width:34px;height:34px;flex:none}
 .shell-tools{gap:6px;margin-left:auto}
-.shell-path{min-width:0;gap:10px;padding-left:16px;border-left:1px solid var(--line);font-size:13px}
+.shell-path{min-width:0;gap:10px;font-size:14px;font-weight:550}
 .shell-path a{color:var(--muted)}
+.shell-path .shell-back{display:flex;gap:10px;align-items:center;color:var(--text)}
 .shell-path>.lucide{width:14px;color:var(--quiet)}
-.shell-host{gap:7px;min-width:50px;max-width:18vw}
 .shell-host span,.shell-path>span,.shell-brand span,.shell-user span,.shell-result>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.shell-host .lucide{width:15px}
-.shell-tools .finder{padding:0 9px;height:34px;width:clamp(170px,16vw,256px);margin-right:5px;color:var(--muted);background:var(--inset);font-size:13px;font-weight:430}
-.finder kbd{margin-left:auto;font:11px var(--font);border-radius:4px;padding:1px 5px;border:1px solid var(--line);background:var(--surface)}
-.shell-nav{position:fixed;inset:0 auto 0 0;width:var(--rail);background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:0 13px}
+.shell-host{gap:9px;font-size:12.5px;font-weight:530;padding:12px 10px;background:color-mix(in srgb,var(--surface) 72%,transparent);border:1px solid var(--line);border-radius:11px}
+.shell-tools .finder{padding:0 12px;height:36px;width:clamp(200px,20vw,320px);margin-right:9px;color:var(--muted);background:color-mix(in srgb,var(--surface) 75%,transparent);font-size:13px;font-weight:430;border-radius:10px}
+.finder kbd{margin-left:auto;font:11.5px var(--font)}
+.shell-nav{position:fixed;inset:0 auto 0 0;width:var(--rail);background:var(--side);display:flex;flex-direction:column;padding:0 16px}
+.shell-nav .shell-host{flex:none}
 .shell-brand{height:var(--bar);flex:none;justify-content:space-between;padding-left:10px}
-.shell-brand a{gap:10px;min-width:0;font-size:19px;letter-spacing:-.05em;font-weight:660}
-.shell-brand svg{color:var(--accent)}
-.shell-links{flex:1;padding:24px 3px;margin-inline:-3px;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.shell-brand a{gap:10px;min-width:0;font-size:21px;letter-spacing:-.055em;font-weight:710}
+.shell-brand a svg,.dc-preview .shell-brand svg{color:var(--accent)}
+.shell-links{flex:0 1 auto;min-height:0;padding:22px 3px 6px;margin-inline:-3px;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
 .shell-links nav{display:grid;gap:3px}
 .shell-links nav+nav{margin-top:28px}
 .shell-links p,.shell-group{padding:0 12px 6px;font-size:12px;font-weight:530;color:var(--muted)}
-.shell-links a{display:flex;align-items:center;gap:12px;border-radius:8px;padding:0 12px;height:39px;font-size:13.5px;font-weight:475;color:var(--sub)}
+.shell-links a{display:flex;align-items:center;gap:12px;border-radius:8px;padding:0 12px;height:41px;font-size:14px;font-weight:500;color:var(--sub)}
 .shell-links a:hover{background:var(--hover);color:var(--text)}
 .shell-links a svg,.shell-user svg{color:var(--muted)}
-.shell-nav [aria-current=page],.shell-nav [aria-current=page]:hover{background:var(--faint);color:var(--accent);font-weight:590}
+.shell-links a[aria-current=page],.shell-links a[aria-current=page]:hover{background:var(--accent);color:var(--on);font-weight:550}
 .shell-nav [aria-current=page] svg{color:inherit}
-.shell-account{border-top:1px solid var(--line);padding:10px 0}
+.shell-nav .shell-art{margin:auto auto 0;width:100%;color:var(--accent);height:clamp(0px,100dvh - 660px,182px);flex:none}
+.shell-account{height:var(--foot);flex:none;display:flex;align-items:center}
+.shell-account-label{overflow-wrap:anywhere;padding:7px 10px;font-weight:550}
+@media(max-height:520px){.shell-account-label span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.shell-account-label small{display:block;text-transform:capitalize;color:var(--muted);font-weight:430}
+.shell-account .shell-avatar{width:31px;height:31px;font-size:11.5px;background:var(--surface);box-shadow:0 1px 3px #03194510}
+.shell-account .shell-user[aria-current=page] .shell-avatar{background:var(--accent);color:var(--on)}
+.shell-nav .shell-brand .plain{padding:6px;flex:none;justify-content:center}
+.shell-nav .shell-brand .plain:hover,.shell-tools .plain:hover{background:var(--surface)}
 .shell-account .shell-user{width:100%;text-align:left;justify-content:flex-start;gap:10px;padding:9px;border:0;background:transparent}
+.shell-account .shell-user[aria-current=page]{color:var(--text);background:var(--faint)}
 .shell-avatar,.shell-symbol{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;color:var(--accent);background:var(--faint);font-size:12px;font-weight:620}
 .shell-user span{min-width:0}
-.shell-user small{display:block;text-transform:capitalize}
 .shell-user svg{margin-left:auto;width:15px}
 .shell-menu{z-index:370;width:204px}
 .shell-menu [role=menuitemradio]{display:flex;align-items:center;gap:10px;padding:10px;border-radius:6px;cursor:pointer;outline:none}
@@ -71,24 +88,29 @@ body[data-page] .app-main :is(a,button,input,select,textarea,[tabindex],:target)
 .shell-outcome span{display:block;text-transform:capitalize;color:var(--rose);font-weight:550}
 .shell-outcome .complete{color:var(--mint)}
 .shell-outcome :is(.queued,.running){color:var(--blue)}
-.app-footer{justify-content:space-between;flex-wrap:wrap;gap:6px;min-height:46px;padding-block:10px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
-.app-footer a{color:var(--sub)}
+.app-footer{justify-content:space-between;flex-wrap:wrap;gap:6px;min-height:var(--foot);padding-left:12px;font-size:12.5px;color:var(--muted)}
+.app-footer a{font-weight:530}
+.build-version svg{color:var(--accent)}
 .app-footer a:hover{color:var(--accent)}
 .build-version{gap:6px;font-variant-numeric:tabular-nums}
 .build-version small{padding:1px 5px;border-radius:5px;background:var(--hover);font-weight:530}
 @media(min-width:901px){
  body.folded{--rail:68px}
  .folded .shell-nav{padding-inline:10px}
+ .folded .shell-host{justify-content:center}
+ .folded .shell-account{margin-top:auto}
  .folded .shell-brand,.folded .shell-links a,.folded .shell-user{padding-inline:0;justify-content:center}
  .folded .shell-links nav+nav{border-top:1px solid var(--line);padding-top:15px;margin-top:14px}
 }
-@media(max-width:1190px){body:not(.folded){--rail:193px}}
-@media(max-width:900px){body[data-page]{--rail:0px}}
+@media(max-width:1150px){body[data-page]{--edge:13px}}
+@media(max-width:900px){body[data-page]{--rail:0px;--edge:14px;--bar:60px}
+ .shell-bar,.app-footer{padding-inline:var(--edge)}
+ .shell-drawer .shell-art{height:clamp(0px,100dvh - 705px,182px)}}
 @media(max-width:760px){
- body[data-page]{--gutter:14px;--bar:56px}
+ body[data-page]{--gutter:14px;--bar:56px;--edge:8px;--foot:54px}
  .shell-inner{gap:6px}
  .shell-path{padding:0;border:none;gap:5px}
- .shell-path .shell-host,.shell-host+.lucide,.finder span,.finder kbd{display:none}
+ .finder span,.finder kbd{display:none}
  .shell-tools{gap:2px}
  .shell-tools .finder{width:34px;border:none;padding:6px;background:none;margin:0}
  .shell-dialog-head input{font-size:16px}
@@ -97,14 +119,20 @@ body[data-page] .app-main :is(a,button,input,select,textarea,[tabindex],:target)
 }
 @media(max-width:480px){
  .shell-bar{padding-inline:7px}
- .shell-path a,.shell-path>.lucide,.finder-box .shell-dialog-foot{display:none}
+ .shell-path a:not(.shell-back),.shell-back .lucide,.shell-path>.lucide,.finder-box .shell-dialog-foot{display:none}
  .shell-dialog{top:4dvh;max-height:92dvh}
  .shell-dialog-head{padding:8px 9px 8px 14px}
  .shell-jobs .job{gap:9px;padding:10px 6px}
  .shell-jobs .shell-symbol{width:27px;height:27px}
- .app-footer{justify-content:center;gap:5px 14px}
+ .app-footer{gap:3px 10px;font-size:10.5px;padding-inline:12px}
+ .shell-path{font-size:13px}
+ .shell-inner{gap:4px}
+ .shell-tools{gap:0}
+ .shell-back{line-height:1.2}
 }
 @media(pointer:coarse){
  .shell-inner .plain,.shell-tools .finder,.shell-brand .plain,.shell-dialog-head .plain{min-width:40px;height:42px}
  .shell-menu [role=menuitemradio],.shell-result{min-height:44px}
 }
+
+@media(max-width:360px){.app-footer{justify-content:center;align-content:center}}

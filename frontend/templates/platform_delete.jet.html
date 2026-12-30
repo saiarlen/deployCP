@@ -1,16 +1,23 @@
-<div class="pm-danger surface p-5 border border-[var(--border)]">
-  <h3 class="settings-section-title mb-2">Delete Platform</h3>
-  {{ if ManagedRestore }}
-  <p class="settings-section-copy">First disable Varnish for this site and remove linked databases, Redis connections, cron jobs, FTP users and extra SSH accounts.</p>
-  <p class="text-sm mt-2 mb-4">Deletion takes the site offline and removes its panel records, including backup history. The server locks the primary account and archives the site files for root access only.</p>
-  {{ else }}
-  <p class="text-sm opacity-70 mb-4">Deletion removes the platform, managed runtime and files. This cannot be undone.</p>
+<section class="surface pm-danger">
+  <div class="pg-heading"><h3>Danger zone</h3></div>
+  {{ if isset(DeletionBlocks) && len(DeletionBlocks) > 0 }}
+  <div class="pg-blockers">
+    <p>Resolve these items before deleting this platform.</p>
+    <ul>{{ range _, dependency := DeletionBlocks }}<li><a class="pm-link" href="#{{ dependency.Tab }}">{{ dependency.Label }} <i data-lucide="arrow-right"></i></a></li>{{ end }}</ul>
+  </div>
   {{ end }}
-  <form action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/delete" method="post"
-    data-confirm-title="Delete platform?" data-confirm-cta="Delete Platform"
-    data-confirm-message="{{ if ManagedRestore }}This takes the site offline and removes its panel records and backup history. The server locks the primary account and keeps the files in a root-only archive.{{ else }}This permanently removes the platform and its files.{{ end }}"
-    data-confirm-input-match="DELETE" data-confirm-input-label="Type DELETE to confirm" data-confirm-input-hint="You cannot undo this from the panel.">
-    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-    <button class="btn btn-danger" type="submit">Delete Platform</button>
-  </form>
-</div>
+  <div class="pg-actions">
+    {{ if ManagedRestore }}
+    <p>Deletion takes this site offline, removes panel records and backup history, locks the primary account and archives site files for root access only.</p>
+    {{ else }}
+    <p>Deletion permanently removes the platform, its managed runtime and files.</p>
+    {{ end }}
+    <form action="{{ if PlatformKind == "app" }}/apps/{{ Status.App.ID }}{{ else }}/websites/{{ Item.ID }}{{ end }}/delete" method="post"
+      data-confirm-title="Delete {{ Title }}?" data-confirm-cta="Delete Platform"
+      data-confirm-message="{{ if ManagedRestore }}This takes the site offline and removes its panel records and backup history. The server locks the primary account and keeps the files in a root-only archive.{{ else }}This permanently removes the platform and its files.{{ end }}"
+      data-confirm-input-match="DELETE" data-confirm-input-label="Type DELETE to confirm" data-confirm-input-hint="You cannot undo this from the panel.">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <button class="btn btn-danger" type="submit" {{ if isset(DeletionBlocks) && len(DeletionBlocks) > 0 }}disabled{{ end }}>Delete Platform</button>
+    </form>
+  </div>
+</section>

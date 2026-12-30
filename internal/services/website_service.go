@@ -2704,7 +2704,7 @@ func activeWebsiteCertificates(site *models.Website, items []models.SSLCertifica
 }
 
 func tailFile(path string, lines int) (string, error) {
-	return utils.TailLog(path, lines)
+	return utils.TailLogEntries(path, lines)
 }
 
 func errorsIsGormNotFound(err error) bool {

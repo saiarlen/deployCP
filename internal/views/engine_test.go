@@ -10,8 +10,44 @@ import (
 	"testing"
 
 	"deploycp/internal/config"
+	"deploycp/internal/models"
 	"deploycp/internal/services"
 )
+
+func TestGeneralPlatformVariants(t *testing.T) {
+	engine := NewEngine(&config.Config{})
+	if err := engine.Load(); err != nil {
+		t.Fatal(err)
+	}
+	render := func(data map[string]any, want ...string) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := engine.Render(&out, "platform_general", data); err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range want {
+			if !strings.Contains(out.String(), fragment) {
+				t.Errorf("General missing %q", fragment)
+			}
+		}
+	}
+	app := &models.GoApp{ID: 12, BinaryPath: "/srv/service", WorkingDirectory: "/srv", StartArgs: "--verbose", HealthPath: "/ready"}
+	render(map[string]any{
+		"PlatformKind": "app", "Title": "agent", "Status": &services.AppStatus{App: app},
+		"ManagedRestore": false, "AppWorkingDir": "/srv", "CSRFToken": "fixture",
+	}, "/srv/service", "--verbose", "/ready", `action="/apps/12/delete"`, `data-confirm-input-match="DELETE"`)
+	site := &models.Website{ID: 3, Type: "static", RootPath: "/srv/test/htdocs"}
+	data := map[string]any{
+		"PlatformKind": "website", "Title": "test", "Item": site, "CSRFToken": "fixture",
+		"ManagedRestore": false, "ManagedVhost": false, "CacheOn": false, "OwnerUnavailable": false,
+		"RootPathBase": site.RootPath, "PublicRoot": site.RootPath, "RootPathSuffix": "", "PrimaryDomain": "example.test",
+		"ProxySite": false, "SSHCommand": "",
+	}
+	render(data, `action="/websites/3/manage/site-user"`, `id="siteuser-new-pw"`, `name="username"`, `type="password"`)
+	site.SiteUser = &models.SiteUser{Username: "owner", SSHEnabled: true, IsActive: true}
+	data["SSHCommand"] = "ssh -p 7722 owner@example.test"
+	render(data, `data-copy-value="ssh -p 7722 owner@example.test"`, `action="/websites/3/manage/site-user/password"`)
+}
 
 func TestTemplatesLoad(t *testing.T) {
 	engine := NewEngine(&config.Config{})

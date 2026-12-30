@@ -16,7 +16,7 @@ export function renderHistory(container:HTMLElement, samples:Sample[]){
    charts.push(chart)
    const css=getComputedStyle(el)
    chart.setOption({
-    animation:false,color:[css.getPropertyValue('--accent').trim()],
+    animation:false,textStyle:{fontFamily:css.fontFamily},color:[css.getPropertyValue('--accent').trim()],
     grid:{top:10,left:6,right:14,bottom:4,containLabel:true},
     tooltip:{trigger:'axis',confine:true,renderMode:'richText',valueFormatter:(v:number)=>v.toFixed(1)+unit},
     xAxis:{type:'time',axisLabel:{color:css.getPropertyValue('--muted')},splitLine:{show:false}},

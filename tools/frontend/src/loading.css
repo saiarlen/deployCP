@@ -1,0 +1,57 @@
+/* Vue replaces each preview independently. Native navigation stays available
+   when JavaScript is disabled, a module fails or the startup deadline passes. */
+.dc-preview{display:none}
+.dc-loading .dc-preview{display:block;--placeholder:color-mix(in srgb,var(--text) 8%,var(--surface))}
+.dc-loading :is(.dc-fallback,.dc-fallback-content),
+.dc-loading #dc-updates>.dc-preview+section,
+.dc-loading #dc-settings:not([data-v-app])~:is(nav,.settings-panel),
+.dc-loading #dc-profile:not([data-v-app])~section{display:none}
+.dc-fallback{padding:14px;min-height:var(--bar);background:var(--side);border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.dc-fallback a,.dc .dc-fallback-content a{color:var(--accent);text-decoration:underline}
+.dc .dc-fallback-content{overflow-wrap:anywhere;line-height:2}
+
+.dc-preview .shell-brand{justify-content:start;gap:10px;font-size:19px;letter-spacing:-.05em;font-weight:660}
+.folded .dc-preview .shell-brand{justify-content:center}
+.dc-loading .app-main:has(.dc-preview,#dc-db-tabs:empty,.pm-nav:not(.enhanced))~.app-footer{visibility:hidden}
+.dc-preview .shell-brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#dc-docker .pl:has(.dc-preview) .pagehead{min-height:36px}
+.folded .dc-preview .shell-brand span{display:none}
+.dc-preview .shell-inner{justify-content:space-between}
+.dc-preview .shell-inner span,.boot-tools,.boot-links,.boot-tabs::before{
+  display:block;background:var(--placeholder);border-radius:5px;height:12px;width:min(32%,220px)
+}
+.dc-preview .shell-inner span:last-child{width:min(25%,180px);height:30px}
+.boot-links{margin:32px 12px;width:65%;box-shadow:0 40px var(--placeholder),0 80px var(--placeholder),0 152px var(--placeholder),0 192px var(--placeholder)}
+.folded .boot-links{width:20px}
+.dc-preview :is(.readings i,.boot-chart,.boot-summary,.boot-list){
+  background:var(--surface);border:1px solid var(--line);border-radius:12px
+}
+.dc-preview .readings i{height:142px}
+.dc-preview .readings i::before,.boot-list::before{
+  content:"";display:block;margin:20px;height:12px;width:40%;background:var(--placeholder);border-radius:5px
+}
+.dc-preview .readings i::before{box-shadow:0 31px var(--placeholder)}
+.boot-chart{height:350px;margin-top:var(--space)}
+.boot-summary{height:94px;margin:46px 0 22px}
+.boot-tabs{padding:15px 0;border-bottom:1px solid var(--line);margin-bottom:20px}
+.boot-tabs::before{content:""}
+.pl .boot-tabs{margin-top:15px}
+.boot-tools{height:36px;width:min(60%,340px);margin-bottom:14px}
+.boot-list{height:308px;overflow:hidden}
+.boot-list::before{width:28%;box-shadow:0 62px var(--placeholder),0 124px var(--placeholder),0 186px var(--placeholder),0 248px var(--placeholder)}
+/* Reserve space for controls that replace the native actions and tool list. */
+.dc-loading [data-pm-menu]:not([hidden]){flex:none;width:36px;height:34px;border-radius:8px;background:var(--hover)}
+.dc-loading [data-pm-menu]:not([hidden])>*,
+.dc-loading #dc-db-tabs:empty~[data-db-tool]:not([data-db-tool="Tables"]){display:none}
+.dc-loading #dc-db-tabs:empty{height:33px;width:min(100%,350px);background:var(--hover);border-radius:7px}
+.pc header>a{vertical-align:top}
+.dc-loading .pc header i[data-lucide]{width:16px;height:16px}
+.dc-loading :is(.pm-back,.pm-title,.pm-meta,.pm-actions,.pm-scroll) i[data-lucide]{display:inline-block;width:15px;height:15px}
+.dc-loading .pm-meta i[data-lucide]{width:13px;height:13px}
+/* A deep link may select a different panel once the page script runs. */
+.dc-loading .pm-nav:not(.enhanced)~.manage-panel-active{position:relative;visibility:hidden}
+.dc-loading .pm-nav:not(.enhanced)~.manage-panel-active::before{
+  content:"";visibility:visible;position:absolute;inset:0 0 auto;min-height:220px;background:var(--surface);border:1px solid var(--line);border-radius:12px
+}
+@media(max-width:900px){.dc-preview .shell-nav{display:none}}
+@media(max-width:560px){.dc-preview .readings i{height:118px}}

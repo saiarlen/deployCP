@@ -22,16 +22,29 @@ func NewDashboardHandler(cfg *config.Config, sessions *middleware.SessionManager
 }
 
 func (h *DashboardHandler) Index(c *fiber.Ctx) error {
+	return h.base.Render(c, "dashboard_index", fiber.Map{"Title": "Dashboard", "Metrics": h.dashboard.Preview()})
+}
+
+func (h *DashboardHandler) Summary(c *fiber.Ctx) error {
 	admin := authUserRole(c) == "admin"
-	metrics, err := h.dashboard.Build(c.Context(), admin)
+	m, err := h.dashboard.Build(c.Context(), admin)
 	if err != nil {
-		h.base.Sessions.Failure(c, err)
+		return c.Status(fiber.StatusServiceUnavailable).JSON(publicError(c, err))
 	}
-	return h.base.Render(c, "dashboard_index", fiber.Map{
-		"Title":            "Dashboard",
-		"Metrics":          metrics,
-		"ShowServerCounts": admin,
-	})
+	result := fiber.Map{
+		"host": m.Hostname, "ip": dashboardPublicIPv4(), "os": m.OperatingSystem, "uptime": m.Uptime,
+		"cpuSize": m.SizeCPU, "ram": m.SizeRAM, "total": m.DiskTotal, "free": m.DiskAvailable,
+	}
+	if admin {
+		result["websites"] = m.WebsitesCount
+		result["apps"] = m.AppsCount
+		result["databases"] = m.DatabasesCount
+		if !m.ServicesUnavailable {
+			result["services"] = m.ServicesCount
+		}
+	}
+	c.Set("Cache-Control", "private, no-store")
+	return c.JSON(result)
 }
 
 func (h *DashboardHandler) Live(c *fiber.Ctx) error {

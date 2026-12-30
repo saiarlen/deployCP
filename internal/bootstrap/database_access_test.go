@@ -29,6 +29,49 @@ import (
 	"github.com/pquerna/otp/totp"
 )
 
+func TestGeneralDirectoryKeepsDomains(t *testing.T) {
+	app := testPanel(t, false)
+	site := models.Website{Name: "example", Type: "static", RootPath: "/site/htdocs", Domains: []models.WebsiteDomain{
+		{Domain: "alias.test"}, {Domain: "main.test", Primary: true, SSLReady: true},
+	}}
+	if err := app.DB.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := app.Repos.Websites
+	load := func() *models.Website {
+		t.Helper()
+		row, err := repo.Find(site.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(row.Domains) != 2 {
+			t.Fatalf("unexpected domains: %+v", row.Domains)
+		}
+		return row
+	}
+	before := load()
+	before.RootPath += "/build"
+	if err := repo.Update(before, []string{before.Domains[0].Domain, before.Domains[1].Domain}); err != nil {
+		t.Fatal(err)
+	}
+	after := load()
+	if after.RootPath != before.RootPath {
+		t.Fatal("directory change was lost")
+	}
+	for i, d := range after.Domains {
+		old := before.Domains[i]
+		if d.ID != old.ID || d.Domain != old.Domain || d.Primary != old.Primary || d.SSLReady != old.SSLReady {
+			t.Fatalf("directory change replaced domain %+v with %+v", old, d)
+		}
+	}
+	if err := repo.Update(after, []string{"main.test", "new.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := load().Domains; got[0].Domain != "main.test" || !got[0].Primary || got[1].Domain != "new.test" {
+		t.Fatalf("explicit domain change ignored: %+v", got)
+	}
+}
+
 func TestDatabasePolicyPersistsAcrossRestart(t *testing.T) {
 	cfg, db := existingDB(t)
 	if err := db.Create(&models.User{Username: "existing", Email: "user@example.invalid", PasswordHash: "preserve"}).Error; err != nil {
@@ -143,6 +186,38 @@ func panelRequests(t *testing.T, app *Application, clientIP ...string) (func(uin
 	return sessionFor, request
 }
 
+func TestAccessFormReturnTabs(t *testing.T) {
+	app := testPanel(t, false)
+	sessionFor, _ := panelRequests(t, app)
+	admin := sessionFor(1)
+	site := models.Website{Name: "site.test", Type: "static", Enabled: true, RootPath: t.TempDir(), Domains: []models.WebsiteDomain{{Domain: "site.test", Primary: true}}}
+	if err := app.DB.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ path, body, tab string }{
+		{"/manage/domain", "domain=", "ssl"},
+		{"", "type=static&maintenance_bypass_ips=invalid", "security"},
+		{"", "type=static&maintenance_bypass_ips=192.0.2.1&maintenance_message=Testing", "security"},
+	} {
+		path := fmt.Sprintf("/websites/%d%s", site.ID, step.path)
+		req := httptest.NewRequest("POST", path, strings.NewReader(step.body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(admin)
+		res, err := app.Fiber.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if got, want := res.Header.Get("Location"), utils.PlatformShowURLWithAnchor("website", site.ID, step.tab); got != want {
+			t.Fatalf("%s returned %d %q, want %q", path, res.StatusCode, got, want)
+		}
+	}
+	saved, err := app.Repos.Websites.Find(site.ID)
+	if err != nil || saved.MaintenanceMessage != "Testing" || saved.MaintenanceBypassIPs != "192.0.2.1" || !saved.Enabled || len(saved.Domains) != 1 || saved.Domains[0].Domain != "site.test" {
+		t.Fatalf("maintenance did not preserve the enabled site and domain: %v", err)
+	}
+}
+
 func TestRuntimeQuota(t *testing.T) {
 	app := testPanel(t, false)
 	sessionFor, request := panelRequests(t, app)
@@ -155,6 +230,21 @@ func TestRuntimeQuota(t *testing.T) {
 	runtimePage := request(admin, "GET", utils.PlatformShowURL("website", site.ID)+"?tab=settings", "", 200)
 	if !strings.Contains(runtimePage, `name="cpu_quota"`) || !strings.Contains(runtimePage, `value="150"`) {
 		t.Fatal("missing saved quota")
+	}
+	for _, kind := range []string{"app", "website"} {
+		req := httptest.NewRequest("POST", fmt.Sprintf("/apps/%d/actions/restart", site.ID), nil)
+		req.AddCookie(admin)
+		if kind == "website" {
+			req.Header.Set("Referer", utils.PlatformShowURL(kind, site.ID))
+		}
+		res, err := app.Fiber.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if got, want := res.Header.Get("Location"), utils.PlatformShowURLWithAnchor(kind, site.ID, "runtime"); got != want {
+			t.Fatalf("service action redirected to %q, want %q", got, want)
+		}
 	}
 	path := fmt.Sprintf("/apps/%d/manage/runtime-settings", site.ID)
 	for _, tc := range []struct {
@@ -386,6 +476,47 @@ func TestManagedPublicSubfolderForm(t *testing.T) {
 	}
 }
 
+func TestLegacyVhostAndVarnishForms(t *testing.T) {
+	app := testPanel(t, false)
+	app.Config.App.Separated = false
+	issue, request := panelRequests(t, app)
+	admin := issue(1)
+	root := t.TempDir()
+	site := models.Website{Name: "legacy.test", RootPath: root, Type: "static"}
+	if err := app.DB.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "nginx.conf")
+	config := models.NginxSiteConfig{WebsiteID: site.ID, ConfigPath: path}
+	if err := app.DB.Create(&config).Error; err != nil {
+		t.Fatal(err)
+	}
+	manage := fmt.Sprintf("/websites/%d/manage/", site.ID)
+	request(admin, "POST", manage+"vhost", "vhost_content=server", 302)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("a missing configuration was overwritten", err)
+	}
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	request(admin, "POST", manage+"vhost", "directives=gzip+on", 400)
+	if data, err := os.ReadFile(path); err != nil || string(data) != "original" {
+		t.Fatal("managed form changed a legacy vhost", err)
+	}
+	// A regular file in place of the VCL directory simulates a failed apply.
+	app.Config.Managed.VarnishConfigDir = path
+	request(admin, "POST", manage+"varnish", "enabled=true&cache_lifetime=120&excludes=%2Fcart%2F", 302)
+	page := request(admin, "GET", utils.PlatformShowURL("website", site.ID)+"?tab=varnish", "", 200)
+	if !strings.Contains(page, "Varnish could not apply") || strings.Contains(page, "Varnish config saved") {
+		t.Fatal("expected a warning about the unapplied policy")
+	}
+	request(admin, "POST", manage+"varnish", "cache_action=purge-site", 400)
+	saved, err := app.Repos.Varnish.FindByWebsite(site.ID)
+	if err != nil || !saved.Enabled || saved.CacheLifetime != 120 || saved.Excludes != "/cart/" {
+		t.Fatalf("legacy settings changed by a purge: %+v (%v)", saved, err)
+	}
+}
+
 func TestManagedVhostAndJobHistory(t *testing.T) {
 	app := testPanel(t, false)
 	issue, request := panelRequests(t, app)
@@ -590,7 +721,7 @@ func TestManagedFileRestoreForm(t *testing.T) {
 	app.Config.App.Separated = true
 	path := utils.PlatformShowURL("website", site.ID)
 	page := request(admin, "GET", path+"?tab=operations", "", 200)
-	for _, want := range []string{`name="scope" value="files"`, "Restore files", "Repair Platform", "Databases, Redis and site settings stay unchanged."} {
+	for _, want := range []string{`name="scope" value="files"`, "Restore backup", "Repair platform", "Databases, Redis and site settings stay unchanged."} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("restore missing %q", want)
 		}
@@ -683,6 +814,26 @@ func TestSettingsBasicAuth(t *testing.T) {
 		resp.Body.Close()
 		if resp.StatusCode != tc.want {
 			t.Fatalf("Basic Auth status %d, want %d", resp.StatusCode, tc.want)
+		}
+	}
+}
+
+func TestSettingsAssignmentLabels(t *testing.T) {
+	app := testPanel(t, false)
+	issue, request := panelRequests(t, app)
+	sites := []models.Website{
+		{Name: "worker", Type: "proxy", AppRuntime: "node"},
+		{Name: "api", Type: "proxy", AppRuntime: "go", Domains: []models.WebsiteDomain{{Domain: "api.test", Primary: true}}},
+		{Name: "blog", Type: "php", Domains: []models.WebsiteDomain{{Domain: "blog.test", Primary: true}}},
+	}
+	if err := app.DB.Create(&sites).Error; err != nil {
+		t.Fatal(err)
+	}
+	page := request(issue(1), "GET", "/settings?tab=users", "", 200)
+	for i, label := range []string{"worker (node)", "api (api.test · go)", "blog (blog.test)"} {
+		want := fmt.Sprintf(`name="platform_ids" value="%d" data-label="%s"`, sites[i].ID, label)
+		if !strings.Contains(page, want) {
+			t.Errorf("missing assigned platform option %s", want)
 		}
 	}
 }
@@ -853,18 +1004,26 @@ func TestOfflineHostingViews(t *testing.T) {
 	app := testPanelSecurity(t, false, true)
 	issue, request := panelRequests(t, app, "2001:db8:1234:5678:abcd:1234:5678:abcd")
 	if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
-		page := request(&http.Cookie{Name: "guest", Value: "test"}, "GET", "/login", "", 200)
+		page := request(&http.Cookie{Name: "deploycp_theme", Value: "system"}, "GET", "/login", "", 200)
 		if err := os.WriteFile(filepath.Join(dir, "login.html"), []byte(page), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	cookie := issue(1)
-	app.Config.App.Separated = true
 	site := models.Website{Name: "studio.test", Type: "static", RootPath: "/home/deploycp-sites/studio.test/htdocs", Enabled: true, Domains: []models.WebsiteDomain{{Domain: "studio.test", Primary: true}, {Domain: "www.studio.test"}}}
 	if err := app.DB.Create(&site).Error; err != nil {
 		t.Fatal(err)
 	}
-	owner := models.SiteUser{Username: "studio", HomeDirectory: "/home/deploycp-sites/studio.test", Shell: "/usr/sbin/nologin", WebsiteID: &site.ID}
+	if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
+		app.Config.App.Separated = false
+		page := request(cookie, "GET", utils.PlatformShowURL("website", site.ID), "", 200)
+		if err := os.WriteFile(filepath.Join(dir, "legacy-site.html"), []byte(page), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app.Config.App.Separated = true
+	studioID := 12001
+	owner := models.SiteUser{Username: "studio", HomeDirectory: "/home/deploycp-sites/studio.test", Shell: "/usr/sbin/nologin", WebsiteID: &site.ID, UID: &studioID, GID: &studioID}
 	if err := app.DB.Create(&owner).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -883,7 +1042,9 @@ func TestOfflineHostingViews(t *testing.T) {
 		&models.DatabaseConnection{WebsiteID: &site.ID, Engine: "postgres", Database: "sample", Username: "reader", Host: "db.example.test", Port: 5432},
 		&models.RedisConnection{WebsiteID: &site.ID, Host: "localhost", Port: 6381},
 		&models.RedisConnection{WebsiteID: &site.ID, Host: "cache.example.test", Port: 6379},
-		&models.PlatformBackup{WebsiteID: site.ID, Status: "completed", FilePath: "studio.tar.gz", Kind: "manual", DataMAC: strings.Repeat("a", 64)},
+		&models.PlatformBackup{WebsiteID: site.ID, Status: "completed", FilePath: "studio.tar.gz", Kind: "manual", SizeBytes: 3 << 20, DataMAC: strings.Repeat("a", 64)},
+		&models.PlatformBackup{WebsiteID: site.ID, Status: "completed", FilePath: "safety.tar.gz", Kind: "pre-restore-files", SizeBytes: 24576, DataMAC: strings.Repeat("b", 64)},
+		&models.PlatformBackup{WebsiteID: site.ID, Status: "failed", Kind: "manual"},
 	} {
 		if err := app.DB.Create(record).Error; err != nil {
 			t.Fatal(err)
@@ -921,6 +1082,16 @@ func TestOfflineHostingViews(t *testing.T) {
 		if err := app.DB.Create(&linked).Error; err != nil {
 			t.Fatal(err)
 		}
+		if kind == "php" {
+			uid := 12002
+			login := models.SiteUser{Username: "phpowner", HomeDirectory: "/home/deploycp-sites/php.test", Shell: "/usr/local/bin/deploycp-rshell", WebsiteID: &linked.ID, UID: &uid, GID: &uid, SSHEnabled: true, IsActive: true}
+			if err := app.DB.Create(&login).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := app.DB.Model(&linked).Update("site_user_id", login.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
 		if kind == "node" {
 			if e := app.Repos.IPBlocks.Create(&models.IPBlock{WebsiteID: linked.ID, IP: "192.0.2.6"}); e != nil {
 				t.Fatal(e)
@@ -930,6 +1101,12 @@ func TestOfflineHostingViews(t *testing.T) {
 			}
 		}
 		page := request(cookie, "GET", utils.PlatformShowURL("website", linked.ID)+"?tab=settings", "", 200)
+		if kind == "php" && (!strings.Contains(page, `type="password" name="password" id="siteuser-pw"`) || !strings.Contains(page, "revokes this login’s TCP forwarding permissions")) {
+			t.Fatal("missing protected password reset")
+		}
+		if kind == "pending" && (!strings.Contains(page, "Set up runtime") || !strings.Contains(page, "Site owner missing") || strings.Contains(page, "siteuser-new-pw")) {
+			t.Fatal("pending site offered an invalid primary login or omitted the runtime shortcut")
+		}
 		if kind == "phpcustom" && (!strings.Contains(page, "PHP 7.3 unavailable") || !strings.Contains(page, `value="384M" selected`)) {
 			t.Fatal("saved PHP settings or unavailable version missing")
 		}
@@ -1026,6 +1203,15 @@ func TestOfflineHostingViews(t *testing.T) {
 		}
 	}
 	if dir := os.Getenv("DEPLOYCP_RENDER_FIXTURES"); dir != "" {
+		for _, job := range []models.CronJob{
+			{WebsiteID: site.ID, Schedule: "7 22 * * 0", Command: "cd htdocs\nphp artisan schedule:run"},
+			{WebsiteID: site.ID, Schedule: "*/15 * * * 1-5", Command: "python refresh.py"},
+			{WebsiteID: site.ID, Schedule: "@daily", Command: "echo '<test>'"},
+		} {
+			if err := app.DB.Create(&job).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
 		restricted := models.User{Username: "assigned", Email: "assigned@example.test", Role: "user", IsActive: true, PasswordHash: "unused"}
 		if err := app.DB.Create(&restricted).Error; err != nil {
 			t.Fatal(err)
@@ -1176,6 +1362,9 @@ func TestAppearanceRequests(t *testing.T) {
 		}
 		body, err := io.ReadAll(response.Body)
 		response.Body.Close()
+		if tc.body == "theme=system" && !strings.Contains(strings.Join(response.Header.Values("Set-Cookie"), "\n"), "deploycp_theme=system") {
+			t.Error("system theme should also apply before login")
+		}
 		if err != nil || response.StatusCode != tc.want || !strings.Contains(string(body), tc.contains) || strings.Contains(string(body), "forged-reference") {
 			t.Errorf("appearance %q: %d %.220s", tc.body, response.StatusCode, body)
 		}

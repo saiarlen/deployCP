@@ -70,6 +70,10 @@ func NewAppService(cfg *config.Config, repo *repositories.GoAppRepository, servi
 	return &AppService{cfg: cfg, repo: repo, services: services, websites: websites, adapter: adapter, audit: audit, runtime: runtime}
 }
 
+func (s *AppService) SettingsPlatforms(versions bool) ([]models.Website, error) {
+	return s.repo.SettingsPlatforms(versions)
+}
+
 func (s *AppService) List() ([]models.GoApp, error) {
 	return s.repo.List()
 }
@@ -352,10 +356,14 @@ func appState(status platform.ServiceStatus, err error) (string, string) {
 	}
 	boot := "Unknown"
 	switch status.UnitFileState {
-	case "enabled", "enabled-runtime":
+	case "enabled":
 		boot = "Enabled"
-	case "disabled", "masked":
+	case "disabled":
 		boot = "Disabled"
+	case "enabled-runtime":
+		boot = "Temporary"
+	case "masked", "masked-runtime":
+		boot = "Masked"
 	}
 	if status.LoadState == "not-found" {
 		return "Missing", boot

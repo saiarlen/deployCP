@@ -1,0 +1,25 @@
+<form data-engine="{{ engine }}" data-db-validate {{ if ManagedRestore }}data-managed-db="{{ engine }}"{{ end }} novalidate action="{{ dbRoot }}/{{ dbOwner.ID }}/manage/{{ if engine == "redis" }}redis{{ else }}database{{ end }}" method="post">
+  <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+  <label>Label
+    <input class="field" name="label" value="{{ dbOwner.Name }}-{{ if engine == "postgres" }}pg{{ else if engine == "redis" }}redis{{ else }}db{{ end }}">
+  </label>
+  {{ if engine == "redis" }}
+    <label>Host<input class="field" name="host" value="127.0.0.1"></label>
+    <div class="db-pair">
+      <label>Port<input class="field" type="number" name="port" min="1" max="65535" {{ if ManagedRestore }}data-redis-port placeholder="Automatic (6380+)"{{ else }}value="6379"{{ end }}></label>
+      <label>DB number<input class="field" type="number" name="db" value="0" min="0"></label>
+    </div>
+    <p>{{ if ManagedRestore }}<span data-redis-help>Local instances use an available port from 6380 and a private DB number from 0 to 255.</span>{{ else }}Already-used numbers are auto-incremented.{{ end }}</p>
+  {{ else }}
+    <input type="hidden" name="engine" value="{{ engine }}">
+    <input type="hidden" name="host" value="127.0.0.1">
+    <input type="hidden" name="port" value="{{ if engine == "postgres" }}5432{{ else }}3306{{ end }}">
+    <div class="db-pair">
+      <label>Database name<input class="field" name="database" placeholder="app_db" required></label>
+      <label>Username<input class="field" name="username" placeholder="app_user" required></label>
+    </div>
+    <p>Creates a local database on 127.0.0.1:{{ if engine == "postgres" }}5432{{ else }}3306{{ end }}. Choose a unique username.</p>
+  {{ end }}
+  {{ include "platform_database_password" }}
+  <div class="db-submit"><button type="submit" class="btn btn-primary">{{ if engine == "redis" }}Add connection{{ else }}Create database{{ end }}</button></div>
+</form>

@@ -7,12 +7,19 @@
   <link rel="icon" type="image/svg+xml" href="{{ deployCPFaviconURL() }}">
   <link rel="apple-touch-icon" href="{{ deployCPFaviconURL() }}">
   <link rel="stylesheet" href="/assets/css/app.css?v={{ AssetVersion }}">
-  <link rel="stylesheet" href="/assets/vendor/panel.css?v={{ AssetVersion }}">
+  <link rel="stylesheet" href="/assets/vendor/auth.css?v={{ AssetVersion }}">
   <link rel="stylesheet" href="/assets/css/login.css?v={{ AssetVersion }}">
-  <script defer src="/assets/vendor/lucide.min.js"></script>
-  <script type="module" src="/assets/vendor/panel.js?v={{ AssetVersion }}"></script>
+  <script defer id="login-icons" src="/assets/vendor/auth-icons.js?v={{ AssetVersion }}"></script>
+  <script type="module" src="/assets/vendor/auth.js?v={{ AssetVersion }}"></script>
 </head>
 <body class="login{{ if Theme == "light" }} light-theme{{ end }}">
+  {{ if Theme == "system" }}<script>document.body.classList.toggle('light-theme', !matchMedia('(prefers-color-scheme:dark)').matches);</script>{{ end }}
+  <script>
+    try {
+      const saved = localStorage.getItem('deploycp.loginAccent');
+      if (['mint','violet','blue','rose','amber'].includes(saved)) document.body.dataset.accent = saved;
+    } catch {}
+  </script>
   <header>
     <div class="wordmark">
       <span class="brand" aria-hidden="true">
@@ -93,7 +100,7 @@
             <div class="equation">
               <span id="captcha-text" aria-live="polite">{{ CaptchaExpression }}</span>
               <canvas id="captcha-canvas" width="280" height="88" aria-hidden="true" hidden></canvas>
-              <button id="captcha-refresh-btn" type="button" aria-label="Refresh captcha" title="New calculation"><i data-lucide="refresh-cw"></i></button>
+              <button id="captcha-refresh-btn" type="button" aria-label="Refresh captcha" title="New calculation" disabled><i data-lucide="refresh-cw"></i></button>
             </div>
             <div class="entry">
               <input id="captcha-answer-field" name="captcha_answer" required autocomplete="off" inputmode="numeric" placeholder="Your answer" aria-describedby="captcha-text">
@@ -138,7 +145,20 @@
     </div>
   </aside>
   <script>
-    document.addEventListener('DOMContentLoaded', () => {
+    {{ if Theme == "system" }}
+    const systemTheme = matchMedia('(prefers-color-scheme:dark)');
+    function markTheme() {
+      document.body.classList.toggle('light-theme', !systemTheme.matches);
+      for (const button of document.querySelectorAll('.appearance button')) {
+        button.setAttribute('aria-pressed', String(button.form.elements.theme.value === (systemTheme.matches ? 'dark' : 'light')));
+      }
+    }
+    markTheme();
+    systemTheme.addEventListener('change', markTheme);
+    {{ end }}
+    // Native login controls can work while the login module is downloading.
+    document.getElementById('login-icons').addEventListener('load', () => window.lucide?.createIcons());
+    (() => {
       const get = id => document.getElementById(id);
       const canvas = get('captcha-canvas');
       const refresh = get('captcha-refresh-btn');
@@ -146,7 +166,6 @@
       const toggle = get('password-toggle-btn');
       const submit = get('login-submit-btn');
 
-      const label = submit.textContent;
       get('login-form').addEventListener('submit', event => {
         if (submit.disabled) {
           event.preventDefault();
@@ -164,12 +183,8 @@
         (password || get('verification-code')).value = '';
       });
       window.addEventListener('pageshow', event => {
-        if (event.persisted) {
-          location.reload();
-          return;
-        }
-        submit.disabled = false;
-        submit.textContent = label;
+        // Initial pageshow may arrive after a captcha refresh or sign-in began.
+        if (event.persisted) location.reload();
       });
       if (!canvas) return;
 
@@ -193,7 +208,7 @@
         }
         ctx.globalAlpha = 1;
         ctx.fillStyle = ctx.strokeStyle;
-        ctx.font = 'bold 36px ui-monospace, monospace';
+        ctx.font = 'bold 36px Inter, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.translate(width / 2, height / 2);
@@ -203,6 +218,18 @@
       }
 
       drawChallenge(get('captcha-expression').value);
+      {{ if Theme == "system" }}
+      systemTheme.addEventListener('change', () => drawChallenge(get('captcha-expression').value));
+      {{ end }}
+      document.addEventListener('DOMContentLoaded', () => {
+        if (window.panel) {
+          refresh.disabled = false;
+          return;
+        }
+        const feedback = get('dc-feedback');
+        feedback.setAttribute('role', 'status');
+        feedback.textContent = 'Reload the page if you need a new calculation.';
+      });
       refresh.addEventListener('click', async () => {
         if (submit.disabled) return;
         refresh.disabled = submit.disabled = true;
@@ -226,7 +253,7 @@
         toggle.setAttribute('aria-pressed', String(reveal));
         toggle.setAttribute('aria-label', reveal ? 'Hide password' : 'Show password');
       });
-    });
+    })();
   </script>
 </body>
 </html>

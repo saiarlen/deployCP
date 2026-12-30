@@ -1,0 +1,61 @@
+<section class="surface">
+  <div class="rt-bar">
+    <span class="pm-icon"><span class="runtime-logo" data-logo="php"></span></span>
+    <h3>PHP Runtime</h3>
+    {{ if PHPRuntimeHealth.Applicable }}
+    <span class="rt-state {{ if PHPRuntimeHealth.Healthy }}rt-ok{{ end }}">{{ if PHPRuntimeHealth.Healthy }}Healthy{{ else }}Needs attention{{ end }}</span>
+    {{ end }}
+  </div>
+  {{ if PHPRuntimeHealth.Applicable }}
+    <dl class="rt-checks">
+      <div><dt>PHP-FPM</dt><dd>{{ PHPRuntimeHealth.SelectedVersion }}</dd></div>
+      <div><dt>PHP CLI over SSH</dt><dd>{{ if PHPRuntimeHealth.SSHVersion }}{{ PHPRuntimeHealth.SSHVersion }}{{ else }}Unavailable{{ end }}</dd></div>
+      <div><dt>Service</dt><dd>{{ PHPRuntimeHealth.ServiceBinary }}</dd></div>
+    </dl>
+    {{ if len(PHPRuntimeHealth.Issues) > 0 }}
+    <div class="pm-warning">{{ range _, issue := PHPRuntimeHealth.Issues }}<div>{{ issue }}</div>{{ end }}</div>
+    {{ end }}
+  {{ end }}
+</section>
+<form class="surface" action="/websites/{{ Item.ID }}/manage/php-settings" method="post" data-runtime-loading>
+  <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+  <label class="block text-sm font-medium">PHP-FPM Version
+          <select class="field mt-2" name="php_version" required>
+            {{ if !PHPVersionAvailable }}
+              <option value="" selected disabled>{{ if Item.PHPVersion }}PHP {{ Item.PHPVersion }} unavailable{{ else }}Select a PHP-FPM version{{ end }}</option>
+            {{ end }}
+            {{ range _, v := PHPVersions }}
+              <option value="{{ v }}" {{ if v == Item.PHPVersion }}selected{{ end }}>PHP {{ v }}</option>
+            {{ end }}
+          </select>
+          <span class="text-xs opacity-70 mt-1 block">{{ if len(PHPVersions) == 0 }}No PHP-FPM versions installed. Install PHP-FPM before saving.{{ else if !PHPVersionAvailable }}Choose an installed PHP-FPM version before saving.{{ else }}PHP websites use host PHP-FPM services. Managed PHP CLI runtimes are separate.{{ end }}</span>
+        </label>
+  <h3>Resource limits</h3>
+  {{ if ManagedVhost && !Item.PhpSettings }}<p>These are pool defaults. Saving enforces these limits for this site.</p>{{ end }}
+  <div class="rt-grid">
+    {{ range _, field := PHPLimits }}
+      {{ if field.Name == "post_max_size" }}
+  </div>
+  <h3>Upload limits</h3>
+  {{ if ManagedVhost }}<p><a class="pm-link" href="#vhost">Nginx</a> also limits each request to {{ if Item.ClientMaxBodySize }}{{ Item.ClientMaxBodySize }}{{ else }}5M{{ end }}. Larger uploads need a higher limit there too.</p>{{ end }}
+  <div class="rt-grid">
+      {{ end }}
+      <label>{{ if field.Name == "memory_limit" }}Memory limit{{ else if field.Name == "max_execution_time" }}Execution time (seconds){{ else if field.Name == "max_input_time" }}Input time (seconds){{ else if field.Name == "max_input_vars" }}Maximum input variables{{ else if field.Name == "post_max_size" }}Maximum POST size{{ else }}Maximum file size{{ end }}
+        <select class="field mt-2" name="{{ field.Name }}">
+          {{ range _, value := field.Options }}
+          <option value="{{ value }}" {{ if value == field.Value }}selected{{ end }}>{{ value }}</option>
+          {{ end }}
+        </select>
+        <code>{{ field.Name }}</code>
+      </label>
+    {{ end }}
+  </div>
+  <details {{ if PhpCfg.AdditionalDirectives }}open{{ end }}>
+    <summary>Additional PHP directives</summary>
+    <label class="block text-sm font-medium">One directive per line
+          <textarea class="field mt-2 font-mono text-xs" name="additional_directives" rows="5" {{ if ManagedVhost }}aria-describedby="php-directive-help"{{ end }} placeholder="e.g. display_errors = Off&#10;date.timezone = UTC">{{ PhpCfg.AdditionalDirectives }}</textarea>
+        </label>
+        {{ if ManagedVhost }}<p id="php-directive-help" class="settings-section-copy">Enter one directive per line. Supported values include <code>display_errors = Off</code>, <code>log_errors = On</code>, <code>expose_php = Off</code>, <code>session.cookie_httponly = On</code>, <code>session.cookie_secure = On</code> (HTTPS only) and <code>date.timezone = UTC</code> or another time zone.</p>{{ end }}
+  </details>
+  <div class="rt-save"><button class="btn btn-primary" type="submit" {{ if len(PHPVersions) == 0 }}disabled{{ end }}>Save PHP settings</button></div>
+</form>

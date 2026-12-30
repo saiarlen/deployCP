@@ -8,7 +8,9 @@
     <span class="pf-status {{ if AuthUser.IsActive }}pf-on{{ end }}">{{ if AuthUser.IsActive }}Active{{ else }}Inactive{{ end }}</span>
   </section>
 
-  <div id="dc-profile" data-sessions="{{ len(Logins) }}"></div>
+  <div id="dc-profile" data-sessions="{{ len(Logins) }}">
+    <div class="dc-preview" aria-hidden="true"><div class="boot-tabs"></div><div class="boot-list"></div></div>
+  </div>
   <section id="account" class="pf-card pf-account">
     <div><h3>Account details</h3><p>Update your name and email address. Your username and role are read-only.</p></div>
     <form id="profile-details-form" action="/profile" method="post">

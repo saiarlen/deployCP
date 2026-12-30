@@ -11,7 +11,8 @@ const controls=Array.from(document.querySelectorAll<HTMLSelectElement|HTMLInputE
  target.className='pm-field'
  const isSelect=field instanceof HTMLSelectElement,open=ref(false)
  const wrapper=field.labels?.[0]
- const label=field.getAttribute('aria-label')||({php_version:'PHP-FPM version',runtime_version:'Runtime version'} as Record<string,string>)[field.name]||
+ // Setup assigns the name only to the active runtime's version field.
+ const label=field.getAttribute('aria-label')||({php_version:'PHP-FPM version',runtime_version:'Runtime version'} as Record<string,string>)[field.name||field.dataset.fieldName||'']||
    Array.from(wrapper?.childNodes||[]).find(n=>n.nodeType===3&&n.textContent?.trim())?.textContent?.trim()||
    wrapper?.querySelector('span')?.textContent?.trim()||wrapper?.nextElementSibling?.textContent?.trim()||field.name||field.id
  field.before(target)
@@ -36,6 +37,7 @@ const controls=Array.from(document.querySelectorAll<HTMLSelectElement|HTMLInputE
    sync()
  }
  field.addEventListener('change',sync)
+ field.addEventListener('platform-field',sync)
  field.form?.addEventListener('reset',()=>queueMicrotask(sync))
  field.addEventListener('invalid',event=>{
    event.preventDefault()
@@ -53,7 +55,7 @@ onMounted(()=>controls.forEach(({field})=>field.classList.add('pm-native')))
 </script>
 <template>
  <Teleport v-for="({target,state,field,label,isSelect,change,open},i) in controls" :key="i" :to="target">
-  <ComboboxRoot v-if="isSelect && (field.hasAttribute('data-searchable') || ((field.name==='Directory'||field.hasAttribute('data-log')) && state.value.options.length>8))"
+  <ComboboxRoot v-if="isSelect && (field.hasAttribute('data-searchable') || ((field.name==='runtime_version'||field.name==='php_version'||field.name==='Directory'||field.hasAttribute('data-log')) && state.value.options.length>8))"
     v-model:open="open.value" :model-value="state.value.value" :disabled="state.value.disabled" open-on-click @update:model-value="v=>{if(typeof v==='string'&&v)change(v)}">
    <ComboboxAnchor class="pm-files">
     <!-- Keep Enter inside the picker even when no result is highlighted. -->
@@ -79,7 +81,7 @@ onMounted(()=>controls.forEach(({field})=>field.classList.add('pm-native')))
    <SelectPortal>
     <SelectContent class="panel-popup panel-options pm-options" position="popper" :aria-label="label" :side-offset="4" :collision-padding="8">
      <SelectViewport>
-      <SelectItem v-for="(option,k) in state.value.options" :key="k" :value="String(k)" v-show="!option.hidden" :disabled="option.disabled || option.hidden" :text-value="option.text">
+      <SelectItem v-for="(option,k) in state.value.options" :key="k" :value="String(k)" v-show="!option.hidden" :disabled="option.disabled || !!option.hidden" :text-value="option.text">
        <SelectItemText>{{option.text}}</SelectItemText><SelectItemIndicator><Icon name="check"/></SelectItemIndicator>
       </SelectItem>
      </SelectViewport>

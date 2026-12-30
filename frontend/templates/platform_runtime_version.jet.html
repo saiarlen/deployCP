@@ -1,0 +1,20 @@
+<details class="rt-version" {{ if !Item.ShellRuntimeVersion }}open{{ end }}>
+  <summary>Platform version <span>{{ RuntimeSetupLabel }} {{ if Item.ShellRuntimeVersion }}{{ PlatformVersionLabel }}{{ else }}· Choose version{{ end }}</span></summary>
+  <form action="/websites/{{ Item.ID }}/manage/platform-runtime" method="post" data-runtime-loading>
+    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+    <label>Runtime version
+      <select class="field mt-2" name="runtime_version" required>
+        {{ if Item.ShellRuntimeVersion }}
+          <option value="{{ Item.ShellRuntimeVersion }}" selected>{{ Item.ShellRuntimeVersion }} (current)</option>
+        {{ else }}
+          <option value="" selected disabled>Select an installed version</option>
+        {{ end }}
+        {{ range _, v := PlatformVersions }}
+          {{ if Item.ShellRuntimeVersion != v }}<option value="{{ v }}">{{ v }}</option>{{ end }}
+        {{ end }}
+      </select>
+      <span class="settings-section-copy">{{ if len(PlatformVersions) == 0 }}No installed versions could be verified. Check Services before changing versions.{{ else if RuntimeStopped }}Changes require a verified running service.{{ else }}Applies to new SSH sessions, scheduled jobs and builds.{{ if isset(LinkedApp) && LinkedApp != nil }} Updating also reconfigures the linked service.{{ end }}{{ end }}</span>
+    </label>
+    <div class="rt-save"><button type="submit" class="btn btn-primary" {{ if RuntimeStopped || (!Item.ShellRuntimeVersion && len(PlatformVersions) == 0) }}disabled{{ end }} data-loading-label="Updating…">Update version</button></div>
+  </form>
+</details>

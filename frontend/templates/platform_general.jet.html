@@ -1,0 +1,134 @@
+<div class="manage-panel manage-panel-active" data-panel="settings">
+ <div class="platform-settings-stack pm-general">
+  {{ if PlatformKind == "app" }}
+  <section class="surface">
+    <div class="pg-heading">
+      <h3>Application details</h3>
+      <a class="pm-link" href="#runtime">Manage runtime</a>
+    </div>
+    <dl class="pg-list">
+      {{ if Status.App.WebsiteID }}<div><dt>Reverse proxy</dt><dd><code>http://{{ Status.App.Host }}:{{ Status.App.Port }}</code></dd></div>{{ end }}
+      <div><dt>Executable</dt><dd><code>{{ if Status.App.BinaryPath }}{{ Status.App.BinaryPath }}{{ else }}—{{ end }}</code></dd></div>
+      <div><dt>Entry point</dt><dd><code>{{ if Status.App.EntryPoint }}{{ Status.App.EntryPoint }}{{ else }}—{{ end }}</code></dd></div>
+      <div><dt>Working directory</dt><dd><code>{{ if Status.App.AppWorkingDirectory }}{{ Status.App.AppWorkingDirectory }}{{ else }}{{ Status.App.WorkingDirectory }}{{ end }}</code></dd></div>
+      {{ if AppWorkingDir && AppWorkingDir != Status.App.WorkingDirectory }}<div><dt>Platform home</dt><dd><code>{{ AppWorkingDir }}</code></dd></div>{{ end }}
+      <div><dt>Arguments</dt><dd><code>{{ if Status.App.StartArgs }}{{ Status.App.StartArgs }}{{ else }}—{{ end }}</code></dd></div>
+      <div><dt>Health path</dt><dd><code>{{ if Status.App.HealthPath }}{{ Status.App.HealthPath }}{{ else }}—{{ end }}</code></dd></div>
+    </dl>
+  </section>
+  {{ else }}
+  <section class="surface">
+    <div class="pg-heading">
+      <h3>{{ if Item.Type == "docker" }}Docker application{{ else if ManagedVhost && ProxySite }}Application directory{{ else }}Website directory{{ end }}</h3>
+      <a class="pm-link" href="#file-manager"><i data-lucide="folder-open"></i>File Manager</a>
+    </div>
+    <dl class="pg-list">
+      <div>
+        <dt>{{ if Item.Type == "docker" || (ManagedVhost && ProxySite) }}Source folder{{ else if RootPathBase == PublicRoot }}Public root{{ else }}Base folder{{ end }}</dt>
+        <dd><code>{{ RootPathBase }}</code>
+          <button type="button" class="platform-copy-action" aria-label="Copy directory path" data-copy-value="{{ RootPathBase }}" data-copy-success="Directory path copied"><i data-lucide="copy"></i></button>
+        </dd>
+      </div>
+      {{ if Item.Type == "docker" }}
+      <div><dt>Deployment</dt><dd><span id="pg-deployment" role="status">Not checked</span>
+        <button type="button" class="pm-link" id="pg-check">Check status</button>
+        <a class="pm-link" href="#docker">Open Docker</a>
+      </dd></div>
+      {{ else if ManagedVhost && ProxySite }}
+      <div><dt>Runtime</dt><dd>
+        {{ if isset(LinkedApp) && LinkedApp != nil }}<code>{{ LinkedApp.ServiceName }} · {{ LinkedApp.Host }}:{{ LinkedApp.Port }}</code><a class="pm-link" href="#runtime">Manage runtime</a>
+        {{ else }}<span>Awaiting deployment</span><a class="pm-link" href="#runtime">Set up runtime</a>{{ end }}
+      </dd></div>
+      {{ if isset(LinkedApp) && LinkedApp != nil && LinkedAppWorkingDir != RootPathBase }}<div><dt>Working directory</dt><dd><code>{{ LinkedAppWorkingDir }}</code></dd></div>{{ end }}
+      {{ else }}
+      {{ if RootPathBase != PublicRoot }}
+      <div><dt>Public root</dt><dd><code>{{ PublicRoot }}</code>
+        <button type="button" class="platform-copy-action" aria-label="Copy public root" data-copy-value="{{ PublicRoot }}" data-copy-success="Public root copied"><i data-lucide="copy"></i></button>
+      </dd></div>
+      {{ end }}
+      {{ if Item.Type == "php" }}<div><dt>PHP version</dt><dd><span>{{ Item.PHPVersion }}{{ if !PHPVersionAvailable }} · Unavailable{{ end }}</span><a class="pm-link" href="#runtime">Manage PHP</a></dd></div>{{ end }}
+      {{ end }}
+    </dl>
+    {{ if Item.Type == "docker" }}
+    <p>Upload source to <code>htdocs</code> or use Git. Website backups cover source files. {{ if IsAdmin }}Use <a class="pm-link" href="#docker-recovery">Docker recovery</a> for images and named volumes.{{ else }}Ask an administrator to back up images and named volumes.{{ end }}</p>
+    {{ else if ManagedVhost && ProxySite }}
+    <p>{{ if isset(LinkedApp) && LinkedApp != nil }}Nginx forwards requests to this service.{{ else }}Visitors see the awaiting deployment page until you attach a service.{{ end }}</p>
+    {{ else }}
+    <form id="pg-directory" action="/websites/{{ Item.ID }}" method="post" data-base="{{ RootPathBase }}" data-managed="{{ if ManagedVhost }}yes{{ end }}">
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <input type="hidden" name="type" value="{{ Item.Type }}">
+      <input type="hidden" name="primary_domain" value="{{ PrimaryDomain }}">
+      <input type="hidden" name="root_path" value="{{ Item.RootPath }}">
+      <label for="pg-subfolder">Public subfolder</label>
+      <div class="pg-controls">
+        <div class="pg-path"><span aria-hidden="true">htdocs/</span>
+          <input id="pg-subfolder" name="root_subpath" value="{{ RootPathSuffix }}" {{ if CacheOn || OwnerUnavailable }}readonly{{ else }}placeholder="public"{{ end }} maxlength="255" spellcheck="false" autocomplete="off" aria-describedby="pg-help pg-preview">
+        </div>
+        <button class="btn" type="reset" hidden>Reset</button>
+        <button class="btn btn-primary" type="submit" {{ if CacheOn || OwnerUnavailable }}disabled{{ end }}>Save changes</button>
+      </div>
+      <p id="pg-help">{{ if OwnerUnavailable }}Verify the site owner before changing the public root.{{ else }}Leave blank to serve files directly from <code>htdocs</code>.{{ end }}</p>
+      <p id="pg-preview" role="status"></p>
+    </form>
+    {{ end }}
+    {{ if CacheOn }}<p class="pm-warning"><a href="#varnish">Disable Varnish</a> before {{ if !ProxySite && Item.Type != "docker" }}changing the public root, {{ end }}enabling maintenance or deleting this site.</p>{{ end }}
+  </section>
+
+  <section class="surface">
+    <div class="pg-heading">
+      <h3>Site access</h3>
+      <a class="pm-link" href="#ssh"><i data-lucide="key"></i>Manage SSH &amp; FTP</a>
+    </div>
+    {{ if Item.SiteUser }}
+    <dl class="pg-list">
+      <div><dt>Site owner</dt><dd>
+        <code>{{ Item.SiteUser.Username }}</code>
+        <button type="button" class="platform-copy-action" aria-label="Copy site owner" data-copy-value="{{ Item.SiteUser.Username }}" data-copy-success="Username copied"><i data-lucide="copy"></i></button>
+        <span class="pg-state {{ if Item.SiteUser.IsActive && Item.SiteUser.SSHEnabled && !OwnerUnavailable }}pg-active{{ end }}">{{ if !Item.SiteUser.IsActive }}Inactive{{ else if !Item.SiteUser.SSHEnabled }}SSH disabled{{ else if OwnerUnavailable }}Unverified{{ else }}SSH enabled{{ end }}</span>
+      </dd></div>
+      {{ if SSHCommand && !OwnerUnavailable }}
+      <div><dt>SSH command</dt><dd><code>{{ SSHCommand }}</code>
+        <button type="button" class="platform-copy-action" aria-label="Copy SSH command" data-copy-value="{{ SSHCommand }}" data-copy-success="SSH command copied"><i data-lucide="copy"></i></button>
+      </dd></div>
+      {{ end }}
+    </dl>
+    {{ if !Item.SiteUser.IsActive }}<p>This owner is inactive. Ask an administrator to review the account.</p>
+    {{ else if !Item.SiteUser.SSHEnabled }}<p>SSH access is disabled. {{ if !OwnerUnavailable }}Use SSH &amp; FTP to add a separate login.{{ end }}</p>
+    {{ else if !OwnerUnavailable }}
+    <div class="pg-actions">
+      <p>{{ if SSHCommand }}SSH starts in the platform home. Run <code>cd htdocs</code> to open the site folder.{{ else }}Check the server address and SSH port before connecting.{{ end }}</p>
+      <button class="btn" type="button" data-pg-open>Reset password</button>
+    </div>
+    {{ end }}
+    {{ if OwnerUnavailable && Item.SiteUser.IsActive }}<p class="pm-warning">Ask an administrator to verify the site owner on the server.</p>{{ end }}
+    {{ else if ManagedVhost }}
+    <p class="pm-warning">Site owner missing. Ask an administrator to restore the original owner before creating SSH logins.</p>
+    {{ else }}
+    <div class="pg-actions"><p>Manage additional logins in SSH &amp; FTP.</p><button type="button" class="btn" data-pg-open>Create SSH user</button></div>
+    {{ end }}
+    {{ if !OwnerUnavailable && (!Item.SiteUser || (Item.SiteUser.SSHEnabled && Item.SiteUser.IsActive)) }}
+    <dialog id="pg-account" class="pm-dialog pm-form-dialog" aria-label="{{ if Item.SiteUser }}Reset SSH password{{ else }}Create SSH user{{ end }}">
+      <form class="pg-account" method="post" action="/websites/{{ Item.ID }}/manage/site-user{{ if Item.SiteUser }}/password{{ end }}" data-managed="{{ if ManagedVhost }}yes{{ end }}"
+        {{ if Item.SiteUser }}data-confirm-title="Reset SSH password?" data-confirm-cta="Reset password" data-confirm-message="Replace the password for {{ Item.SiteUser.Username }}?{{ if ManagedVhost }} This also revokes this login’s TCP forwarding permissions.{{ end }}"{{ end }}>
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <h3>{{ if Item.SiteUser }}Reset SSH password for {{ Item.SiteUser.Username }}{{ else }}Create SSH user{{ end }}</h3>
+        {{ if !Item.SiteUser }}<label>Username<input class="field" name="username" placeholder="siteuser" required autocomplete="username"></label>{{ end }}
+        <label for="{{ if Item.SiteUser }}siteuser-pw{{ else }}siteuser-new-pw{{ end }}">New password</label>
+        <div class="pg-secret">
+          <input class="field" type="password" name="password" id="{{ if Item.SiteUser }}siteuser-pw{{ else }}siteuser-new-pw{{ end }}" autocomplete="new-password" aria-describedby="pg-password-help pg-password-error" placeholder="Optional">
+          <button type="button" class="btn" data-reveal aria-pressed="false">Show</button>
+          <button type="button" class="btn" data-generate>Generate</button>
+        </div>
+        <p id="pg-password-help">Leave blank to generate a password on save.{{ if ManagedVhost }} Use 12–256 bytes without colons or line breaks.{{ end }}</p>
+        <p id="pg-password-error" role="status"></p>
+        {{ if ManagedVhost }}<p class="pm-warning">Resetting the password also revokes this login’s TCP forwarding permissions.</p>{{ end }}
+        <div class="pg-controls"><button type="button" class="btn" data-close-dialog>Cancel</button>
+        <button class="btn btn-primary" type="submit">{{ if Item.SiteUser }}Reset password{{ else }}Create SSH user{{ end }}</button></div>
+      </form>
+    </dialog>
+    {{ end }}
+  </section>
+  {{ end }}
+  {{ include "platform_delete" }}
+ </div>
+</div>

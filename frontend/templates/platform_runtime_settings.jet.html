@@ -1,0 +1,170 @@
+{{ if PlatformKind != "app" && ManagedRestore }}
+<section class="surface rt-editor">
+  <h3>Application settings</h3>
+  <form action="/apps/{{ rt.ID }}" method="post" data-runtime-loading data-confirm-message="Apply these startup settings and restart the application?">
+    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+    <input type="hidden" name="launch_edit" value="1">
+      <details>
+        <summary>Startup configuration</summary>
+        <div class="rt-grid">
+          <label class="text-sm">Working folder inside htdocs<input class="field mt-2" name="work_subdir" value="{{ WorkSubdir }}" maxlength="255" placeholder="htdocs root"></label>
+          <label class="text-sm">Entry point or binary<input class="field mt-2" name="entry" value="{{ LaunchEntry }}" required maxlength="240"></label>
+        </div>
+        <label class="block text-sm">Start arguments<input class="field mt-2" name="start_args" value="{{ rt.StartArgs }}" maxlength="512"><span class="settings-section-copy">Arguments appear in the service unit. Use variables for secrets.</span></label>
+        <p class="rt-path" data-root="{{ Item.RootPath }}" aria-live="polite"></p>
+      </details>
+      <details>
+        <summary>Environment variables</summary>
+        <label class="block text-sm">Set or replace variables<textarea class="field mt-2 font-mono text-xs" rows="3" name="set_vars" autocomplete="off" spellcheck="false" placeholder="NAME=value"></textarea></label>
+        <p class="settings-section-copy">One per line, without single quotes. Unlisted values stay unchanged. Saved values are hidden. The complete environment must fit within 4 KiB.{{ if VariableNames }} Current names include {{ VariableNames }}{{ end }}</p>
+        <label class="block text-sm">Remove variables<input class="field mt-2" name="remove_vars" placeholder="Comma-separated names"></label>
+      </details>
+      <div class="rt-save"><button class="btn btn-primary" type="submit" {{ if RuntimeStopped }}disabled{{ end }}>Apply and restart</button></div>
+  </form>
+</section>
+{{ end }}
+<form id="runtime-settings-form" action="/apps/{{ rt.ID }}/manage/runtime-settings" method="post" data-runtime-loading>
+  <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+  <section class="surface rt-editor">
+    <h3>Service settings</h3>
+    {{ if PlatformKind == "app" }}
+    <label class="block text-sm font-medium">Runtime version
+          {{ if Status.App.Runtime == "node" }}
+          <select class="field mt-2" name="runtime_version">
+            {{ if RuntimeVersion != "" }}
+            <option value="{{ RuntimeVersion }}" selected>{{ RuntimeVersion }} (current)</option>
+            {{ end }}
+            {{ range _, v := NodeVersions }}
+            {{ if RuntimeVersion != v }}<option value="{{ v }}">{{ v }}</option>{{ end }}
+            {{ end }}
+          </select>
+          {{ else if Status.App.Runtime == "python" }}
+          <select class="field mt-2" name="runtime_version">
+            {{ if RuntimeVersion != "" }}
+            <option value="{{ RuntimeVersion }}" selected>{{ RuntimeVersion }} (current)</option>
+            {{ end }}
+            {{ range _, v := PythonVersions }}
+            {{ if RuntimeVersion != v }}<option value="{{ v }}">{{ v }}</option>{{ end }}
+            {{ end }}
+          </select>
+          {{ else if Status.App.Runtime == "go" }}
+          <select class="field mt-2" name="runtime_version">
+            {{ if RuntimeVersion != "" }}
+            <option value="{{ RuntimeVersion }}" selected>{{ RuntimeVersion }} (current)</option>
+            {{ end }}
+            {{ range _, v := GoVersions }}
+            {{ if RuntimeVersion != v }}<option value="{{ v }}">{{ v }}</option>{{ end }}
+            {{ end }}
+          </select>
+          {{ else if Status.App.Runtime == "php" }}
+          <select class="field mt-2" name="runtime_version">
+            {{ if RuntimeVersion != "" }}
+            <option value="{{ RuntimeVersion }}" selected>{{ RuntimeVersion }} (current)</option>
+            {{ end }}
+            {{ range _, v := PHPVersions }}
+            {{ if RuntimeVersion != v }}<option value="{{ v }}">{{ v }}</option>{{ end }}
+            {{ end }}
+          </select>
+          {{ else }}
+          <input type="hidden" name="runtime_version" value="{{ RuntimeVersion }}">
+          <input class="field mt-2" type="text" value="Not applicable for this runtime" readonly>
+          {{ end }}
+          <span class="text-xs opacity-50 mt-1">Version is stored as <span class="font-mono">RUNTIME_VERSION</span>.</span>
+        </label>
+    {{ else if !ManagedRestore }}
+    <input type="hidden" name="runtime_version" value="{{ LinkedRuntimeVersion }}">
+    {{ end }}
+    <details>
+      <summary>Networking and health checks</summary>
+      <div class="rt-grid">
+        <label class="block text-sm font-medium">Proxy Port
+          <input class="field mt-2" type="number" name="port" min="{{ if ManagedRestore }}1024{{ else }}1{{ end }}" max="65535" value="{{ rt.Port }}" placeholder="e.g. 8080" {{ if ManagedRestore }}data-managed-port{{ end }}>
+          <span class="text-xs opacity-50 mt-1">Match your app’s listening port. Nginx connects over loopback.</span>
+        </label>
+        {{ if PlatformKind != "app" && ManagedRestore && isset(ManagedRuntimeInfo) && ManagedRuntimeInfo != nil }}
+        <label class="block text-sm font-medium">Port variable (optional)
+          <input class="field mt-2" type="text" name="port_env" maxlength="64" pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" autocomplete="off" spellcheck="false" placeholder="APP_PORT" value="{{ ManagedRuntimeInfo.PortEnv }}">
+          <span class="text-xs text-[var(--text-muted)] mt-1">Use this if your app reads a different name. PORT is always set.</span>
+        </label>
+        {{ end }}
+        <label class="block text-sm font-medium">Health Path
+          <input class="field mt-2" type="text" name="health_path" value="{{ rt.HealthPath }}" placeholder="Optional, e.g. /health">
+          <span class="text-xs opacity-50 mt-1">Leave blank when the app has no dedicated health endpoint.</span>
+        </label>
+      </div>
+    </details>
+    <details class="pm-tuning">
+      <summary>Resource limits and restart policy</summary>
+      <div class="rt-grid">
+        <label class="block text-sm font-medium">Process Manager
+          <select class="field mt-2" name="process_manager" id="rt-pm" data-runtime="{{ rt.Runtime }}">
+            <option value="systemd" {{ if rt.ProcessManager == "systemd" || rt.ProcessManager == "" }}selected{{ end }}>systemd</option>
+            {{ if rt.Runtime == "node" }}<option value="pm2" {{ if rt.ProcessManager == "pm2" }}selected{{ end }}>pm2</option>{{ end }}
+            {{ if rt.Runtime == "python" }}<option value="gunicorn" {{ if rt.ProcessManager == "gunicorn" }}selected{{ end }}>gunicorn</option>{{ end }}
+            {{ if rt.Runtime == "python" }}<option value="uwsgi" {{ if rt.ProcessManager == "uwsgi" }}selected{{ end }}>uwsgi</option>{{ end }}
+          </select>
+        </label>
+        <label class="block text-sm font-medium">Restart Policy
+          <select class="field mt-2" name="restart_policy">
+            <option value="on-failure" {{ if rt.RestartPolicy == "on-failure" }}selected{{ end }}>on-failure</option>
+            <option value="always" {{ if rt.RestartPolicy == "always" }}selected{{ end }}>always</option>
+            <option value="no" {{ if rt.RestartPolicy == "no" }}selected{{ end }}>no</option>
+
+          </select>
+        </label>
+        <label class="block text-sm font-medium">Max Memory
+          <input class="field mt-2" type="text" name="max_memory" value="{{ rt.MaxMemory }}" placeholder="e.g. 512M">
+          <span class="text-xs opacity-50 mt-1">PM2: --max-memory-restart &middot; Systemd: MemoryMax</span>
+        </label>
+        <label class="block text-sm font-medium">CPU limit (%)
+          <input class="field mt-2" type="number" name="cpu_quota" min="0" max="1000000" step="1" required value="{{ rt.CPUQuota }}">
+          <span class="text-xs opacity-60 mt-1">100% uses one core. Set 0 for no limit.</span>
+        </label>
+        <label class="block text-sm font-medium rt-pm-field rt-pm-pm2">Exec Mode
+          <select class="field mt-2" name="exec_mode">
+            <option value="fork" {{ if rt.ExecMode == "fork" || (rt.ExecMode == "" && rt.Workers == 0) }}selected{{ end }}>fork</option>
+            <option value="cluster" {{ if rt.ExecMode == "cluster" || (rt.ExecMode == "" && rt.Workers > 0) }}selected{{ end }}>cluster</option>
+          </select>
+        </label>
+        <label class="block text-sm font-medium rt-pm-field rt-pm-pm2 rt-pm-gunicorn rt-pm-uwsgi">Workers
+          <input class="field mt-2" type="number" name="workers" min="0" max="256" value="{{ rt.Workers }}" placeholder="0 = auto/default">
+          <span class="text-xs opacity-50 mt-1">0 = use process manager default</span>
+        </label>
+        <label class="block text-sm font-medium rt-pm-field rt-pm-gunicorn rt-pm-uwsgi">Timeout (seconds)
+          <input class="field mt-2" type="number" name="timeout" min="0" max="86400" value="{{ rt.Timeout }}" placeholder="0 = default">
+        </label>
+        <label class="block text-sm font-medium rt-pm-field rt-pm-gunicorn">Worker Class
+          <select class="field mt-2" name="worker_class">
+            <option value="" {{ if rt.WorkerClass == "" }}selected{{ end }}>default (sync)</option>
+            <option value="sync" {{ if rt.WorkerClass == "sync" }}selected{{ end }}>sync</option>
+            <option value="gevent" {{ if rt.WorkerClass == "gevent" }}selected{{ end }}>gevent</option>
+            <option value="uvicorn.workers.UvicornWorker" {{ if rt.WorkerClass == "uvicorn.workers.UvicornWorker" }}selected{{ end }}>uvicorn.workers.UvicornWorker</option>
+            <option value="gthread" {{ if rt.WorkerClass == "gthread" }}selected{{ end }}>gthread</option>
+          </select>
+        </label>
+      </div>
+    </details>
+    <div class="rt-save">
+      <p>Applying settings can restart the service.</p>
+      <button class="btn btn-primary" type="submit" name="runtime_apply" {{ if isset(RuntimeStopped) && RuntimeStopped }}disabled{{ end }} value="reconfigure" data-loading-label="Reconfiguring…">Apply settings</button>
+    </div>
+  </section>
+  <section class="surface pm-danger">
+    <h3>Danger zone</h3>
+    <div class="pg-actions">
+      <p>Apply the service settings above and reset the process. This can interrupt requests.</p>
+      <button class="btn btn-danger" type="submit" name="runtime_apply" {{ if isset(RuntimeStopped) && RuntimeStopped }}disabled{{ end }} value="reset" data-confirm-message="Apply the service settings above and reset the process? This can interrupt requests." data-loading-label="Resetting…">Reset process</button>
+    </div>
+    {{ if PlatformKind != "app" }}
+    <div class="pg-actions">
+      <p>Remove the runtime configuration and service. The platform and its files stay in place.</p>
+      <button class="btn btn-danger" type="submit" form="rt-remove" data-loading-label="Removing…">Remove runtime</button>
+    </div>
+    {{ end }}
+  </section>
+</form>
+{{ if PlatformKind != "app" }}
+<form id="rt-remove" action="/websites/{{ Item.ID }}/manage/delete-app" method="post" data-confirm-message="Remove the runtime and its service? The platform will remain, but the application will stop serving requests.{{ if ManagedRestore }} SSH forwarding permissions for this runtime will be revoked.{{ end }}" data-runtime-loading>
+  <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+</form>
+{{ end }}

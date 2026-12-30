@@ -35,7 +35,7 @@ if [[ $mode != ubuntu-reboot ]]; then
   (while sleep 15; do tail -1 /tmp/dcp-log |grep -viE 'token|secret|password' || true; done) &
   reporter=$!
   echo '# Existing operator setting' >>"$override"
-  export DEPLOYCP_VERSION=v1.4.0 DEPLOYCP_PROFILE=full
+  export DEPLOYCP_VERSION=v1.4.2 DEPLOYCP_PROFILE=full
   if [[ $mode == ubuntu-resume ]]; then
     # Simulate a failed profile load. The on-disk override must roll back.
     mkdir /lab/inject
@@ -112,7 +112,7 @@ if [[ $mode != ubuntu-reboot ]]; then
   echo 'PASS Fail2ban TCP 7722, uninterrupted SSH session and new login'
   kill "$reporter"
 fi
-[[ ! -e $pending && $(deploycp --version) == v1.4.0 ]]
+[[ ! -e $pending && $(deploycp --version) == v1.4.2 ]]
 grep -Fxq '# Existing operator setting' "$override"
 for file in /etc/deploycp/ftps/server.{crt,key} /var/lib/deploycp/registry/ftp.passwd; do
   [[ $(grep -Fxc "$file r," "$override") == 1 ]]

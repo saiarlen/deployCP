@@ -1,0 +1,35 @@
+<div class="manage-panel pa pm-databases" data-panel="databases">
+  <div class="pm-toolbar">
+    <h3>Database connections</h3>
+    <button type="button" class="btn btn-primary" data-pa-open="db-add"><i data-lucide="plus"></i>Add connection</button>
+  </div>
+  <div class="surface">
+    {{ engine := "mariadb" }}
+    {{ rows := MariaDBItems }}
+    {{ include "platform_database_engine" }}
+    {{ engine = "postgres" }}
+    {{ rows = PostgresItems }}
+    {{ include "platform_database_engine" }}
+    {{ engine = "redis" }}
+    {{ rows = RedisItems }}
+    {{ include "platform_database_engine" }}
+  </div>
+  <dialog id="db-add" class="pm-dialog pm-form-dialog" aria-label="Add connection">
+    <button type="button" class="btn pm-close" data-close-dialog>Close</button>
+    <h3>Add connection</h3>
+    <div class="db-fields">
+      <label for="db-engine">Database engine</label>
+      <select class="field" id="db-engine" aria-label="Database engine">
+        <option value="mariadb">MariaDB / MySQL</option>
+        <option value="postgres">PostgreSQL</option>
+        <option value="redis">Redis</option>
+      </select>
+      {{ engine = "mariadb" }}
+      {{ include "platform_database_create" }}
+      {{ engine = "postgres" }}
+      {{ include "platform_database_create" }}
+      {{ engine = "redis" }}
+      {{ include "platform_database_create" }}
+    </div>
+  </dialog>
+</div>

@@ -239,7 +239,7 @@ type DashboardUnit struct {
 	State string `json:"state"`
 }
 type DashboardHealth struct {
-	inventoryCount int
+	InventoryCount *int            `json:"inventory_count,omitempty"`
 	Checked        int64           `json:"checked"`
 	Services       []DashboardUnit `json:"services"`
 	Firewall       string          `json:"firewall"`
@@ -270,7 +270,8 @@ func (s *DashboardService) Health(ctx context.Context) DashboardHealth {
 		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 		if entries, err := s.services.systemInventory(ctx, true, false); err == nil {
-			h.inventoryCount = len(entries)
+			count := len(entries)
+			h.InventoryCount = &count
 			h.Services = []DashboardUnit{}
 			for _, e := range entries {
 				if !e.Installed && e.Problem == "" {

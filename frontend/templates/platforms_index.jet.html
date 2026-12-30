@@ -1,9 +1,14 @@
 <div id="dc-platforms" data-items="{{ PlatformJSON }}" data-create="{{ if CanCreate }}true{{ else }}false{{ end }}">
-  <h1 class="page-title">Platforms</h1>
-  {{ if CanCreate }}<a href="/platforms/new">New platform</a>{{ end }}
-  {{ range _, item := Items }}
-  <p><a href="{{ item.Link }}">{{ item.Name }}</a>
-    {{ range _, d := item.Domains }}{{ if d.URL }}<a href="{{ d.URL }}" target="_blank" rel="noopener noreferrer">{{ d.Name }}</a>{{ else }}<span>{{ d.Name }}</span>{{ end }}{{ end }}
-  </p>
-  {{ end }}
+  <div class="dc pl">
+    <div class="between pagehead"><h1>Platforms</h1></div>
+    <div class="dc-preview" aria-hidden="true"><div class="boot-tabs"></div><div class="boot-tools"></div><div class="boot-list"></div></div>
+    <div class="dc-fallback-content">
+      {{ if CanCreate }}<a href="/platforms/new">New platform</a>{{ end }}
+      {{ range _, item := Items }}
+      <p><a href="{{ item.Link }}">{{ item.Name }}</a>
+        {{ range _, d := item.Domains }}{{ if d.URL }}<a href="{{ d.URL }}" target="_blank" rel="noopener noreferrer">{{ d.Name }}</a>{{ else }}<span>{{ d.Name }}</span>{{ end }}{{ end }}
+      </p>
+      {{ end }}
+    </div>
+  </div>
 </div>

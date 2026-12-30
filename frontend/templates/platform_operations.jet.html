@@ -1,0 +1,85 @@
+<div class="manage-panel" data-panel="operations">
+  <div data-pane="Health" class="surface op-section ops-health-panel">
+    <div class="op-head">
+      <h3>Health overview</h3>
+      <form action="{{ OpsActionBase }}/health" method="post" data-runtime-loading>
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <button class="btn btn-primary" type="submit" data-loading-label="Checking…"><i data-lucide="activity"></i>Run check</button>
+      </form>
+    </div>
+    {{ if Ops.HealthLatest }}
+    {{ latest := Ops.HealthLatest }}
+    <div class="op-line">
+      <span class="badge {{ if latest.Status == "ok" }}badge-ok{{ else if latest.Status == "critical" }}badge-danger{{ else }}badge-warn{{ end }}">{{ if latest.Status == "ok" }}Healthy{{ else }}{{ healthLabel(latest.Status) }}{{ end }}</span>
+      <span class="op-note">Checked {{ formatTime(latest.CheckedAt) }}</span>
+    </div>
+    {{ if latest.Message }}<p>{{ latest.Message }}</p>{{ end }}
+    {{ else }}
+    <p class="op-note">No checks yet. Run a check to see the current platform status.</p>
+    {{ end }}
+    {{ if len(Ops.OpenAlerts) > 0 }}
+    <div class="op-part">
+      <strong>Open alerts ({{ len(Ops.OpenAlerts) }})</strong>
+      {{ range _, alert := Ops.OpenAlerts }}
+      <p class="op-line"><span class="badge {{ if alert.Severity == "critical" }}badge-danger{{ else }}badge-warn{{ end }}">{{ alert.Type }}</span>{{ alert.Message }}</p>
+      {{ end }}
+    </div>
+    {{ end }}
+    {{ if Ops.HealthLatest }}
+    <div class="op-metrics">
+      <div class="ops-health-metric"><span>Service</span><strong>{{ healthLabel(Ops.HealthLatest.ServiceStatus) }}</strong></div>
+      <div class="ops-health-metric"><span>HTTP</span><strong>{{ if Ops.HealthLatest.HTTPStatusCode }}{{ Ops.HealthLatest.HTTPStatusCode }}{{ else }}Unknown{{ end }}</strong></div>
+      <div class="ops-health-metric"><span>SSL</span><strong>{{ healthLabel(Ops.HealthLatest.SSLStatus) }}</strong></div>
+      <div class="ops-health-metric"><span>Disk</span><strong>{{ if Ops.HealthLatest.DiskUsedPct < 0 }}Unknown{{ else }}{{ formatPct(Ops.HealthLatest.DiskUsedPct) }}{{ end }}</strong></div>
+    </div>
+    {{ end }}
+    {{ if len(Ops.HealthHistory) > 0 }}
+    <details class="ops-health-history" data-op-fold>
+      <summary>Recent history · <small>{{ if len(Ops.HealthHistory) == 1 }}1 check{{ else }}{{ len(Ops.HealthHistory) }} checks{{ end }}</small></summary>
+      <div>
+        {{ range _, check := Ops.HealthHistory }}
+        <div class="op-history">
+          <div class="op-line">
+            <span class="badge {{ if check.Status == "ok" }}badge-ok{{ else if check.Status == "critical" }}badge-danger{{ else }}badge-warn{{ end }}">{{ healthLabel(check.Status) }}</span>
+            <strong>{{ formatTime(check.CheckedAt) }}</strong>
+          </div>
+          {{ if check.Message }}<p>{{ check.Message }}</p>{{ end }}
+          <div class="op-line op-note">
+            <span>Service {{ healthLabel(check.ServiceStatus) }}</span>
+            <span>HTTP {{ if check.HTTPStatusCode }}{{ check.HTTPStatusCode }}{{ else }}Unknown{{ end }}</span>
+            <span>SSL {{ healthLabel(check.SSLStatus) }}</span>
+            <span>Disk {{ if check.DiskUsedPct < 0 }}Unknown{{ else }}{{ formatPct(check.DiskUsedPct) }}{{ end }}</span>
+          </div>
+        </div>
+        {{ end }}
+      </div>
+    </details>
+    {{ end }}
+  </div>
+  {{ if IsAdmin }}
+  {{ include "platform_deploy" }}
+  {{ include "platform_backups" }}
+
+  <div data-pane="Repair" data-section="repair" class="surface op-section">
+    <h3>Repair platform</h3>
+    <p>Review the files for <strong>{{ if PrimaryDomain != "" }}{{ PrimaryDomain }}{{ else }}{{ Title }}{{ end }}</strong> before running a repair.</p>
+    {{ if ManagedRestore }}
+    <ul class="op-list">
+      <li>Nginx site configuration</li>
+      {{ if PlatformKind == "website" && Item.Type == "php" }}<li>PHP-FPM pool configuration</li>{{ end }}
+      {{ if PlatformKind == "app" || (isset(LinkedApp) && LinkedApp != nil && LinkedApp.ServiceName != "") }}<li>Runtime systemd service</li>{{ end }}
+    </ul>
+    <p class="op-note">Only missing managed files are recreated. Stopped apps stay stopped. Review manual edits separately.</p>
+    {{ else }}
+    <p class="op-note">Rebuild the platform configuration and permissions from saved settings.</p>
+    {{ end }}
+    <div class="op-part op-line">
+      <form action="{{ OpsActionBase }}/repair" method="post" data-confirm-title="Repair platform?" data-confirm-cta="Repair platform" data-confirm-message="Repair {{ if PrimaryDomain != "" }}{{ PrimaryDomain }}{{ else }}{{ Title }}{{ end }} from saved settings? {{ if ManagedRestore }}Missing managed files will be recreated. Stopped apps stay stopped.{{ else }}Configuration and permissions will be rebuilt.{{ end }}" data-runtime-loading>
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <button class="btn btn-warning" type="submit" data-loading-label="Repairing…"><i data-lucide="wrench"></i>Repair platform</button>
+      </form>
+      <a class="btn" href="#operations">View health</a>
+    </div>
+  </div>
+  {{ end }}
+</div>

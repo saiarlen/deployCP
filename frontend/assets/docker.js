@@ -19,6 +19,10 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     output.toggleAttribute('data-error', error);
   }
   const fail = err => message(err.message, true);
+  if (!window.panel) {
+    message('Reload this page to use Docker controls.', true);
+    return;
+  }
   const request = window.panel.request;
   const ask=(message,cta,expected)=>window.panel.ask
     ? window.panel.ask(message,{cta,expected})
@@ -646,6 +650,19 @@ document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[
     if(['start','stop','restart','recreate'].includes(action)&&service)run(action,{service});
   });
   $('[data-refresh]').onclick=()=>refresh();
+  const check=document.getElementById('pg-check');
+  if(site&&check){
+    const state=document.getElementById('pg-deployment');
+    root.addEventListener('docker-status',()=>{
+      state.textContent=root.snapshot.Stage||root.snapshot.Status||'Unavailable';
+    });
+    check.onclick=async()=>{
+      if(busy||reading)return;
+      check.disabled=true;
+      state.textContent='Checking…';
+      try{await refresh()}finally{check.disabled=false}
+    };
+  }
   if($('[data-storage]'))$('[data-storage]').onclick=()=>refresh('storage');
   if($('[data-logbox]')){
     document.addEventListener('platform-section',()=>requestAnimationFrame(()=>{if(logsVisible())tail()}));

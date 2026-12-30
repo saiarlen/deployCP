@@ -335,6 +335,11 @@ func TestManagedLaunchPatchAndStatus(t *testing.T) {
 	if state, auto := appState(platform.ServiceStatus{Active: true}, errors.New("offline")); state != "Unknown" || auto != "Unknown" {
 		t.Fatal(state)
 	}
+	for unit, want := range map[string]string{"enabled": "Enabled", "disabled": "Disabled", "enabled-runtime": "Temporary", "masked": "Masked", "masked-runtime": "Masked", "static": "Unknown"} {
+		if _, got := appState(platform.ServiceStatus{UnitFileState: unit}, nil); got != want {
+			t.Errorf("autostart for %s: got %s, want %s", unit, got, want)
+		}
+	}
 	for state, label := range map[string]string{"inactive": "Stopped", "failed": "Failed", "activating": "Starting", "": "Unknown"} {
 		if value, auto := appState(platform.ServiceStatus{ActiveState: state, UnitFileState: "enabled"}, nil); value != label || auto != "Enabled" {
 			t.Fatal(state)
@@ -374,6 +379,31 @@ func TestManagedPHPControls(t *testing.T) {
 	for _, bad := range []string{"expose_php=on", "session.cookie_secure=Off", "log_errors=On\nLOG_ERRORS=On", "auto_prepend_file=abc.php"} {
 		if _, e = managedPHPOverrides(bad); e == nil {
 			t.Fatal(bad)
+		}
+	}
+}
+
+func TestPlatformLogTailCountsEntries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "access.log")
+	for _, tc := range []struct {
+		text string
+		n    int
+		want string
+	}{
+		{"one\ntwo\n", 1, "two\n"},
+		{"one\ntwo", 1, "two"},
+		{"one\r\ntwo\r\n", 1, "two\r\n"},
+		{"one\n\n", 1, "\n"},
+		{"\n", 1, "\n"},
+		{"", 100, ""},
+		{strings.Repeat("entry\n", 201), 100, strings.Repeat("entry\n", 100)},
+		{"first\n" + strings.Repeat("a", 16383) + "\n", 1, strings.Repeat("a", 16383) + "\n"},
+	} {
+		if err := os.WriteFile(path, []byte(tc.text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := tailFile(path, tc.n); err != nil || got != tc.want {
+			t.Fatalf("tail of %d bytes with %d lines: got %d bytes, want %d, err %v", len(tc.text), tc.n, len(got), len(tc.want), err)
 		}
 	}
 }

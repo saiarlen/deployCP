@@ -1,18 +1,39 @@
-{{ if ManagedRestore && IsAdmin }}
-<section class="surface p-5 mb-5">
-  <h3 class="text-sm font-semibold">Domain aliases</h3>
-  <p class="text-sm mt-1 opacity-70">Aliases serve the same content as {{ PrimaryDomain }}. Update the certificate after adding a domain.</p>
-  {{ range _, alias := AliasDomains }}{{ if !alias.Primary && alias.Domain != PrimaryDomain }}
-  <form class="flex items-center justify-between gap-3 mt-3" action="{{ AliasBase }}/{{ alias.ID }}/delete" method="post" data-confirm-message="Remove this domain alias from the site?">
-    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-    <span class="break-all text-sm">{{ alias.Domain }}</span>
-    <button class="btn btn-sm btn-danger" type="submit" {{ if isset(CacheOn) && CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Remove alias</button>
-  </form>
-  {{ end }}{{ end }}
-  <form action="{{ AliasBase }}" class="flex flex-wrap items-end gap-3 mt-4" method="post">
-    <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
-    <label class="flex-1 text-sm font-medium">Domain name<input class="field mt-2" name="domain" placeholder="www.example.com" required></label>
-    <button class="btn" type="submit" {{ if isset(CacheOn) && CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Add alias</button>
-  </form>
+{{ if (ManagedRestore && IsAdmin) || (PlatformKind != "app" && ManagedVhost && len(CertificateCoverage)>0) }}
+<section class="surface">
+  <div class="pa-head">
+    <h3>Domains</h3>
+    {{ if ManagedRestore && IsAdmin }}
+    <button class="btn" type="button" data-pa-open="pa-alias" {{ if isset(CacheOn) && CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Add domain</button>
+    {{ end }}
+  </div>
+  {{ range i, alias := AliasDomains }}
+  <div class="pa-row">
+    <div class="pa-name"><code data-domain>{{ alias.Domain }}</code>
+      <span class="badge badge-neutral">{{ if alias.Primary || alias.Domain == PrimaryDomain }}Primary{{ else }}Alias{{ end }}</span>
+    </div>
+    {{ if PlatformKind != "app" && ManagedVhost && i < len(CertificateCoverage) && CertificateCoverage[i].Domain == alias.Domain }}
+    <span data-coverage class="badge {{ if CertificateCoverage[i].Status == "Covered" }}badge-ok{{ else }}badge-warn{{ end }}">{{ CertificateCoverage[i].Status }}</span>
+    {{ end }}
+    {{ if ManagedRestore && IsAdmin && !alias.Primary && alias.Domain != PrimaryDomain }}
+      <form data-alias action="{{ AliasBase }}/{{ alias.ID }}/delete" method="post" data-confirm-message="Remove {{ alias.Domain }} from this site? Update the certificate afterwards to remove this name from its coverage.">
+        <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+        <button class="btn btn-sm btn-danger" type="submit" {{ if isset(CacheOn) && CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Remove alias</button>
+      </form>
+    {{ end }}
+  </div>
+  {{ else }}<p class="pa-note">No domains configured.</p>{{ end }}
+  {{ if ManagedRestore && IsAdmin }}
+  <dialog id="pa-alias" aria-label="Add domain" class="pm-dialog pm-form-dialog">
+    <form class="pg-account" action="{{ AliasBase }}" method="post">
+      <h3>Add domain</h3>
+      <input type="hidden" name="_csrf" value="{{ CSRFToken }}">
+      <label>Domain name<input class="field" name="domain" placeholder="www.example.com" required autocapitalize="none" spellcheck="false" aria-describedby="pa-domain-error"></label>
+      <p id="pa-domain-error" role="status"></p>
+      <p>Domain aliases serve the same content as {{ PrimaryDomain }}. Update the certificate after adding a domain.</p>
+      <div class="pg-controls"><button class="btn" type="button" data-close-dialog>Cancel</button>
+        <button class="btn btn-primary" type="submit" {{ if isset(CacheOn) && CacheOn }}disabled title="Disable the Varnish policy first"{{ end }}>Add alias</button></div>
+    </form>
+  </dialog>
+  {{ end }}
 </section>
 {{ end }}

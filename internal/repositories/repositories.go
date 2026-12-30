@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -342,6 +343,13 @@ func (r *WebsiteRepository) Create(item *models.Website, domains []string) error
 	})
 }
 func (r *WebsiteRepository) Update(item *models.Website, domains []string) error {
+	// Saving a directory or another setting must not recreate unchanged
+	// aliases, discard their SSL state, or promote the first row to primary.
+	if len(domains) > 0 && slices.EqualFunc(item.Domains, domains, func(d models.WebsiteDomain, name string) bool {
+		return d.ID != 0 && d.WebsiteID == item.ID && d.Domain == name
+	}) {
+		return r.db.Omit("Domains").Save(item).Error
+	}
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Save(item).Error; err != nil {
 			return err
@@ -483,6 +491,28 @@ func (r *GoAppRepository) PortAssignments(port int) ([]models.GoApp, error) {
 	var rows []models.GoApp
 	err := r.db.Select("id", "name", "host", "port").Where("app_runtime <> '' AND port = ?", port).Find(&rows).Error
 	return rows, err
+}
+
+// SettingsPlatforms reads the unified platforms table once. Only the
+// Services tab needs the protected runtime selection for assignment counts.
+func (r *GoAppRepository) SettingsPlatforms(versions bool) ([]models.Website, error) {
+	var sites []models.Website
+	q := r.db.Select("id", "name", "type", "app_runtime", "shell_runtime", "shell_runtime_version", "php_version").Preload("Domains")
+	if versions {
+		q = q.Preload("EnvVars", "upper(trim(key)) = ?", "RUNTIME_VERSION")
+	}
+	if err := q.Order("id desc").Find(&sites).Error; err != nil {
+		return nil, err
+	}
+	for i := range sites {
+		if len(sites[i].EnvVars) == 0 {
+			continue
+		}
+		if err := r.openEnvironment(&models.GoApp{ID: sites[i].ID, EnvVars: sites[i].EnvVars}); err != nil {
+			return nil, err
+		}
+	}
+	return sites, nil
 }
 
 func (r *GoAppRepository) List() ([]models.GoApp, error) {
@@ -814,13 +844,6 @@ type PlatformHealthRepository struct{ db *gorm.DB }
 func (r *PlatformHealthRepository) Create(item *models.PlatformHealthCheck) error {
 	return r.db.Create(item).Error
 }
-func (r *PlatformHealthRepository) LatestByWebsite(websiteID uint) (*models.PlatformHealthCheck, error) {
-	var item models.PlatformHealthCheck
-	if err := r.db.Where("website_id = ?", websiteID).Order("checked_at desc, id desc").First(&item).Error; err != nil {
-		return nil, err
-	}
-	return &item, nil
-}
 func (r *PlatformHealthRepository) HistoryByWebsite(websiteID uint, limit int) ([]models.PlatformHealthCheck, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
@@ -937,6 +960,13 @@ func (r *DatabaseConnectionRepository) List() ([]models.DatabaseConnection, erro
 	err := r.db.Order("id desc").Find(&items).Error
 	return items, err
 }
+
+// Include unassigned legacy connections for the existing label matching rules.
+func (r *DatabaseConnectionRepository) ForWebsite(id uint) ([]models.DatabaseConnection, error) {
+	var items []models.DatabaseConnection
+	err := r.db.Where("website_id = ? OR (website_id IS NULL AND go_app_id IS NULL)", id).Order("id desc").Find(&items).Error
+	return items, err
+}
 func (r *DatabaseConnectionRepository) Count() (int64, error) {
 	var c int64
 	return c, r.db.Model(&models.DatabaseConnection{}).Count(&c).Error
@@ -975,6 +1005,13 @@ type RedisConnectionRepository struct{ db *gorm.DB }
 func (r *RedisConnectionRepository) List() ([]models.RedisConnection, error) {
 	var items []models.RedisConnection
 	err := r.db.Order("id desc").Find(&items).Error
+	return items, err
+}
+
+// Include unassigned legacy connections for the existing label matching rules.
+func (r *RedisConnectionRepository) ForWebsite(id uint) ([]models.RedisConnection, error) {
+	var items []models.RedisConnection
+	err := r.db.Where("website_id = ? OR (website_id IS NULL AND go_app_id IS NULL)", id).Order("id desc").Find(&items).Error
 	return items, err
 }
 func (r *RedisConnectionRepository) Count() (int64, error) {

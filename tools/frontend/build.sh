@@ -11,7 +11,7 @@ trap 'rm -rf -- "$stage"' EXIT
 out=$stage/vendor
 mkdir -p "$out"
 "$deps/.bin/tailwindcss" --content 'frontend/templates/*.jet.html' --minify -o "$out/utilities.css"
-cp "$deps/lucide/dist/umd/lucide.min.js" "$out/"
+node tools/frontend/icons.mjs "$out"
 mkdir -p "$out/vs"
 cp -R "$deps/monaco-editor/min/vs/." "$out/vs/"
 for name in lucide monaco-editor tailwindcss vue echarts zrender tslib reka-ui; do
@@ -21,9 +21,8 @@ cp "$deps/reka-ui/NOTICE" "$out/reka-ui.notice.txt"
 for name in @floating-ui/{core,dom,utils,vue} @internationalized/{date,number} @swc/helpers @tanstack/{virtual-core,vue-virtual} @vueuse/{core,metadata,shared} aria-hidden defu ohash; do
   cp "$deps/$name/LICENSE" "$out/${name//\//-}.license.txt"
 done
-for font in inter geist; do
-  cp "$deps/@fontsource-variable/$font/LICENSE" "$out/$font.license.txt"
-done
+cp "$deps/@fontsource-variable/inter/LICENSE" "$out/inter.license.txt"
+"$deps/.bin/vite" build --mode auth --config tools/frontend/vite.config.mjs --outDir "$PWD/$out"
 "$deps/.bin/vite" build --config tools/frontend/vite.config.mjs --outDir "$PWD/$out"
 if ! grep -Fq '@font-face' "$out/panel.css" || [[ -f "$out/panel2.css" ]]; then
   echo "Expected a single complete panel.css" >&2

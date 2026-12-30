@@ -12,6 +12,7 @@ const failures=[]
   for(const width of [390,1280]){
    const p=await browser.newPage({offline:true,viewport:{width,height:900}})
    p.setDefaultTimeout(3000)
+   p.on('console',m=>{if(m.text().includes('icon name was not found'))failures.push(m.text())})
    p.on('pageerror',e=>failures.push(e.message))
    if(width===390)await p.addInitScript(()=>{
      if(location.pathname==='/login') HTMLCanvasElement.prototype.getContext=()=>null
@@ -25,12 +26,15 @@ const failures=[]
     const name=url.pathname
     if(name.startsWith('/assets/'))return r.fulfill({path:path.join(assets,name.slice(8))})
     if(name==='/login/captcha'){
+      // A slow initial page load can finish while the challenge is pending.
+      await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow')))
       if(!await p.locator('#login-submit-btn').isDisabled())failures.push('Sign-in enabled during captcha refresh')
       return r.fulfill({json:{expression:'15 - 12 = ?',token:'refreshed'}})
     }
     if(name==='/dashboard/live'&&offlineLive)return r.fulfill({status:503,json:{error:'Test interruption'}})
     if(name==='/dashboard/live')return r.fulfill({json:{...samples.at(-1),network_tx_bps:afterSleep?1.5e5:2e5,timestamp:Math.floor(Date.now()/1000)+(afterSleep?7200:0),memory_bytes:8.31*2**30,memory_total:16*2**30,disk_free:258*2**30,disk_total:460*2**30,disk_bytes:202*2**30,uptime:'2d 6h 2m'}})
-    if(name==='/dashboard/health')return r.fulfill({json:{checked:now,services:['Nginx','MariaDB','PHP 8.5 FPM','Fail2ban','Redis'].map(name=>({name,state:'running'})),docker:'ready',firewall:'enabled',backup:'completed',backup_site:1,backup_at:now-300}})
+    if(name==='/dashboard/summary')return r.fulfill({json:{host:'orbit.example.test',ip:'192.0.2.27',os:'Ubuntu',uptime:'2d',cpuSize:'4',ram:'16 GB',total:'460 GB',free:'258 GB',apps:2,websites:3,databases:2}})
+    if(name==='/dashboard/health')return r.fulfill({json:{checked:now,inventory_count:7,services:['Nginx','MariaDB','PHP 8.5 FPM','Fail2ban','Redis'].map(name=>({name,state:'running'})),docker:'ready',firewall:'enabled',backup:'completed',backup_site:1,backup_at:now-300}})
     if(name==='/dashboard/platforms')return r.fulfill({json:[
       {id:1,name:'studio.test',kind:'php',version:'8.5',health:'healthy',checked:now,ssl:'valid',link:'/site',enabled:true},
       {id:2,name:'api.studio.test',kind:'go',health:'running',checked:now,ssl:'expiring',link:'/api',enabled:true},
@@ -59,8 +63,6 @@ const failures=[]
     }
     if(name==='/settings/docker')return r.fulfill({json:[]})
     const html=fs.readFileSync(path.join(fixtures,name.slice(1)+'.html'),'utf8')
-     .replace(/data-host="[^"]+"/g,'data-host="orbit.example.test"')
-     .replace(/data-ip="[^"]+"/g,'data-ip="192.0.2.27"')
      .replace(/data-version="dev"/g,'data-version="v1.4.0"')
      .replace(/data-os="[^"]+"/g,'data-os="Ubuntu 26.04"')
      .replace(/\b202\.53\.93\.\d+\b/g,'192.0.2.27')
@@ -73,7 +75,11 @@ const failures=[]
       await p.locator('.finder').waitFor()
       assert.equal(await p.locator('#dc-shell header').count(),1)
     }else assert(!await p.evaluate(()=>performance.getEntriesByType('resource').some(e=>e.name.includes('/workspace-'))))
-    assert.equal(await p.evaluate(()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.endsWith('/panel.js')).length),1)
+    const auth=['login','setup'].includes(view)
+    const scripts=await p.evaluate(()=>performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname.split('/').pop()))
+    assert.deepEqual(scripts.filter(s=>['panel.js','auth.js'].includes(s)),[auth?'auth.js':'panel.js'])
+    assert.equal(scripts.some(s=>s.startsWith('Dashboard-')),view==='dashboard')
+    if(auth)assert(!scripts.some(s=>s.startsWith('client-')||s==='panel.css'||s==='lucide.min.js'))
     if(view==='login'){
       assert.match(await p.locator('h1').evaluate(el=>getComputedStyle(el).fontFamily),/^Inter/)
       assert.match(await p.locator('footer').innerText(),/© \d{4} Saiarlen\. All rights reserved\./)
@@ -113,12 +119,14 @@ const failures=[]
     }
     if(view==='dashboard'){
       await p.locator('.graph canvas').waitFor()
+      await p.locator('.summary').getByText(/7 services/).waitFor()
+      assert.equal(await p.locator('#public-ipv4-text').textContent(),'192.0.2.27')
       await p.evaluate(()=>document.fonts.ready)
-      assert(await p.evaluate(()=>Array.from(document.fonts).some(f=>f.family==='Geist' && f.status==='loaded')))
+      assert(await p.evaluate(()=>Array.from(document.fonts).some(f=>f.family==='Inter' && f.status==='loaded')))
       assert.deepEqual(await p.locator('.metric strong').first().evaluate(el=>{
         const style=getComputedStyle(el)
         return [style.fontFamily.split(',')[0],style.fontVariantNumeric]
-      }),['Geist','tabular-nums'])
+      }),['Inter','tabular-nums'])
       if(width===390){
         await p.setViewportSize({width:320,height:900})
         assert(await p.locator('.metric').evaluateAll(cards=>cards.every(c=>c.scrollWidth<=c.clientWidth)))
@@ -433,25 +441,66 @@ const failures=[]
       await p.getByRole('option',{name:'studio.test'}).waitFor()
       assert.equal(await p.getByRole('option',{name:/Services|Firewall|Activity|Settings|Updates/}).count(),0)
       await p.setViewportSize({width,height:900})
+      await platformNavigation(p,width)
       for(const [fixture,tab] of [['site','settings'],['site','ssl'],['site','file-manager'],['site','logs'],['docker','docker']]){
         await p.goto('http://deploycp.invalid/'+fixture+'#'+tab)
         await p.locator('.manage-panel-active[data-panel="'+tab+'"]').waitFor()
+      }
+      await p.locator('.shell-back[href="/docker"]').waitFor()
+      if(width>900){
+        const art=()=>p.locator('.shell-art').innerHTML()
+        const docker=await art()
+        await p.locator('#section-settings').click()
+        assert.equal(await art(),docker)
+        // Near the exact fit boundary the selected label's weight can tip the row into overflow.
+        await p.setViewportSize({width:1236,height:900})
+        await p.evaluate(()=>document.fonts.ready)
+        for(const tab of ['security','ssh','settings']){
+          await p.locator('#section-'+tab).click()
+          await p.waitForFunction(()=>{
+            const row=document.querySelector('#manage-tabs')
+            return (row.scrollWidth>row.clientWidth)===!!document.querySelector('.pm-scroll:not([hidden])')
+          })
+        }
+        await p.setViewportSize({width,height:900})
+        const designs=new Set([docker])
+        for(const route of ['dashboard','general','general?tab=firewall','general?tab=events','general?tab=services','updates','profile','site']){
+          await p.goto('http://deploycp.invalid/'+route)
+          await p.locator('.shell-art').waitFor()
+          designs.add(await art())
+        }
+        assert.equal(designs.size,9)
       }
       await p.goto('http://deploycp.invalid/node#settings')
       await p.locator('.pm-nav.enhanced').waitFor()
       assert.match(await p.locator('.pm-meta').innerText(),/Node.js 24/)
       assert.equal(await p.locator('.manage-tab[tabindex="0"]').count(),1)
-      if(width===390){
-        await p.getByRole('combobox',{name:'Platform section'}).click()
-        await p.getByRole('option',{name:'Runtime',exact:true}).click()
-      }else{
-        await p.getByRole('tab',{name:'General'}).press('ArrowDown')
-      }
+      await p.getByRole('tab',{name:'General'}).press('ArrowRight')
       await p.locator('.manage-panel-active[data-panel=runtime]').waitFor()
       assert.equal(new URL(p.url()).hash,'#runtime')
       assert.equal(await p.locator('.manage-panel-active .runtime-service-panel').count(),1)
-      await p.getByRole('button',{name:'Platform actions'}).click()
-      await p.getByRole('menuitem',{name:'Backups'}).click()
+      assert.equal(await p.locator('.pm-heading .pm-more').count(),0)
+      const maintenance=p.locator('.pm-actions button[type=submit]')
+      // Capture the confirmed request without navigating away from this fixture.
+      await maintenance.evaluate(button=>{
+        button.form.addEventListener('submit',event=>{
+          if(!button.form.dataset.confirmBypassed)return
+          event.preventDefault()
+          const data=new FormData(button.form)
+          button.dataset.checked=data.has('_csrf')&&data.get('enabled')==='false'?'yes':'no'
+        })
+      })
+      await maintenance.click()
+      const confirmation=p.getByRole('alertdialog').filter({hasText:'Enable maintenance mode'})
+      await confirmation.waitFor()
+      await p.keyboard.press('Escape')
+      await confirmation.waitFor({state:'hidden'})
+      assert.equal(await maintenance.getAttribute('data-checked'),null)
+      await maintenance.click()
+      await confirmation.getByRole('button',{name:'Enable maintenance',exact:true}).click()
+      await p.locator('.pm-actions [data-checked=yes]').waitFor()
+      await p.getByRole('tab',{name:'Operations',exact:true}).click()
+      await p.getByRole('tab',{name:'Backups',exact:true}).click()
       await p.locator('.platform-backups').waitFor()
       assert.equal(new URL(p.url()).hash,'#backups')
       await p.getByRole('tab',{name:'Health',exact:true}).click()
@@ -471,6 +520,10 @@ const failures=[]
       await branch.fill('release')
       const git=p.getByRole('tab',{name:'Git deploy',exact:true})
       await git.press('ArrowRight')
+      await p.goBack()
+      await p.locator('[data-section="git-deploy"]').waitFor()
+      assert(await git.evaluate(el=>el===document.activeElement))
+      await p.goForward()
       await p.getByRole('tab',{name:'Backups',exact:true}).press('ArrowLeft')
       assert.equal(await branch.inputValue(),'release')
       await p.goto('http://deploycp.invalid/site#databases')
@@ -498,13 +551,16 @@ const failures=[]
       await p.keyboard.press('Escape')
       assert(await editor.isVisible())
       await p.keyboard.press('Escape')
-      await p.getByRole('button',{name:'Platform actions'}).click()
-      await p.getByRole('menu').waitFor()
+      assert(await p.locator('.pm-actions button[type=submit]').isDisabled())
+      await p.locator('.pm-actions a[href="#varnish"]').click()
+      await p.locator('.manage-panel-active[data-panel=varnish]').waitFor()
       for(const [key,label] of [['ftp','FTP users'],['ssh','SSH users'],['git-deploy','Git deploy'],['backups','Backups'],['repair','Repair'],['operations','Health']]){
         await p.goto('http://deploycp.invalid/site#'+key)
         await p.getByRole('menu').waitFor({state:'hidden'})
         await p.locator('.manage-panel-active [data-pane="'+label+'"]').waitFor()
-        assert.equal(await p.locator('.manage-panel-active .pm-subnav [aria-selected=true]').innerText(),label)
+        const selected=p.locator('.manage-panel-active .pm-subnav [aria-selected=true]')
+        assert(await selected.and(p.getByRole('tab',{name:label,exact:true})).isVisible())
+        if(key==='ftp'||key==='ssh')assert.equal(await selected.locator('.pa-count').innerText(),key==='ftp'?'0':'2')
       }
       for(const key of ['backups','git-deploy']){
         await p.goto('http://deploycp.invalid/site?tab='+key)
@@ -515,9 +571,8 @@ const failures=[]
       await p.goto('http://deploycp.invalid/site-limited#operations')
       await p.locator('.manage-panel-active .ops-health-panel').waitFor()
       assert.equal(await p.locator('[data-section="backups"],[data-section="git-deploy"],[data-section="repair"],[data-forwarding]').count(),0)
-      await p.getByRole('button',{name:'Platform actions'}).click()
-      assert.equal(await p.getByRole('menuitem',{name:'Backups'}).count(),0)
-      await p.keyboard.press('Escape')
+      assert.equal(await p.locator('.pm-heading a[href="#backups"]').count(),0)
+      assert.equal(await p.getByRole('tab',{name:'Backups'}).count(),0)
     }
     if(view==='dashboard'&&width===1280){
       offlineLive=true
@@ -556,11 +611,155 @@ const failures=[]
    await shell(p,width)
    await updates(p,width)
    await dockerWorkspace(p,width)
+   await refreshLayout(p,width)
    await p.close()
   }
   assert.deepEqual(failures,[])
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})
+
+async function platformNavigation(p,width){
+ const site='http://deploycp.invalid/site'
+ const rail=p.getByRole('tablist',{name:'Platform sections'})
+ async function check(key){
+  await p.locator('.pm-nav.enhanced').waitFor()
+  await p.locator('.manage-panel-active[data-panel="'+key+'"]').waitFor()
+  assert(await rail.isVisible())
+  assert.equal(await rail.getAttribute('aria-orientation'),'horizontal')
+  await p.waitForFunction(()=>{
+    const row=document.querySelector('#manage-tabs').getBoundingClientRect()
+    const active=document.querySelector('.manage-tab-active').getBoundingClientRect()
+    return active.x>=row.x-1&&active.right<=row.right+1
+  })
+  assert.equal(await p.locator('.manage-tab[aria-selected=true]').getAttribute('data-tab'),key)
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width)
+ }
+ async function select(name){
+  await rail.getByRole('tab',{name,exact:true}).click()
+ }
+ await p.evaluate(()=>localStorage.setItem('deploycp_manage_tab_/site','logs'))
+ await p.goto(site)
+ await check('settings')
+ assert.equal(await p.locator('.shell-back').getAttribute('href'),'/platforms')
+ assert.equal(await p.locator('.pm-heading .pm-more, .pm-heading [data-pm-menu]').count(),0)
+ assert.equal(await p.locator('.pm-domain').getAttribute('rel'),'noopener noreferrer')
+ assert.equal(await rail.locator('[role=tab]').evaluateAll(tabs=>new Set(tabs.map(t=>t.offsetTop)).size),1)
+ if(width===390){
+  await p.getByRole('button',{name:'Scroll tabs right'}).click()
+  await p.waitForFunction(()=>document.querySelector('#manage-tabs').scrollLeft>0)
+  assert.equal(new URL(p.url()).hash,'')
+  await p.getByRole('button',{name:'Scroll tabs left'}).click()
+  await check('settings')
+ }
+ await select('Logs')
+ await check('logs')
+ await select('Logs') // Re-selecting must not add a history entry.
+ await select('File Manager')
+ await check('file-manager')
+ await p.getByRole('button',{name:'Fullscreen'}).click()
+ assert(await rail.isHidden())
+ await p.goBack()
+ await check('logs')
+ assert(await rail.getByRole('tab',{name:'Logs'}).evaluate(el=>el===document.activeElement))
+ await p.getByRole('button',{name:'Fullscreen'}).click()
+ assert.equal((await p.locator('#log-controls').boundingBox()).height,900)
+ await p.keyboard.press('Escape')
+ await check('logs')
+ await p.goBack()
+ await check('settings')
+ await p.goForward()
+ await check('logs')
+ await p.goForward()
+ await check('file-manager')
+ await p.reload()
+ await check('file-manager')
+ await select('General')
+ await check('settings')
+ await p.goto(site+'?tab=logs')
+ await check('logs')
+ await select('File Manager')
+ await p.goBack()
+ await check('logs')
+ assert(await rail.getByRole('tab',{name:'Logs'}).evaluate(el=>el===document.activeElement))
+ await p.keyboard.press('ArrowLeft')
+ await check('operations')
+ await p.keyboard.press('Home')
+ await check('settings')
+ await p.keyboard.press('End')
+ await check('logs')
+}
+
+async function refreshLayout(p,width){
+ const url='http://deploycp.invalid/platforms'
+ await p.evaluate(()=>localStorage.setItem('dc.fold','true'))
+ await p.emulateMedia({colorScheme:'dark'})
+ const html=fs.readFileSync(path.join(fixtures,'platforms.html'),'utf8')
+   .replaceAll('data-theme="light"','data-theme="system"')
+   .replaceAll('data-accent="mint"','data-accent="violet"')
+ await p.route(url,r=>r.fulfill({contentType:'text/html',body:html}))
+ let release
+ const hold=new Promise(resolve=>release=resolve)
+ const entry='**/assets/vendor/panel.js*'
+ await p.route(entry,async r=>{await hold;await r.fallback()},{times:1})
+ const heading=()=>p.locator('h1').boundingBox()
+ let before
+ try{
+  await p.goto(url,{waitUntil:'commit'})
+  await p.locator('#dc-platforms .boot-list').waitFor()
+  assert.equal(await p.locator('.dc-fallback:visible,.dc-fallback-content:visible').count(),0)
+  assert.equal(await p.locator('body.folded:not(.light-theme)[data-accent=violet]').count(),1)
+  assert.equal(await p.locator('link[rel=modulepreload][href*="workspace-"]').count(),1)
+  before=await heading()
+ }finally{release()}
+ await p.locator('.finder').waitFor()
+ const after=await heading()
+ assert(Math.abs(before.x-after.x)<1 && Math.abs(before.y-after.y)<1)
+ assert.equal(await p.locator('.dc-preview').count(),0)
+ const login='http://deploycp.invalid/login'
+ const pending=new Promise(resolve=>release=resolve)
+ await p.route('**/assets/vendor/auth.js*',async r=>{await pending;await r.fallback()},{times:1})
+ try{
+  await p.goto(login,{waitUntil:'commit'})
+  await p.locator('#password-toggle-btn svg:visible').waitFor()
+  await p.getByRole('button',{name:'Show password'}).click()
+  assert.equal(await p.locator('#login-password').getAttribute('type'),'text')
+  assert(await p.locator('#captcha-refresh-btn').isDisabled())
+ }finally{release()}
+ await p.locator('#captcha-refresh-btn:enabled').waitFor()
+ await p.goto(url)
+ // Losing one module must leave the original links and site list accessible.
+ for(const failed of ['**/assets/vendor/workspace-*.js',entry]){
+  // Chrome can retry the import after its preload fails.
+  const block=r=>r.abort()
+  await p.route(failed,block)
+  await p.reload()
+  await p.locator('.dc-fallback a[href="/platforms"]').waitFor()
+  assert(await p.locator('.dc-fallback-content a').first().isVisible())
+  assert.equal(await p.locator('.dc-preview:visible').count(),0)
+  await p.unroute(failed,block)
+ }
+ // The main bundle may be unavailable even when individual page scripts load.
+ await p.route(entry,r=>r.abort())
+ await p.route('**/assets/vendor/auth.js*',r=>r.abort())
+ for(const [path,selector] of [
+  ['updates','#dc-updates section'],['general','#st-fallback'],['create','#sa-tiles'],
+  ['site#file-manager','#fm-statusbar'],['node#logs','#log-summary-label'],['login','#login-form']
+ ]){
+  await p.goto('http://deploycp.invalid/'+path)
+  await p.locator(selector).waitFor()
+  assert.equal(await p.locator('.dc-preview:visible').count(),0)
+  if(path==='updates')assert.match(await p.locator(selector).innerText(),/unavailable/)
+  if(path.includes('#'))assert.match(await p.locator(selector).innerText(),/Reload/)
+ }
+ assert(await p.locator('#captcha-refresh-btn').isDisabled())
+ assert(await p.locator('#login-submit-btn').isEnabled())
+ for(const mode of ['dark','light']){
+  await p.emulateMedia({colorScheme:mode})
+  await p.getByRole('button',{name:mode+' mode',pressed:true}).waitFor()
+  assert.equal(await p.locator('body.light-theme').count(),Number(mode==='light'))
+ }
+ console.log('Verified first paint and fallback navigation',width)
+}
 
 async function dockerWorkspace(p,width){
  const html=fs.readFileSync(path.join(fixtures,'docker-workspace.html'),'utf8')
@@ -931,11 +1130,32 @@ async function shell(p,width){
    await p.goto('http://deploycp.invalid/'+path)
    await toggle.waitFor()
  }
+ await open('services?tab=%20SERVICES%20')
+ await p.locator('.settings-tab-active[data-tab=services]').waitFor()
+ assert.equal(await p.locator('.shell-path [aria-current]').innerText(),'Services')
+ await p.setViewportSize({width:mobile?844:1024,height:390})
+ await open('updates')
+ if(mobile)await toggle.click()
+ await p.waitForFunction(()=>{
+   const list=document.querySelector('.shell-links'),active=list?.querySelector('[aria-current=page]')
+   if(!active)return false
+   const a=active.getBoundingClientRect(),box=list.getBoundingClientRect()
+   return a.top>=box.top-1&&a.bottom<=box.bottom+1
+ })
+ if(mobile)await escape()
+ await p.setViewportSize({width,height:900})
  await open('profile')
  assert.equal(await toggle.getAttribute('aria-expanded'),String(!mobile))
  assert.equal(await p.locator('.app-footer a[href="/updates"]').count(),1)
  assert.match(await p.locator('.app-footer').innerText(),/© \d{4} Saiarlen/)
  assert.equal(await p.locator('.shell-nav .version').count(),0)
+ if(!mobile){
+   await p.evaluate(()=>window.scrollTo(0,document.body.scrollHeight))
+   const account=await p.locator('.shell-account').boundingBox()
+   const footer=await p.locator('.app-footer').boundingBox()
+   assert(Math.abs(account.y+account.height/2-footer.y-footer.height/2)<1)
+   await p.evaluate(()=>window.scrollTo(0,0))
+ }
  await toggle.click()
  if(mobile){
    await drawer.waitFor()
@@ -961,6 +1181,9 @@ async function shell(p,width){
    await toggle.click()
  }
  assert.equal(await user.getAttribute('aria-current'),'page')
+ assert(await user.evaluate(el=>getComputedStyle(el).color===getComputedStyle(el.closest('aside')).color))
+ await p.locator('aside .shell-art[aria-hidden=true]').waitFor()
+ assert.equal(await p.locator('aside .shell-host').getAttribute('href'),'/')
  if(mobile){
    await user.click()
    await p.getByRole('menu').waitFor()
@@ -973,6 +1196,7 @@ async function shell(p,width){
  await user.click()
  const menu=p.getByRole('menu')
  await menu.getByText('Sign out',{exact:true}).waitFor()
+ assert.match(await menu.locator('.shell-account-label small').innerText(),/admin/i)
  assert(await p.locator('#shell-nav form[action="/logout"]').evaluate(form=>form.method==='post'&&!!new FormData(form).get('_csrf')))
  await menu.getByText('Active sessions',{exact:true}).click()
  await p.locator('#active-sessions').waitFor()

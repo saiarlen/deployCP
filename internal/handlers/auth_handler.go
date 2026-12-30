@@ -57,7 +57,7 @@ func (h *AuthHandler) SetupPage(c *fiber.Ctx) error {
 		"Flash":         notice.Title,
 		"CSRFToken":     csrfTokenFromContext(c),
 		"Theme":         theme,
-		"AssetVersion":  assetVersion(),
+		"AssetVersion":  AssetVersion(),
 	})
 }
 
@@ -107,7 +107,7 @@ func (h *AuthHandler) LoginPage(c *fiber.Ctx) error {
 		"Flash":             notice.Title,
 		"CSRFToken":         csrfTokenFromContext(c),
 		"Theme":             theme,
-		"AssetVersion":      assetVersion(),
+		"AssetVersion":      AssetVersion(),
 		"CaptchaExpression": captchaExpr,
 		"CaptchaToken":      captchaTok,
 	})
@@ -297,7 +297,7 @@ func (h *AuthHandler) ProfilePage(c *fiber.Ctx) error {
 		// The policy blocks all other panel actions until enrollment.
 		protectFactorPage(c)
 		return c.Render("auth_factor", fiber.Map{
-			"Approval": false, "EnrollmentRequired": true, "Accent": c.Locals("ui_accent"),
+			"AssetVersion": AssetVersion(), "Approval": false, "EnrollmentRequired": true, "Accent": c.Locals("ui_accent"),
 			"CSRFToken": csrfTokenFromContext(c), "Theme": c.Locals("ui_theme"),
 			"Message": h.base.Sessions.PullFlash(c),
 		})
@@ -442,7 +442,7 @@ func (h *AuthHandler) setThemeCookie(c *fiber.Ctx, theme string) {
 
 func normalizeTheme(raw any) string {
 	theme := strings.TrimSpace(strings.ToLower(strings.TrimSpace(toString(raw))))
-	if theme == "light" || theme == "dark" {
+	if theme == "light" || theme == "dark" || theme == "system" {
 		return theme
 	}
 	return ""

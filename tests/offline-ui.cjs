@@ -21,31 +21,35 @@ const cases = [
   ["firewall", "firewall", "Sync SSH ports"],
   ["enroll", "", "Two-factor authentication required"],
   ["profile", "", "Account details"],
-  ["access", "settings", "Primary Access"],
-  ["site", "ssl", "Domain aliases"],
-  ["site", "security", "Maintenance Access"],
+  ["access", "settings", "Site access"],
+  ["legacy-site", "settings", "Website directory"],
+  ["site", "ssl", "Domains"],
+  ["node", "ssl", "Domains"],
+  ["site", "security", "IP Access Control"],
   ["site", "varnish", "Purge Cache"],
   ["site", "vhost", "Nginx Vhost Configuration"],
   ["site", "databases", "Redis"],
   ["site", "ssh", "SSH Users"],
   ["site", "file-manager", "#fm-btn-upload"],
-  ["site", "cron-jobs", "Scheduled Jobs"],
+  ["site", "cron-jobs", "#cron-panel-title"],
+  ["site-limited", "cron-jobs", "#cron-panel-title"],
   ["site", "logs", "#log-viewer"],
-  ["node", "runtime", "Tuning"],
+  ["node", "runtime", "Resource limits and restart policy"],
   ["node", "security", "IP Access Control"],
-  ["node", "operations", "Git Deploy"],
-  ["go", "operations", "Git Deploy"],
+  ["node", "operations", "Git deploy"],
+  ["go", "operations", "Git deploy"],
   ["php", "runtime", "PHP Runtime"],
   ["phpcustom", "runtime", "PHP Runtime"],
   ["phpcustom", "varnish", "Purge Cache"],
   ["python", "runtime", "Python environment"],
   ["pending", "runtime", "Runtime Setup"],
-  ["operations", "operations", "Health Checks"],
+  ["operations", "operations", "Health overview"],
 ];
 
 async function check(browser, width) {
   const page = await browser.newPage({viewport: {width, height: 860}, offline: true});
   const failures = [];
+  page.on("console", message => { if(message.text().includes("icon name was not found")) failures.push(message.text()); });
   page.on("pageerror", error => failures.push(error.message));
   let fileRequests = [], certificatePosts = 0;
   let relays=[], relayRevision=0, checkingPort=false, holdPortCheck;
@@ -56,6 +60,7 @@ async function check(browser, width) {
   let testFolders = false, slowFolder;
   const replacements = [];
   let current, attempts = 0, logLists = 0, interrupted=false, validated=false, bulkActions=0, installs=0, engineReady=false, settingsReady=false;
+  let sample, logFailure = 0;
   const accessLine = '  127.0.0.1 "GET /path?a=1&b=2 HTTP/1.1" 200 54 <em>literal</em>  ';
   await page.route("**/*", async route => {
     const req = route.request();
@@ -175,6 +180,8 @@ async function check(browser, width) {
         const body = req.postDataBuffer();
         assert(body.length < 1024 * 1024);
         const fields = body.subarray(0, 1100).toString();
+        assert.match(fields,/name="_csrf"\r\n\r\n[^\r]+/);
+        if (fields.includes('filename="invalid.txt"')) return route.fulfill({json:{added:'invalid'}});
         if (fields.includes('filename="draft.txt"')) {
           const replace = /name="overwrite"\r\n\r\n1/.test(fields);
           const offset = Number(fields.match(/name="offset"\r\n\r\n(\d+)/)?.[1] || 0);
@@ -192,6 +199,7 @@ async function check(browser, width) {
       }
       const body = new URLSearchParams(req.postData());
       const cmd = body.get('cmd');
+      assert(body.get('_csrf'));
       fileRequests.push(cmd);
       if (cmd === 'rename' || cmd === 'mkfile') return route.fulfill({json:{error:'That name is already in use. Choose another name.'}});
       if (cmd === 'rm') return route.fulfill({json:{removed:[],error:'Deletion stopped. Check the remaining items and folder permissions.'}});
@@ -199,7 +207,7 @@ async function check(browser, width) {
       if (cmd === 'open' && testFolders) {
         const folder = body.get('target');
         if (folder === 'slow') { slowFolder = route; return; }
-        if (folder === 'fast') return route.fulfill({json:{cwd:{hash:'fast'},options:{path:'/fast'},
+        if (folder === 'fast') return route.fulfill({json:{cwd:{hash:'fast',phash:'l1_Lw'},options:{path:'/fast'},
           files:[{name:quoted,hash:'quoted',mime:'text/plain'}]}});
         return route.fulfill({json:{cwd:{hash:'l1_Lw'},options:{path:'/'},
           files:['fast','slow'].map(name=>({name,hash:name,mime:'directory'}))}});
@@ -269,7 +277,8 @@ async function check(browser, width) {
       return route.fulfill({json:{files}});
     }
     if (url.pathname.endsWith('/log-content')) {
-      return route.fulfill({json:{content:url.searchParams.get('lines') === '100' ? accessLine : 'fixture <em>literal</em> log'}});
+      if (logFailure) return route.fulfill({status:logFailure,json:{error:'Unavailable'}});
+      return route.fulfill({json:{content:sample ?? (url.searchParams.get('lines') === '100' ? accessLine : 'fixture <em>literal</em> log')}});
     }
     if (req.resourceType() === "document") {
       const file = path.join(fixtures, current + ".html");
@@ -307,6 +316,7 @@ async function check(browser, width) {
   for (const [view, tab, label] of cases) {
     current = view;
     fileRequests = [];
+    logLists = 0;
     await page.goto("http://deploycp.invalid/" + view + "?tab=" + tab);
     if(await page.locator('#dc-settings').count()){
       await page.locator('#dc-settings .settings-tab-active').waitFor({timeout:5000});
@@ -318,10 +328,7 @@ async function check(browser, width) {
     console.log("Checking",view,tab,width);
     const pane = name=>page.getByRole('tab',{name,exact:true}).click({timeout:4000});
     const section = async (key,name)=>{
-      if(width===390){
-        await page.getByRole('combobox',{name:'Platform section'}).click();
-        await page.getByRole('option',{name,exact:true}).click();
-      }else await page.locator('.manage-tab[data-tab="'+key+'"]').click();
+      await page.locator('.manage-tab[data-tab="'+key+'"]').click();
       await page.locator('.manage-panel-active[data-panel="'+key+'"]').waitFor({timeout:3000});
     };
     if(tab==='operations'&&view!=='operations')await pane('Git deploy');
@@ -368,6 +375,14 @@ async function check(browser, width) {
       await heading.evaluate(el=>el.scrollIntoView({block:'center'}));
     }
     if(view==='docker'){
+      await page.locator('[data-rows] strong').first().waitFor({timeout:4000});
+      await section('settings','General');
+      assert.equal(await page.innerText('#pg-deployment'),await page.innerText('[data-docker-status]'));
+      const generalCheck=page.waitForResponse(r=>r.url().includes('/docker?view=status'),{timeout:4000});
+      await page.click('#pg-check');
+      await generalCheck;
+      await page.locator('#pg-check:enabled').waitFor({timeout:3000});
+      await page.locator('.pm-general a[href="#docker"]').click();
       await page.locator('[data-rows] strong').first().waitFor({timeout:4000});
       const web=page.locator('[data-rows] .dk-service-toggle').first();
       await web.click();
@@ -609,6 +624,39 @@ async function check(browser, width) {
     if (view === "site" && tab !== "file-manager") assert.deepEqual(fileRequests,[]);
     if (tab === "file-manager") {
       await page.waitForFunction(() => document.querySelector("#fm-btn-upload") !== null);
+      const parent=page.getByRole('button',{name:'Parent folder'});
+      assert(await parent.isDisabled());
+      await page.locator('.fm-actions-menu').waitFor();
+      const fileAction = async label=>{
+        await page.click('.fm-actions-menu',{timeout:4000});
+        await page.getByRole('menuitem',{name:label,exact:true}).click({timeout:4000});
+      };
+      assert(await page.locator('.fm-main').evaluate(el=>el.scrollWidth<=el.clientWidth));
+      assert(await page.locator('#fm-statusbar').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      const trigger = page.locator('.fm-actions-menu');
+      const context = page.locator('#fm-context');
+      await trigger.click();
+      await context.waitFor();
+      assert(await page.locator('#fm-bulk').isHidden());
+      await trigger.click();
+      await context.waitFor({state:'hidden',timeout:2000});
+      await trigger.press('Enter');
+      await context.waitFor();
+      await page.keyboard.press('ArrowDown');
+      await page.locator('#fm-context [role=menuitem]:focus').waitFor({timeout:2000});
+      await page.keyboard.press('Escape');
+      await page.locator('.fm-actions-menu:focus').waitFor({timeout:2000});
+      if(width===1280){
+        await page.click('#fm-toggle-tree');
+        const viewport=page.viewportSize();
+        await page.setViewportSize({...viewport,width:390});
+        assert(await page.locator('#fm-sidebar').isHidden());
+        await page.click('#fm-toggle-tree');
+        assert(await page.locator('#fm-sidebar').isVisible());
+        await page.setViewportSize(viewport);
+        await page.locator('#fm-sidebar').waitFor({state:'hidden',timeout:2000});
+        await page.click('#fm-toggle-tree');
+      }
       await page.locator('#fm-btn-upload').click();
       await page.locator('#fm-upload-input').setInputFiles({name:'test.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(4194305)});
       await page.locator('#fm-upload-start').click();
@@ -628,11 +676,19 @@ async function check(browser, width) {
         await page.click('#fm-upload-start');
         const dialog=page.getByRole('alertdialog');
         assert.match(await dialog.innerText({timeout:4000}),/Replace .*draft.txt/);
+        assert(await page.isDisabled('#fm-upload-cancel'));
+        assert(await page.isDisabled('#fm-upload-dropzone'));
         if (accept) await acceptAction(); else await dialog.locator("[data-confirm-cancel]").click();
         await page.locator('#fm-upload-start').waitFor({state:'hidden',timeout:4000});
       }
       assert.deepEqual(replacements,[[0,false],[0,false],[0,true],[786432,true]]);
-      await page.click('.fm-action-edit',{timeout:4500});
+      await page.click('#fm-btn-upload');
+      await page.locator('#fm-upload-input').setInputFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('test')});
+      await page.click('#fm-upload-start');
+      await page.locator('.fm-upload-meta').filter({hasText:'Upload failed'}).waitFor({timeout:3000});
+      await page.click('#fm-upload-cancel');
+      await page.getByRole('button',{name:'Fullscreen'}).click();
+      await fileAction('Edit');
       await page.waitForFunction(() => window.monaco?.editor?.getEditors().length === 1,null,{timeout:6000});
       const status = page.locator('#fm-editor-status');
       const edit = text => page.evaluate(value => monaco.editor.getEditors()[0].setValue(value),text);
@@ -649,6 +705,7 @@ async function check(browser, width) {
       assert.match(await discard.innerText({timeout:4000}),/Discard your unsaved changes/)
       await discard.getByRole('button',{name:'Cancel'}).click()
       assert(await status.isVisible());
+      assert.equal(await page.getAttribute('#fm [data-pm-fullscreen]','aria-pressed'),'true');
       await page.click('#fm-editor-save');
       await status.filter({hasText:'Editor limit'}).waitFor({timeout:3000});
       await page.evaluate(() => monaco.editor.getEditors()[0].trigger('keyboard','type',{text:'!'}));
@@ -656,11 +713,46 @@ async function check(browser, width) {
       await status.filter({hasText:'Editor limit'}).waitFor({timeout:3000});
       assert.deepEqual(edits,['\ufeffchanged','\ufeffchanged','\ufeff!changed']);
       await page.click('#fm-editor-close');
+      await page.locator('.fm-actions-menu:focus').waitFor({timeout:3000});
+      await page.getByRole('button',{name:'Exit fullscreen'}).click();
       assert(await status.isHidden());
+      // History navigation must not auto-cancel or accept a pending discard.
+      await page.evaluate(()=>{location.hash='logs'});
+      await page.locator('#panel-logs.manage-panel-active').waitFor();
+      await page.evaluate(()=>{location.hash='file-manager'});
+      await fileAction('Edit');
+      await page.waitForFunction(()=>monaco.editor.getEditors().length===1);
+      await edit('unsaved draft');
+      await page.goBack();
+      await discard.getByRole('button',{name:'Cancel'}).click({timeout:3000});
+      await page.locator('#panel-file-manager.manage-panel-active').waitFor({timeout:3000});
+      assert.equal(await page.evaluate(()=>monaco.editor.getEditors()[0].getValue()),'unsaved draft');
+      await page.goBack();
+      await discard.getByRole('button',{name:'Discard changes'}).click({timeout:3000});
+      await page.locator('#panel-logs.manage-panel-active').waitFor({timeout:3000});
+      assert(await status.isHidden());
+      await page.goForward();
+      await trigger.waitFor();
+      // A delayed read must not reopen the editor after leaving and returning.
+      let hold;
+      const read = new Promise(resolve=>{hold=resolve;});
+      await page.route('**/elfinder',route=>hold(route),{times:1});
+      await page.locator('.fm-file-name button').click();
+      await page.locator('.fm-actions-menu:disabled').waitFor({timeout:3000});
+      const pending = await read;
+      assert.equal(new URLSearchParams(pending.request().postData()).get('cmd'),'get');
+      await page.goBack();
+      await page.locator('#panel-logs.manage-panel-active').waitFor();
+      await page.goForward();
+      await trigger.waitFor();
+      await pending.fulfill({json:{content:'late reply',revision:'r3'}});
+      await page.waitForFunction(()=>!document.querySelector('#fm[aria-busy=true]'));
+      assert(await status.isHidden());
+      assert(await trigger.isEnabled());
       await page.locator('.notice.success').last().waitFor({state:'hidden',timeout:5000});
       const input = page.locator('.fm-rename-input');
       const startRename = async () => {
-        await page.click('.fm-action-rename');
+        await fileAction('Rename');
         await input.fill('taken.txt');
       };
       await startRename();
@@ -668,7 +760,7 @@ async function check(browser, width) {
       assert(!fileRequests.includes('rename'));
       await startRename();
       await input.press('Enter');
-      await page.locator('.fm-file-name').click();
+      await page.locator('.fm-file-size').click();
       const collision = page.locator('.notice-message').filter({hasText:'already in use'});
       await collision.first().waitFor({timeout:3000});
       await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
@@ -679,7 +771,8 @@ async function check(browser, width) {
       await input.blur();
       await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
       assert.equal(fileRequests.filter(cmd => cmd === 'rename').length, 2);
-      await page.click('#fm-btn-newfile');
+      await page.click('#fm-new');
+      await page.getByRole('menuitem',{name:'New File'}).click({timeout:4000});
       await page.fill('#fm-create-name','draft.txt');
       await page.click('#fm-modal-confirm');
       await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
@@ -688,8 +781,9 @@ async function check(browser, width) {
       assert(await page.locator('#fm-create-name').isVisible());
       await page.click('#fm-modal-cancel');
       const opens = fileRequests.filter(cmd => cmd === 'open').length;
-      await page.click('.fm-action-delete');
-      await page.click('#fm-modal-confirm');
+      await fileAction('Delete');
+      assert.match(await page.getByRole('alertdialog').innerText({timeout:4000}),/draft.txt/);
+      await acceptAction();
       await page.locator('.notice-message').filter({hasText:'Deletion stopped'}).waitFor({timeout:3000});
       await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
       assert.equal(fileRequests.filter(cmd => cmd === 'open').length,opens+1);
@@ -701,10 +795,10 @@ async function check(browser, width) {
       await page.click('#fm-btn-refresh');
       const row = name => page.locator('.fm-file-row').filter({hasText:name});
       const request = page.waitForRequest(req => req.postData()?.includes('target=slow'));
-      await row('slow').dblclick();
+      await row('slow').locator('.fm-file-name button').click();
       await request;
       assert(await page.locator('#fm-btn-upload').isDisabled());
-      await row('fast').dblclick();
+      await row('fast').locator('.fm-file-name button').click();
       await row(quoted).waitFor({timeout:3000});
       await slowFolder.fulfill({json:{cwd:{hash:'slow'},options:{path:'/slow'},files:[]}});
       await page.waitForFunction(() => !document.querySelector('#fm[aria-busy=true]'), null, {timeout:3000});
@@ -731,6 +825,7 @@ async function check(browser, width) {
           await row(quoted).evaluate(el => el.dispatchEvent(new MouseEvent('contextmenu', {
             bubbles: true, cancelable: true, button: 2, clientX: innerWidth - 1, clientY: innerHeight - 1
           })));
+          await page.locator('#fm-context').waitFor({timeout:3000});
           const box = await page.locator('#fm-context').boundingBox();
           assert(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height,
             'File menu exceeds the viewport: ' + JSON.stringify(box));
@@ -745,26 +840,237 @@ async function check(browser, width) {
       await menu('Copy');
       await page.locator('.notice-message').filter({hasText:'Copied '+quoted}).waitFor({timeout:3000});
       await menu('Change Permissions');
+      await page.fill('#fm-perm-mode','0888');
+      assert(!await page.locator('#fm-perm-mode').evaluate(input=>input.checkValidity()));
+      await page.fill('#fm-perm-mode','0644');
       await page.click('#fm-modal-confirm');
       await page.locator('.notice-message').filter({hasText:'Could not verify'}).waitFor({timeout:3000});
       assert(await page.locator('#fm-perm-mode').isVisible());
       await page.click('#fm-modal-cancel');
+      await parent.click();
+      await row('fast').waitFor();
+      assert(await parent.isDisabled());
+      assert.equal(new URL(page.url()).searchParams.get('tab'),'file-manager');
+
+      // Test local filtering, nested folders, clipboard, upload staging and recovery
+      // against a synthetic directory. Never send file commands to a real server.
+      await page.click('#fm-cancel-paste');
+      const entries = [
+        {name:'src',hash:'src',mime:'directory'},
+        {name:'vendor',hash:'vendor',mime:'directory'},
+        {name:'app2.js',hash:'2',size:0,ts:11},
+        {name:'app10.js',hash:'10',size:230,ts:22},
+        {name:'backup.tar.gz',hash:'tgz',size:410,ts:5}
+      ].map(f=>({mime:'text/plain',perms:'0644',owner:'user',group:'team',...f}));
+      const nested = [{name:'pages',hash:'pages',mime:'directory'}];
+      let folderError=0, pasted, reads=0;
+      const filesRoute = async route=>{
+        const body = new URLSearchParams(route.request().postData());
+        const cmd = body.get('cmd'), target = body.get('target');
+        const files = target==='src'?nested:entries;
+        if(cmd==='tree') return route.fulfill({json:{tree:files.filter(f=>f.mime==='directory')}});
+        if(cmd==='open') {
+          reads++;
+          if(folderError) return route.fulfill({status:folderError,json:{error:'Folder unavailable'}});
+          return route.fulfill({json:{cwd:{hash:target,phash:target==='src'?'l1_Lw':''},options:{path:target==='src'?'/src':'/'},files}});
+        }
+        if(cmd==='paste'){
+          pasted=[body.get('dst'),body.get('cut'),body.getAll('targets[]')];
+          return route.fulfill({json:{added:[entries[2],entries[3]]}});
+        }
+        return route.fallback();
+      };
+      await page.route('**/elfinder', filesRoute);
+      await page.click('#fm-btn-refresh');
+      await row('app2.js').waitFor();
+      const idle = ()=>page.waitForFunction(()=>!document.querySelector('#fm[aria-busy=true]'),null,{timeout:4000});
+      await idle();
+      assert.match(await page.innerText('#fm-statusbar'),/5 items.*2 folders.*3 files/);
+      assert.equal(await row('app2.js').locator('.fm-file-size').innerText(),'0 B');
+      const names=()=>page.locator('.fm-file-name span').allTextContents();
+      assert.deepEqual(await names(),['src','vendor','app2.js','app10.js','backup.tar.gz']);
+      await page.click('[data-sort=size]');
+      assert.deepEqual(await names(),['src','vendor','backup.tar.gz','app10.js','app2.js']);
+      await page.click('[data-sort=name]');
+      const first = row('src').locator('.fm-file-name button');
+      await first.focus();
+      await page.keyboard.press('Shift+ArrowDown');
+      await page.keyboard.press('Shift+ArrowDown');
+      assert.equal(await page.innerText('#fm-selection-count'),'3 selected');
+      await page.keyboard.press('Escape');
+      assert(await page.locator('#fm-bulk').isHidden());
+      await row('app2.js').getByRole('checkbox').check();
+      await row('app10.js').locator('.fm-actions-menu').click();
+      await context.waitFor();
+      await page.keyboard.press('Escape');
+      assert(await row('app2.js').getByRole('checkbox').isChecked());
+      assert(!await row('app10.js').getByRole('checkbox').isChecked());
+      await page.fill('#fm-search','APP10');
+      assert(await page.locator('#fm-bulk').isHidden());
+      assert.deepEqual(await names(),['app10.js']);
+      await page.fill('#fm-search','.js');
+      await page.click('#fm-btn-select-all');
+      assert.equal(await page.innerText('#fm-selection-count'),'2 selected');
+      await page.click('[data-bulk=compress]');
+      assert.equal(await page.inputValue('#fm-archive-name'),'archive.zip');
+      await page.click('#fm-modal-cancel');
+      await page.click('[data-bulk=delete]');
+      assert.match(await page.getByRole('alertdialog').innerText(),/2 selected items/);
+      await page.click('[data-confirm-cancel]');
+      assert.equal(reads,1);
+      await page.click('[data-bulk=copy]');
+      await page.fill('#fm-search','');
+      await row('src').locator('.fm-file-name button').click();
+      await row('pages').waitFor();
+      await idle();
+      assert.match(await page.innerText('#fm-clipboard'),/Copied 2 items.*src/);
+      if (width===390) await page.click('#fm-toggle-tree');
+      assert.deepEqual(await page.locator('#fm-sidebar .fm-tree-item span').allTextContents(),['Root','src','pages','vendor']);
+      await page.getByRole('button',{name:'Toggle src',exact:true}).click();
+      assert(await page.locator('#fm-sidebar').getByText('pages',{exact:true}).isHidden());
+      if (width===390) await page.click('#fm-toggle-tree');
+      await page.click('#fm-paste');
+      await idle();
+      assert.deepEqual(pasted,['src','0',['2','10']]);
+      await page.click('#fm-cancel-paste');
+      await page.locator('#fm-location-path button').first().click();
+      await row('app2.js').waitFor();
+      await row('app2.js').locator('.fm-actions-menu').press('Enter');
+      await page.getByRole('menuitem',{name:'Details',exact:true}).click();
+      assert.match(await page.innerText('.fm-details'),/app2\.js[\s\S]*user[\s\S]*team[\s\S]*0644/);
+      await page.click('#fm-modal-cancel');
+      await page.locator('.fm-main').evaluate(el=>{
+        const transfer=new DataTransfer();
+        transfer.items.add(new File(['staged'],'new.txt',{type:'text/plain'}));
+        el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+      });
+      await page.locator('.fm-upload-name').filter({hasText:'new.txt'}).waitFor({timeout:3000});
+      await page.locator('#fm-upload-list').evaluate(el=>{
+        const transfer=new DataTransfer();
+        transfer.items.add(new File(['another'],'another.txt'));
+        el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+      });
+      assert.equal(await page.locator('.fm-upload-name').count(),2);
+      assert.match(await page.innerText('#fm-upload-destination'),/studio\.test/);
+      await page.click('#fm-upload-cancel');
+      await row('app2.js').getByRole('checkbox').check();
+      await page.click('[data-bulk=cut]');
+      assert(await page.locator('#fm-clipboard').isVisible());
+      entries[2]={...entries[2],name:'renamed.js',hash:'new'};
+      await page.click('#fm-btn-refresh');
+      await row('renamed.js').waitFor();
+      assert(await page.locator('#fm-clipboard').isHidden());
+      folderError=503;
+      await row('src').locator('.fm-file-name button').click();
+      await page.locator('#fm-warning').waitFor();
+      assert.equal(await page.locator('.fm-file-row').count(),5);
+      assert(await page.isDisabled('#fm-btn-upload'));
+      assert(await page.isDisabled('#fm-new'));
+      folderError=0;
+      await page.click('#fm-warning button');
+      await row('pages').waitFor();
+      await idle();
+      assert(await page.locator('#fm-warning').isHidden());
+      folderError=403;
+      await page.click('#fm-btn-refresh');
+      await page.locator('#fm-warning').waitFor();
+      assert.equal(await page.locator('.fm-file-row').count(),0);
+      assert(await page.isDisabled('#fm-btn-upload'));
+      await page.unroute('**/elfinder',filesRoute);
     }
     if(tab==='vhost'){
+      const limit=page.locator('[name=client_max_body_size]');
+      await pick(page.locator('.pm-nginx [data-preset] select'),'50M');
+      assert.equal(await limit.inputValue(),'50M');
+      await limit.fill('0M');
+      assert(!await limit.evaluate(el=>el.checkValidity()));
+      await limit.fill('25M');
+      assert.equal(await page.locator('.pm-nginx [data-preset] select').inputValue(),'');
+      assert.equal(await limit.evaluate(el=>new FormData(el.form).get(el.name)),'25M');
+      const editor=page.locator('#site-directives');
+      const example=page.getByRole('button',{name:'Supported site rules and examples'});
+      await example.click();
+      assert(await page.locator('.ng-examples').isVisible());
+      assert(!await page.locator('.ng-examples button').filter({hasText:'websocket'}).count());
+      await page.getByRole('button',{name:'spa_fallback on;'}).click();
+      assert.equal(await editor.inputValue(),'spa_fallback on;');
+      await example.click();
+      await page.getByRole('button',{name:'Save upload limit'}).click();
+      assert.match(await page.innerText('#confirm-modal-message'),/unsaved Nginx/);
+      await page.keyboard.press('Escape');
+      await page.getByRole('button',{name:'Validate and save'}).click();
+      assert.match(await page.innerText('#confirm-modal-message'),/unsaved upload limit/);
+      await page.keyboard.press('Escape');
+      assert.equal(await editor.inputValue(),'spa_fallback on;');
+      assert.equal(await limit.inputValue(),'25M');
+      for(const rule of ['add_header Referrer-Policy invalid;', 'rewrite /foo?arg /other;',
+        'redirect /a /b;\nrewrite /b /c;', 'redirect /blog/index.html /blog;', 'redirect /a /a;']){
+        await editor.fill(rule);
+        assert(!await editor.evaluate(el=>el.checkValidity()),rule);
+      }
+      await editor.fill('redirect /old /;\nrewrite /help /guide;\nadd_header X-Frame-Options DENY;');
+      assert(await editor.evaluate(el=>el.checkValidity()));
+      await editor.fill('websocket on;');
+      assert.match(await page.innerText('#ng-error'),/proxy site/);
+      await editor.fill('gzip on;\nsend_timeout 301s;');
+      assert.match(await page.innerText('#ng-error'),/Line 2/);
+      assert(!await editor.evaluate(el=>el.checkValidity()));
+      await page.locator('[data-reset]').click();
+      assert.equal(await editor.inputValue(),'');
+      assert(await editor.evaluate(el=>el.checkValidity()));
+      await page.locator('[data-nginx-editor] [data-expand]').click();
+      assert(await page.locator('[data-nginx-editor].ng-expanded').count());
       await page.getByRole('button',{name:'Open code editor'}).click();
       await page.locator('.pm-editor .monaco-editor').waitFor({timeout:10000});
       await page.evaluate(()=>window.monaco.editor.getEditors().find(e=>e.getDomNode().closest('.pm-editor')).setValue('gzip on;'));
       assert.equal(await page.inputValue('#site-directives'),'gzip on;');
+      await example.click();
+      await page.getByRole('button',{name:'send_timeout 60s;'}).click();
+      assert.equal(await editor.evaluate(el=>new FormData(el.form).get('directives')),'gzip on;\nsend_timeout 60s;');
       await page.getByRole('button',{name:'Use plain text'}).click();
-      assert(await page.locator('#site-directives').isVisible());
+      assert(await editor.isVisible());
+      await page.getByRole('button',{name:'Generated configuration'}).click();
+      assert(await page.locator('.ng-preview').isVisible());
     }
     if (tab === "ssl") {
-      await page.locator('.pm-other-ssl summary').click();
+      const add=page.locator('[data-pa-open=pa-alias]');
+      if(view==='site'){
+        assert(await add.isDisabled());
+        assert.match(await page.innerText('[data-coverage-note]'),/0 of 2/);
+        assert.equal(await page.locator('.pa-cert form[action$="/renew"]').count(),0);
+      }else{
+        await add.click();
+        const dialog=page.getByRole('dialog',{name:'Add domain'});
+        const domain=dialog.locator('[name=domain]');
+        for(const value of ['https://example.com','NODE.TEST','example.com:80','localhost','bad-.test','bad..test','a'.repeat(64)+'.test','a'.repeat(60)+'.'+'b'.repeat(60)+'.test']){
+          await domain.fill(value);
+          assert(!await domain.evaluate(el=>el.checkValidity()));
+        }
+        await domain.fill('www.node.test');
+        assert(await domain.evaluate(el=>el.form.checkValidity()&&!!new FormData(el.form).get('_csrf')));
+        await page.keyboard.press('Escape');
+      }
+      await page.goto('http://deploycp.invalid/'+view+'#domains');
+      await page.locator('#panel-ssl.manage-panel-active').waitFor({timeout:3000});
+      const manage=page.getByRole('button',{name:'Manage certificates'});
+      await manage.click();
+      await page.getByRole('menuitem',{name:'Import certificate'}).click();
+      const pem=page.getByRole('dialog',{name:'Import certificate'}).locator('[name=private_key]');
+      assert(!await pem.evaluate(el=>el.form.checkValidity()));
+      await pem.fill('synthetic private field');
+      await page.keyboard.press('Escape');
+      await manage.click();
+      await page.getByRole('menuitem',{name:'Import certificate'}).click();
+      assert.equal(await pem.inputValue(),'');
+      await page.keyboard.press('Escape');
+      await manage.press('Enter');
+      await page.getByRole('menuitem',{name:'Self-signed certificate'}).click();
       await page.locator('form[action$="/self-signed"] button').click();
       await page.locator('#confirm-modal-message').waitFor({state:'visible', timeout:3000});
       assert.match(await page.innerText('#confirm-modal-message'),/replace any active certificate/);
       await page.locator('button[data-confirm-cancel]:visible').first().click();
       assert.equal(certificatePosts,0);
+      await page.keyboard.press('Escape');
     }
     if (view === "enroll") {
       assert.equal(await page.locator("script, a").count(), 0);
@@ -828,6 +1134,7 @@ async function check(browser, width) {
     }
     if (view === 'pending') {
       assert.deepEqual(await page.locator('#ca-pm option').allTextContents(), ['systemd','gunicorn','uwsgi']);
+      await page.locator('#create-app-form summary').click();
       const variable = page.locator('input[name=port_env]');
       assert.equal(await variable.inputValue(), '');
       await variable.fill('APP-PORT');
@@ -840,15 +1147,35 @@ async function check(browser, width) {
     if ((view === "node" || view === "go") && tab === "operations") {
       assert.equal(await page.locator('[name=restart_after_deploy]').isChecked(),false);
       assert(await page.locator('[name=build_subdir]').isDisabled());
+      assert(!await page.locator('#build-note').isVisible());
+      assert(!await page.locator('#restart-note').isVisible());
+      await page.locator('[name=restart_after_deploy]').check();
+      assert(await page.locator('#restart-note').isVisible());
+      await page.locator('[name=restart_after_deploy]').uncheck();
       await pick(page.locator('[name=build_preset]'), view === 'go' ? 'go-build' : 'npm-ci-build');
+      assert.match(await page.innerText('#build-note'),view==='go'?/Go dependencies/:/npm ci/);
+      assert(!await page.locator('form[action$="/runtime-restart"]').evaluate(el=>new FormData(el).has('repo_url')));
       assert(await page.locator('[name=build_subdir]').isEnabled());
       await pick(page.locator('[name=build_preset]'), view === 'go' ? 'go-test-build' : 'npm-ci-test-build');
       if (view === 'node') {
-        await page.locator('[name=deploy_key_action][value=generate]').click();
+        const importButton = page.locator('[data-pa-open=git-import]');
+        await importButton.click();
+        const privateKey = page.getByRole('dialog').locator('[name=deploy_key_private]');
+        await privateKey.fill('fixture-only');
+        await page.getByRole('button',{name:'Import key',exact:true}).click();
+        await page.getByRole('alertdialog').getByText(/Replace this site/).waitFor();
+        await page.getByRole('alertdialog').getByText('Cancel').click();
+        await page.getByRole('dialog').getByText('Cancel').click();
+        await importButton.click();
+        assert.equal(await privateKey.inputValue(),'');
+        await page.keyboard.press('Escape');
+        const generate = page.locator('[name=deploy_key_action][value=generate]');
+        assert(!await generate.evaluate(b=>new FormData(b.form).has('deploy_key_private')));
+        await generate.click();
         await page.locator('#confirm-modal-message').waitFor({state:'visible',timeout:3000});
         assert.match(await page.innerText('#confirm-modal-message'), /Replace this site/);
         await page.locator('button[data-confirm-cancel]:visible').first().click();
-        assert.equal(await page.inputValue('[name=replace_public]'),'fixture-public');
+        assert.equal(await page.locator('.op-key-form [name=replace_public]').inputValue(),'fixture-public');
       }
       const remote = page.locator('[name=repo_url]');
       await remote.fill('https://example.test/org/site.git');
@@ -865,7 +1192,35 @@ async function check(browser, width) {
       assert.equal(values.get('repo_url'), 'https://example.test/org/site.git');
       for (const key of ['key_only','deploy_key_action','deploy_config_action','deploy_key_private']) assert(!values.has(key));
     }
-    if (tab === 'cron-jobs') {
+    if(tab==='cron-jobs'&&view==='site-limited'){
+      assert.equal(await page.locator('[data-section=git-deploy],[data-section=backups],[data-section=repair]').count(),0);
+      const job=page.getByRole('dialog');
+      for(const [id,mode,schedule] of [[1,'weekly','7 22 * * 0'],[2,'custom','*/15 * * * 1-5'],[3,'daily','@daily']]){
+        const menu=page.getByRole('button',{name:'Actions for job #'+id});
+        await menu.click();
+        await page.getByRole('menuitem',{name:'Edit'}).click();
+        await job.waitFor();
+        assert.equal(await job.locator('#cron-builder-mode').inputValue(),mode);
+        assert.equal(await job.locator('[name=schedule]').inputValue(),schedule);
+        assert.equal(await job.locator('[name=job_id]').inputValue(),String(id));
+        if(id===1)assert.equal(await job.locator('[name=command]').inputValue(),'cd htdocs\nphp artisan schedule:run');
+        if(id===3){
+          assert.equal(await job.locator('[name=command]').inputValue(),"echo '<test>'");
+          await job.locator('#cron-hour').fill('9');
+          assert.equal(await job.locator('[name=schedule]').inputValue(),'0 9 * * *');
+        }
+        await job.getByText('Cancel').click();
+        await menu.click();
+        await page.getByRole('menuitem',{name:'Delete'}).click();
+        assert((await page.innerText('#confirm-modal-message')).includes(schedule));
+        await page.getByRole('alertdialog').getByText('Cancel').click();
+      }
+      await page.locator('[data-cron-new]').click();
+      assert.equal(await job.locator('[name=job_id]').inputValue(),'');
+      assert.equal(await job.locator('[name=command]').inputValue(),'');
+      await page.keyboard.press('Escape');
+    }
+    if (tab === 'cron-jobs' && view==='site') {
       assert(await page.getByText('No cron jobs configured').isVisible());
       await page.locator('[data-cron-new]').click();
       const form = page.locator('#cron-job-form');
@@ -885,8 +1240,20 @@ async function check(browser, width) {
       await pick(page.locator('#cron-builder-mode'),'monthly');
       await page.fill('#cron-monthday','31');
       await checkSchedule('7 22 31 * *');
+      assert.match(await page.innerText('#cron-human-preview'),/Skips months/);
       await pick(page.locator('#cron-builder-mode'),'custom');
       assert.equal(await form.evaluate(el=>el.checkValidity()),false);
+      for(const invalid of ['65 28 * * 1','* * * * 8','10/2 * * * *','* * 31-2 * *','* */25 * * *','@sometimes']){
+        await page.fill('#cron-custom',invalid);
+        assert(!await form.evaluate(el=>el.checkValidity()),invalid);
+      }
+      await page.fill('#cron-custom','@daily');
+      await checkSchedule('@daily');
+      assert.match(await page.innerText('#cron-human-preview'),/midnight/);
+      await form.locator('[name=command]').fill('é'.repeat(2049));
+      assert(!await form.evaluate(el=>el.checkValidity()));
+      await form.locator('[name=command]').fill('é'.repeat(2048));
+      await checkSchedule('@daily');
       await page.fill('#cron-custom','  */15   * * * 1-5 ');
       await checkSchedule('*/15 * * * 1-5');
       await pick(page.locator('#cron-builder-mode'),'hourly');
@@ -917,13 +1284,196 @@ async function check(browser, width) {
       await page.getByRole('option',{name:/worker.log/}).click({timeout:4000});
       await page.click('#log-expand');
       assert.equal(await page.getAttribute('#log-expand','aria-pressed'),'true');
+      await logs.click();
+      await page.getByRole('listbox').waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByRole('listbox').waitFor({state:'hidden'});
+      assert.equal(await page.getAttribute('#log-expand','aria-pressed'),'true');
       await page.click('#log-expand');
       await page.locator('#log-summary-label').filter({hasText:'Updated '}).waitFor({timeout:3000});
       assert.equal(await page.innerText('#log-meta'),'logs/worker.log');
       assert.equal(await page.innerText('#log-summary-count'),'1 line');
       await page.screenshot({path:path.join(fixtures,'discover'+width+'.png'),animations:'disabled'});
+      const refresh = () => page.click('#log-update');
+      const waitCount = text => page.waitForFunction(value => document.querySelector('#log-summary-count').textContent===value,text,{timeout:3500});
+      const query = text => page.fill('#log-search',text);
+      const toggle = name => page.getByRole('switch',{name,exact:true});
+      sample = 'INFO one\r\nWARN a.b and A.B\r\nERROR axb\r\nDEBUG a.b <b>\r\n';
+      await refresh();
+      await waitCount('4 lines');
+      for (const level of ['info-level','warn','err','debug']) assert.equal(await page.locator('#log-viewer .log-'+level).count(),1);
+      await page.keyboard.press('Control+f');
+      assert(await page.locator('#log-search').evaluate(el=>el===document.activeElement));
+      await query('a.b');
+      await page.keyboard.press('Shift+Enter');
+      await waitCount('2 of 4 lines');
+      assert.equal(await page.innerText('#log-position'),'3 / 3');
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await page.locator('.log-line-no').allTextContents(),['2','4']);
+      assert.equal(await page.innerText('#log-position'),'1 / 3');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.innerText('#log-viewer mark.active'),'A.B');
+      await page.click('#log-next');
+      assert.equal(await page.innerText('.log-line.current .log-line-no'),'4');
+      await page.click('#log-prev');
+      assert.equal(await page.innerText('#log-position'),'2 / 3');
+      await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:t=>window.copied=t}}));
+      await page.click('#log-copy');
+      const filtered = 'WARN a.b and A.B\nDEBUG a.b <b>';
+      assert.equal(await page.evaluate(()=>window.copied),filtered);
+      await page.evaluate(()=>{
+        const range = document.createRange(), marks=document.querySelectorAll('#log-viewer mark');
+        range.setStart(marks[1].firstChild,0);
+        range.setEnd(marks[2].firstChild,3);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+      });
+      await page.click('#log-copy');
+      assert.equal(await page.evaluate(()=>window.copied),'A.B\nDEBUG a.b');
+      await page.evaluate(()=>{
+        const range = document.createRange();
+        range.setStart(document.querySelectorAll('#log-viewer mark')[1].firstChild,1);
+        range.setEndAfter(document.querySelector('#log-viewer'));
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+      });
+      await page.click('#log-copy');
+      assert.equal(await page.evaluate(()=>window.copied),'.B\nDEBUG a.b <b>');
+      // A selection with no log text must never fall back to copying every row.
+      await page.evaluate(()=>{
+        window.copied = null;
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector('.log-line-no'));
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+      });
+      await page.click('#log-copy');
+      assert.equal(await page.evaluate(()=>window.copied),null);
+      const [download] = await Promise.all([page.waitForEvent('download',{timeout:4000}),page.click('#log-download')]);
+      assert.equal(download.suggestedFilename(),'worker.log.txt');
+      assert.equal(await readFile(await download.path(),'utf8'),filtered);
+      await page.click('#log-regex');
+      await waitCount('3 of 4 lines');
+      await query('a[.]b');
+      await page.keyboard.press('Enter');
+      await waitCount('2 of 4 lines');
+      assert.equal(await page.innerText('#log-position'),'2 / 3');
+      await query('[');
+      await page.getByText(/Invalid regular expression/).waitFor({timeout:3000});
+      assert(await page.isDisabled('#log-copy'));
+      await page.click('#log-regex');
+      await waitCount('0 of 4 lines');
+      await query('');
+      await waitCount('4 lines');
+      logFailure = 503;
+      await refresh();
+      await page.locator('#log-warning').waitFor();
+      assert.equal(await page.locator('.log-line').count(),4);
+      logFailure = 0;
+      const waitIdle = () => page.waitForFunction(()=>!document.querySelector('#log-update').disabled,null,{timeout:3500});
+      for (const [path,json] of [['log-files',{}],['log-content?*',{}],['log-content?*',{content:'wrong',file:'different.log'}]]) {
+        await page.route('**/'+path,route=>route.fulfill({json}),{times:1});
+        await refresh();
+        await waitIdle();
+        assert(await page.isVisible('#log-warning'));
+        assert.equal(await page.locator('.log-line').count(),4);
+      }
+      let release;
+      const delayed = new Promise(resolve=>release=resolve);
+      await page.route('**/log-content?*',async route=>{
+        await delayed;
+        await route.fulfill({json:{content:'outdated'}}).catch(()=>{});
+      },{times:1});
+      const started = page.waitForRequest('**/log-content?*',{timeout:3000});
+      await toggle('Live tail').click();
+      await started;
+      await toggle('Live tail').click();
+      release();
+      await waitIdle();
+      assert.equal(await page.locator('.log-line').count(),4);
+      sample = Array.from({length:100},(_,i)=>'line '+i).join('\n');
+      await pick(page.locator('#log-lines'),'2000');
+      await waitCount('100 lines');
+      await page.locator('#log-viewer').evaluate(el=>el.scrollTop=0);
+      await page.locator('#log-jump').waitFor({timeout:3000});
+      sample += '\nnewest';
+      await toggle('Live tail').click();
+      await page.locator('#log-jump').filter({hasText:'New lines'}).waitFor({timeout:4000});
+      assert.equal(await page.locator('.log-line').count(),100);
+      await page.click('#log-jump');
+      await waitCount('101 lines');
+      assert(await page.locator('#log-viewer').evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight<=1));
+      await toggle('Live tail').click();
+      await toggle('Auto-scroll').click();
+      const scrollTop = () => page.locator('#log-viewer').evaluate(el=>el.scrollTop);
+      const position = await scrollTop();
+      sample += '\nmore';
+      await toggle('Live tail').click();
+      await waitCount('102 lines');
+      assert.equal(await scrollTop(),position);
+      await toggle('Live tail').click();
+      await page.click('#log-wrap');
+      await page.reload();
+      await waitCount('102 lines');
+      assert.equal(await toggle('Live tail').getAttribute('aria-checked'),'false');
+      assert.equal(await toggle('Auto-scroll').getAttribute('aria-checked'),'false');
+      assert.equal(await page.getAttribute('#log-wrap','aria-pressed'),'false');
+      sample = Array(2000).fill('x'.repeat(127)).join('\n');
+      await refresh();
+      await waitCount('2000 lines');
+      await query('x');
+      await page.locator('#log-viewer mark.active').waitFor({timeout:4000});
+      assert.equal(await page.locator('#log-viewer mark').count(),1);
+      await page.click('#log-prev');
+      assert.equal(await page.innerText('.log-line.current .log-line-no'),'2000');
+      await query('');
+      await page.locator('#log-matches').waitFor({state:'hidden'});
+      sample = '\n';
+      await refresh();
+      await waitCount('1 line');
+      assert.equal(await page.locator('.log-line-text').textContent(),'');
+      sample = '';
+      await refresh();
+      await waitCount('0 lines');
+      assert(await page.isDisabled('#log-copy'));
+      sample = 'restricted';
+      await refresh();
+      await waitCount('1 line');
+      logFailure = 403;
+      await refresh();
+      await page.getByText(/Check your sign-in and permissions/).waitFor({timeout:3000});
+      assert.equal(await page.locator('.log-line').count(),0);
+      assert(await page.isDisabled('#log-download'));
+      logFailure = 0;
+      sample = undefined;
     }
     if (tab === 'databases') {
+      const rows=page.locator('.db-row');
+      assert.deepEqual(await page.locator('.db-count').allTextContents(),['1','1','2']);
+      await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:t=>window.copied=t}}));
+      for(const [action,value] of [['host','db.example.test'],['port','5432'],['database name','sample'],['username','reader'],['address','db.example.test:5432']]){
+        await rows.nth(1).locator('.pm-more').click();
+        await page.getByRole('menuitem',{name:'Copy '+action,exact:true}).click();
+        assert.equal(await page.evaluate(()=>window.copied),value);
+      }
+      for(const index of [0,1,2,3]){
+        const local=index===0||index===3;
+        const title=local?'Change password':'Update saved credentials';
+        await rows.nth(index).locator('.pm-more').click();
+        await page.getByRole('menuitem',{name:title}).click();
+        const dialog=page.getByRole('dialog',{name:title});
+        const pw=dialog.locator('[name=password]');
+        assert.equal(await pw.inputValue(),'');
+        assert.equal(await pw.getAttribute('type'),'password');
+        if(!local)assert.match(await dialog.innerText(),/Only the saved connection/);
+        await dialog.locator('[data-generate]').click();
+        assert.equal((await pw.inputValue()).length,24);
+        await dialog.locator('[data-reveal]').click();
+        assert.equal(await pw.getAttribute('type'),'text');
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({state:'hidden'});
+        assert(await rows.nth(index).locator('[name=password]').evaluate(el=>!el.value&&el.type==='password'));
+      }
       const sql = page.locator('form:has(input[name=confirm_database])');
       const removeConnection=async form=>{
         await form.locator('xpath=ancestor::*[contains(@class,"db-card-actions")]').locator('.pm-more').click({timeout:4000});
@@ -953,8 +1503,32 @@ async function check(browser, width) {
       assert.equal(await redis.locator('[name=port]').inputValue(), '');
       assert.equal(await redis.locator('[name=db]').getAttribute('max'), '255');
       await page.getByRole('button',{name:'Add connection'}).click();
-      await page.getByRole('combobox',{name:'Database engine'}).click()
-      await page.getByRole('option',{name:'Redis',exact:true}).click()
+      const add=page.getByRole('dialog',{name:'Add connection'});
+      for(const engine of ['mariadb','postgres']){
+        if(engine==='postgres')await pick(add.locator('#db-engine'),engine);
+        const create=add.locator('form:visible');
+        assert.equal(await create.locator('[name=engine]').inputValue(),engine);
+        await create.locator('[type=submit]').click();
+        assert.equal(await create.locator('[aria-invalid=true]').count(),3);
+        await create.locator('[name=database]').fill('invalid db');
+        assert.equal(await create.locator('[name=database]').getAttribute('aria-invalid'),'true');
+        await create.locator('[name=database]').fill('app_db');
+        await create.locator('[name=username]').fill('owner');
+        await create.locator('[name=password]').fill('é'.repeat(129));
+        assert.match(await create.innerText(),/256 bytes/);
+        await create.locator('[data-generate]').click();
+        assert.equal(await create.locator('[aria-invalid=true]').count(),0);
+      }
+      const enginePicker=add.getByRole('combobox',{name:'Database engine'});
+      await enginePicker.press('Enter');
+      await page.locator('[role=option]:focus').waitFor({timeout:3000});
+      await page.keyboard.press('Escape');
+      await add.locator('[role=combobox]:focus').waitFor({timeout:3000});
+      await enginePicker.press('Enter');
+      await page.locator('[role=option]:focus').waitFor({timeout:3000});
+      await page.keyboard.press('End');
+      await page.locator('[role=option]:focus').filter({hasText:'Redis'}).waitFor({timeout:3000});
+      await page.keyboard.press('Enter');
       const redisPassword=redis.locator('[name=password]');
       assert.equal(await redisPassword.getAttribute('placeholder'),'Required');
       assert(await redisPassword.evaluate(field=>field.required));
@@ -963,13 +1537,47 @@ async function check(browser, width) {
       assert(!await redisPassword.evaluate(field=>field.required));
       assert.equal(await redis.locator('[name=db]').getAttribute('max'), null);
       assert.equal(await redis.locator('[name=port]').getAttribute('placeholder'), '6379');
+      for(const [name,bad,valid] of [['db','2147483648','256'],['port','1e3','6379']]){
+        const field=redis.locator('[name='+name+']');
+        await field.fill(bad);
+        assert.equal(await field.getAttribute('aria-invalid'),'true');
+        await field.fill(valid);
+        assert.equal(await field.getAttribute('aria-invalid'),null);
+      }
+      await redis.locator('[name=host]').fill('127.0.0.1');
+      assert.equal(await redis.locator('[name=db]').getAttribute('aria-invalid'),'true');
+      await redis.locator('[name=db]').fill('255');
+      await redisPassword.fill('fixture-only');
+      assert(await redis.evaluate(f=>f.checkValidity()));
+      await enginePicker.click();
+      await page.getByRole('listbox').waitFor();
+      await page.evaluate(()=>location.hash='#vhost');
+      await page.locator('.manage-panel-active[data-panel=vhost]').waitFor();
+      await page.getByRole('listbox').waitFor({state:'hidden'});
+      await add.waitFor({state:'hidden'});
+      assert.equal(await redisPassword.inputValue(),'');
+      await page.goBack();
+      await page.locator('.manage-panel-active[data-panel=databases]').waitFor();
     }
     if (tab === 'ssh') {
-      await page.getByText('Reset Password',{exact:true}).first().click();
+      assert.equal(await page.locator('.pa-user .pm-more').count(),1);
+      await page.getByRole('button',{name:'SSH actions for studio_dev'}).click();
+      await page.getByRole('menuitem',{name:'Reset Password'}).click();
       await page.getByRole('dialog',{name:'Reset Password'}).waitFor({timeout:3000});
+      const reset=page.getByRole('dialog',{name:'Reset Password'});
+      assert.equal(await reset.locator('[name=password]').getAttribute('type'),'password');
+      await reset.locator('[data-generate]').click();
+      await reset.locator('[type=submit]').click();
+      await page.getByRole('alertdialog').getByText(/revokes/).waitFor({timeout:3000});
+      await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
       await pane('FTP users');
       await page.getByRole('heading',{name:'FTP Users',exact:true}).waitFor();
+      await page.locator('[data-pa-open=pa-add-ftp]').click();
+      await page.getByRole('dialog').locator('[name=password]').fill('temporary-password');
+      await page.goBack();
+      await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='tab'&&document.activeElement.textContent.includes('SSH users'),null,{timeout:3000});
+      assert.equal(await page.locator('#ftp-password').inputValue(),'');
       await pane('SSH users');
       const forwarding=page.locator('[data-forwarding]');
       assert.equal(await forwarding.count(),1);
@@ -981,7 +1589,15 @@ async function check(browser, width) {
       assert(await forwarding.locator('code').evaluate(code=>code.scrollWidth<=code.clientWidth+1));
       await forwarding.screenshot({path:path.join(fixtures,'forward'+width+'.png'),animations:'disabled'});
       const filter=forwarding.getByRole('searchbox');
+      assert.match(await forwarding.locator('[data-selected]').innerText(),/1 selected/);
       await filter.fill('Redis');
+      await forwarding.locator('form').evaluate(f=>f.addEventListener('submit',event=>{
+        f.dataset.enterSubmitted='yes';
+        event.preventDefault();
+      },{once:true}));
+      await filter.press('Enter');
+      assert.equal(await forwarding.locator('form').getAttribute('data-enter-submitted'),null);
+      assert(await forwarding.getByText('Copy tunnel').isHidden());
       assert(await forwarding.getByLabel(/MariaDB/).isHidden());
       assert(await forwarding.getByLabel(/MariaDB/).isChecked());
       await filter.clear();
@@ -994,6 +1610,17 @@ async function check(browser, width) {
       assert(await forwarding.locator('fieldset').isHidden());
       assert.deepEqual(await forwarding.locator('form').evaluate(f=>[...new FormData(f).keys()]),['_csrf','revision']);
       assert.equal(await forwarding.locator('[name=revision]').inputValue(),'reviewed');
+      const options=Array.from({length:17},(_,i)=>({Key:'db'+i,Label:'Service '+i,Port:3000+i,Selected:i<16}));
+      await page.route('**/forwarding',route=>route.fulfill({json:{enabled:true,revision:'many',choices:options}}),{times:1});
+      await forwarding.locator('summary').click();
+      await forwarding.locator('summary').click();
+      const extra=forwarding.locator('[name=destination][value=db16]');
+      await extra.waitFor({timeout:3000});
+      assert(await forwarding.getByText('Save forwarding').isEnabled());
+      await extra.check();
+      assert(await forwarding.getByText('Save forwarding').isDisabled());
+      await extra.uncheck();
+      assert(await forwarding.getByText('Save forwarding').isEnabled());
       await page.route('**/forwarding',route=>route.fulfill({json:{enabled:true,revision:'reviewed',choices:[]}}),{times:1});
       await forwarding.locator('summary').click();
       await forwarding.locator('summary').click();
@@ -1003,9 +1630,23 @@ async function check(browser, width) {
       await forwarding.getByRole('switch',{name:/Allow local/}).click();
       assert(await forwarding.getByText('Save forwarding').isEnabled());
       await pane('FTP users');
-      const ftp = page.locator('[name=home_dir]');
+      await page.locator('[data-pa-open=pa-add-ftp]').click();
+      const ftp = page.getByRole('dialog').locator('[name=home_dir]');
+      assert.equal(await page.getByRole('dialog').locator('[name=password]').getAttribute('type'),'password');
       assert.equal(await ftp.inputValue(), '/home/deploycp-sites/studio.test/htdocs');
       assert(await ftp.evaluate(el => el.readOnly));
+      const folder=page.getByRole('dialog').locator('[name=ftp_subdir]');
+      await folder.fill('../outside');
+      assert(!await folder.evaluate(el=>el.checkValidity()));
+      await folder.fill('uploads/images');
+      assert(await folder.evaluate(el=>el.checkValidity()));
+      assert.match(await page.innerText('[data-ftp-preview]'),/htdocs\/uploads\/images$/);
+      const password=page.getByRole('dialog').locator('[name=password]');
+      await password.fill('x'.repeat(129));
+      assert(!await password.evaluate(el=>el.checkValidity()));
+      await password.fill('');
+      assert(await password.evaluate(el=>el.checkValidity()));
+      await page.keyboard.press('Escape');
     }
     if (view === "create") {
       await page.click(".pw-submit-btn");
@@ -1020,12 +1661,42 @@ async function check(browser, width) {
       assert.equal(await notice.textContent(), "Example <b>label</b> & text");
       assert.equal(await notice.locator("b").count(), 0);
     }
+    if (view === "legacy-site") {
+      await page.fill('#pg-subfolder','build/../public/');
+      assert.match(await page.innerText('#pg-preview'),/htdocs\/public$/);
+      await page.click('[data-pg-open]');
+      const create=page.getByRole('dialog',{name:'Create SSH user'});
+      const login=create.locator('[name=username]');
+      await login.fill('invalid name');
+      assert(!await login.evaluate(el=>el.checkValidity()));
+      await login.fill('test_owner');
+      await create.locator('[data-generate]').click();
+      assert.equal(await create.locator('[name=password]').getAttribute('type'),'password');
+      assert(await login.evaluate(el=>el.form.checkValidity() && !!new FormData(el.form).get('_csrf')));
+      await create.locator('[data-close-dialog]').click();
+      await page.click('[data-pg-open]');
+      assert.equal(await login.inputValue(),'');
+      assert.equal(await create.locator('[name=password]').inputValue(),'');
+      await page.keyboard.press('Escape');
+    }
     if (view === "access") {
+      assert(await page.locator('#pg-subfolder').evaluate(i=>i.readOnly));
+      assert(await page.isDisabled('#pg-directory [type=submit]'));
+      assert(await page.isDisabled('.pm-danger button'));
+      assert.match(await page.innerText('.pg-blockers'),/Disable Varnish[\s\S]*Remove databases[\s\S]*Remove Redis connections[\s\S]*extra SSH/);
+      await page.locator('.pg-blockers [href="#varnish"]').click();
+      await page.locator('#panel-varnish.manage-panel-active').waitFor();
+      await page.goBack();
+      await page.locator('#panel-settings.manage-panel-active').waitFor();
       assert.equal(await page.locator("#siteuser-pw").count(), 0);
       assert.equal(await page.locator('[data-copy-success="SSH command copied"]').count(), 0);
       await section('ssh','SSH & FTP');
-      await page.locator('#ssh-password').evaluate(input => input.closest("details").open = true);
-      await page.locator('#ssh-password + button').click();
+      await page.locator('[data-pa-open=pa-add-ssh]').click();
+      const account=page.getByRole('dialog',{name:'Add SSH user'});
+      await account.locator('[data-generate]').click();
+      assert.equal(await page.locator('#ssh-password').getAttribute('type'),'password');
+      await account.locator('[data-reveal]').click();
+      assert.equal(await page.locator('#ssh-password').getAttribute('type'),'text');
       assert.match(await page.inputValue("#ssh-password"), /^[A-Za-z0-9_-]{24}$/);
     }
     if (view === "services") {
@@ -1329,6 +2000,27 @@ async function check(browser, width) {
       await page.locator('#panel-firewall').getByText(/Docker TCP relay reservations/).waitFor({state:'visible',timeout:5000});
     }
     if (view === "node" && tab === "security") {
+      const auth=page.locator('form[action$="/security/basic-auth"]');
+      const toggle=auth.getByRole('switch');
+      await toggle.click();
+      assert(!await auth.evaluate(f=>f.checkValidity()));
+      await auth.locator('[name=username]').fill('viewer');
+      await auth.locator('[name=password]').fill('é'.repeat(37));
+      assert(!await auth.evaluate(f=>f.checkValidity()));
+      await auth.locator('[name=password]').fill('é'.repeat(36));
+      assert(await auth.evaluate(f=>f.checkValidity()));
+      await auth.locator('[name=username]').fill('invalid name');
+      assert(!await auth.evaluate(f=>f.checkValidity()));
+      await auth.locator('[name=username]').fill('viewer');
+      await auth.locator('[name=whitelisted_ips]').fill('192.0.2.3/24');
+      assert(!await auth.evaluate(f=>f.checkValidity()));
+      await auth.locator('[name=whitelisted_ips]').fill('192.0.2.0/24, 2001:db8::1');
+      await auth.locator('[name=password]').fill('temporary-password');
+      assert(await auth.evaluate(f=>f.checkValidity()));
+      await toggle.click();
+      assert(await auth.locator('[type=submit]').isHidden());
+      assert(!await auth.evaluate(f=>new FormData(f).has('password')));
+      assert.equal(await auth.locator('[name=username]').inputValue(),'');
       const form = page.locator("#site-ip-access");
       const mode = form.locator("select"), entries = form.locator("textarea");
       const add = form.locator("#site-ip-add");
@@ -1339,6 +2031,10 @@ async function check(browser, width) {
       assert.equal(await entries.inputValue(), "");
       assert.equal(await form.evaluate(f => f.checkValidity()), false);
       assert(await add.evaluate(el => el.scrollHeight <= el.offsetHeight));
+      for(const value of ['invalid','0.0.0.0/0','192.0.2.1\n192.0.2.1','::1/129','192.0.2.1/24','192.0.2.1\n192.0.2.1/32','::ffff:192.0.2.1','2001:db8::1/64','2001:db8::1\n2001:db8:0::1/128']){
+        await entries.fill(value);
+        assert(!await entries.evaluate(el=>el.checkValidity()));
+      }
       await entries.fill("2001:db8:9::/48");
       await add.click();
       await add.click();
@@ -1349,6 +2045,9 @@ async function check(browser, width) {
       await pick(mode,"block");
       assert.equal(await entries.inputValue(), "192.0.2.6");
       await pick(mode,"public");
+      await form.locator('[type=submit]').click();
+      await page.getByRole('alertdialog').getByText(/Remove all IP restrictions/).waitFor({timeout:3000});
+      await page.keyboard.press('Escape');
       assert(await entries.isHidden());
       assert.equal(await form.evaluate(f => new FormData(f).has("addresses")), false);
       await pick(mode,"allow");
@@ -1357,6 +2056,10 @@ async function check(browser, width) {
     }
     if (view === "site" && tab === "security") {
       assert(await page.locator('#site-ip-access button[type=submit]').isDisabled());
+      for(const name of ['Basic Authentication','Cloudflare real IP']){
+        assert(await page.getByRole('switch',{name}).isDisabled());
+      }
+      await page.locator('summary').filter({hasText:'Maintenance Access'}).click();
       const message = page.getByLabel("Public maintenance message");
       assert.equal(await message.evaluate(el => new FormData(el.form).has("enabled")), false);
       await message.fill("Back at 9 <UTC> & $host");
@@ -1373,12 +2076,39 @@ async function check(browser, width) {
       assert.equal(await form.locator('[name=cache_lifetime]').isEnabled(),enabled);
       assert.equal(await save.isEnabled(),enabled);
       if (enabled) {
-        await form.locator('[name=cache_lifetime]').fill('');
+        const lifetime=form.locator('[name=cache_lifetime]');
+        await lifetime.fill('1e3');
+        assert(!await form.evaluate(el=>el.checkValidity()));
+        await pick(form.locator('select'),'21600');
+        assert.equal(await lifetime.inputValue(),'21600');
+        assert(await lifetime.evaluate(el=>el.checkValidity()));
+        await lifetime.fill('120');
+        assert.equal(await form.locator('select').inputValue(),'');
+        assert.match(await form.innerText(),/Unsaved changes/);
+        await form.locator('[name=excludes]').fill('/admin/.*');
+        assert(!await form.evaluate(el=>el.checkValidity()));
+        await form.locator('[name=excludes]').fill('/admin/');
+        assert(await form.evaluate(el=>el.checkValidity()));
+        await page.fill('[name=purge_path]','/news?invalid');
+        assert(!await page.locator('[name=purge_path]').evaluate(el=>el.checkValidity()));
+        await page.fill('[name=purge_path]','/news');
+        await page.getByRole('button',{name:'Purge path'}).click();
+        assert.match(await page.innerText('#confirm-modal-message'),/news.*query variants/);
+        assert.match(await page.innerText('#confirm-modal-message'),/Unsaved policy changes/);
+        await page.keyboard.press('Escape');
+        await page.getByRole('button',{name:'Purge entire site'}).click();
+        assert.match(await page.innerText('#confirm-modal-message'),/studio.test.*aliases/);
+        assert.match(await page.innerText('#confirm-modal-message'),/Unsaved policy changes/);
+        await page.keyboard.press('Escape');
+        await lifetime.fill('');
         assert.equal(await form.evaluate(el => el.checkValidity()), false);
       }
       await form.getByRole('switch').click({timeout:4000});
       assert(await form.evaluate(el => el.checkValidity()));
       assert.equal(await form.locator('[name=excludes]').isEnabled(),!enabled);
+      assert.equal(await form.locator('[data-cache-draft]').innerText(),enabled?'Will disable on save':'Will enable on save');
+      assert.equal(await form.locator('[role=combobox]').isEnabled(),!enabled);
+      assert.equal(await form.locator('.cache-status dd').first().innerText(),enabled?'Enabled':'Off');
       assert.equal(await form.evaluate(el => new FormData(el).has('cache_lifetime')), !enabled);
       assert(await save.isEnabled());
       assert.equal(await save.innerText(),enabled ? 'Disable policy' : 'Save');
@@ -1408,11 +2138,67 @@ async function check(browser, width) {
         assert.equal(await settings.locator('[name="'+field+'"]').inputValue(),value);
       }
       await section('settings','General');
+      const folder=page.locator('#pg-subfolder'),save=page.locator('#pg-directory [type=submit]');
+      assert(await save.isDisabled());
+      for(const invalid of ['/public','public/','foo//bar','hidden/.env','../foo','a b','<span>']){
+        await folder.fill(invalid);
+        assert(await save.isDisabled());
+        assert.equal(await folder.evaluate(el=>el.checkValidity()),false);
+      }
+      await folder.fill('build/public');
+      assert(await save.isEnabled());
+      assert.match(await page.innerText('#pg-preview'),/php.test\/htdocs\/build\/public$/);
+      const pathData=await folder.evaluate(el=>Object.fromEntries(new FormData(el.form)));
+      assert(pathData._csrf && pathData.root_path.endsWith('/htdocs') && pathData.type==='php' && pathData.root_subpath==='build/public');
+      await page.click('#pg-directory [type=reset]');
+      assert(await save.isDisabled());
+      assert.equal(await folder.inputValue(),'');
+      await page.locator('.pm-general a[href="#file-manager"]').click();
+      await page.locator('#panel-file-manager.manage-panel-active').waitFor();
+      await page.goBack();
+      await page.click('[data-pg-open]');
+      const password=page.locator('#siteuser-pw'),account=page.getByRole('dialog',{name:'Reset SSH password'});
+      assert(await account.isVisible());
+      assert.equal(await password.getAttribute('type'),'password');
+      for(const invalid of ['too short','invalid:password','é'.repeat(129),' '.repeat(14)]){
+        await password.fill(invalid);
+        assert(!await password.evaluate(el=>el.checkValidity()));
+      }
+      await account.locator('[data-generate]').click();
+      assert.match(await password.inputValue(),/^[A-Za-z0-9_-]{24}$/);
+      await account.locator('[data-reveal]').click();
+      assert.equal(await password.getAttribute('type'),'text');
+      await account.locator('[type=submit]').click();
+      const confirm=page.getByRole('alertdialog');
+      assert.match(await confirm.innerText({timeout:3000}),/phpowner.*TCP forwarding/);
+      await confirm.locator('[data-confirm-cancel]').click();
+      assert(await account.isVisible());
+      assert.equal(await password.getAttribute('type'),'password');
+      assert.equal((await password.inputValue()).length,24);
+      await page.keyboard.press('Escape');
+      await account.waitFor({state:'hidden',timeout:3000});
+      await page.click('[data-pg-open]');
+      assert.equal(await password.inputValue(),'');
+      assert.equal(await password.getAttribute('type'),'password');
+      assert(await password.evaluate(el=>el.checkValidity() && !!new FormData(el.form).get('_csrf')));
+      await password.fill('test-password-123');
+      await password.press('Enter');
+      await confirm.waitFor({timeout:3000});
+      await page.goBack();
+      await page.locator('#section-runtime:focus').waitFor({timeout:3000});
+      assert(await account.isHidden() && await confirm.isHidden());
+      await page.goForward();
+      await page.click('[data-pg-open]');
+      assert.equal(await password.inputValue(),'');
+      await account.locator('[data-close-dialog]').click();
       const remove = page.getByRole('button',{name:"Delete Platform",exact:true});
-      assert.match(await remove.locator('../..').innerText(), /disable Varnish.*Redis.*cron jobs/);
+      assert(await remove.isEnabled());
+      assert.equal(await page.locator('.pg-blockers').count(),0);
       await remove.click();
       await page.locator('#confirm-modal-message').waitFor({state:'visible', timeout:3000});
       assert.match(await page.innerText('#confirm-modal-message'), /backup history.*locks the primary account.*root-only archive/);
+      assert(await page.isDisabled('#confirm-modal-submit'));
+      await page.fill('#confirm-modal-input','delete');
       assert(await page.isDisabled('#confirm-modal-submit'));
       await page.fill('#confirm-modal-input','DELETE');
       assert(await page.isEnabled('#confirm-modal-submit'));
@@ -1422,7 +2208,8 @@ async function check(browser, width) {
     if (view === "operations") {
       await page.locator('.ops-health-panel').scrollIntoViewIfNeeded();
       await page.screenshot({path:path.join(fixtures,'health'+width+'.png'),animations:'disabled'});
-      assert.equal(await page.locator('.ops-health-history summary small').innerText(), '1 check');
+      await page.getByRole('button',{name:/Recent history · 1 check/}).click();
+      await page.locator('.op-history').getByText('HTTP check unavailable').waitFor();
       for (const name of ['Service','HTTP','SSL','Disk']) {
         assert.equal(await page.locator('.ops-health-metric').filter({hasText:name}).locator('strong').innerText(),'Unknown');
       }
@@ -1432,30 +2219,61 @@ async function check(browser, width) {
       await pick(backup.locator('select'),'files');
       await backup.getByRole('button',{name:'Create backup'}).click();
       await progress.filter({hasText:'Backup completed'}).waitFor({timeout:3500});
-      const files = page.getByRole('button',{name:'Restore files',exact:true});
-      await files.click();
+      const restore = page.getByRole('button',{name:'Restore backup #1'});
+      const dialog=page.getByRole('dialog');
+      const go=dialog.locator('button[type=submit]');
+      const ack=dialog.locator('[name=confirm_data]');
+      const choice=name=>dialog.getByRole('radio',{name,exact:true});
+      assert.equal(await page.locator('[data-restore]').count(),2);
+      assert.match(await page.locator('.platform-backups').innerText(),/3.0 MiB/);
+      assert.match(await page.locator('.platform-backups').innerText(),/Safety backup/);
+      await page.locator('[data-restore="2"]').click();
+      assert.equal(await dialog.getByRole('radio').count(),0);
+      assert(await ack.isDisabled());
+      assert.deepEqual(await go.evaluate(b=>new FormData(b.form).getAll('scope')),['files']);
+      await dialog.getByText('Cancel').click();
+      await restore.click();
+      assert(await choice('Files only').isChecked());
+      assert(await ack.isDisabled());
+      await go.click();
       await page.locator('button[data-confirm-cancel]:visible').first().click();
       assert.deepEqual(backupPosts,[['files',null,null]]);
-      await files.click();
+      await go.click();
       await page.click('#confirm-modal-submit');
       await progress.filter({hasText:'Restore failed during safety backup'}).waitFor({timeout:3500});
       await page.screenshot({path:path.join(fixtures,'restore'+width+'.png'),animations:'disabled'});
-      await page.click('.backup-data summary');
-      await page.check('.backup-data [value=full]');
-      await page.check('.backup-data [name=confirm_data]');
-      await page.click('.backup-data button');
+      await restore.click();
+      await choice('Data only').click();
+      await ack.check();
+      await choice('Files and data').click();
+      assert(!await ack.isChecked());
+      assert(!await go.evaluate(button=>button.form.checkValidity()));
+      await ack.check();
+      await go.click();
       assert.match(await page.innerText('#confirm-modal-message'),/files and data.*#1.*htdocs.*Redis/);
       await page.screenshot({path:path.join(fixtures,'full'+width+'.png'),animations:'disabled'});
       await page.click('#confirm-modal-submit');
       await progress.filter({hasText:'Restore completed'}).waitFor({timeout:3500});
-      await page.check('.backup-data [value=data]');
-      await page.click('.backup-data button');
+      await restore.click();
+      assert(await choice('Files only').isChecked());
+      await choice('Data only').click();
+      assert(!await ack.isChecked());
+      await ack.check();
+      await go.click();
       assert.match(await page.innerText('#confirm-modal-message'),/Files stay unchanged/);
       await page.click('#confirm-modal-submit');
       await progress.filter({hasText:'Keep writes paused'}).waitFor({timeout:3500});
       assert.match(await progress.innerText(), /incomplete.*#73/);
       await page.screenshot({path:path.join(fixtures,'rollback'+width+'.png'),animations:'disabled'});
       assert.deepEqual(backupPosts,[['files',null,null],['files',null,'1'],['full','replace','1'],['data','replace','1']]);
+      await pane('Repair');
+      const repair=page.locator('[data-section=repair]');
+      assert.doesNotMatch(await repair.innerText(),/PHP-FPM|systemd/);
+      await repair.getByRole('button',{name:'Repair platform'}).click();
+      assert.match(await page.innerText('#confirm-modal-message'),/studio.test/);
+      await page.getByRole('alertdialog').getByText('Cancel').click();
+      await repair.getByText('View health').click();
+      await page.locator('.ops-health-panel').waitFor();
       const edited = await page.evaluate(async () => {
         await new Promise((resolve, reject) =>
           window.require(["vs/editor/editor.main"], resolve, reject));
