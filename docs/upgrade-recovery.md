@@ -1,8 +1,8 @@
 # Upgrade and recovery runbook
 
-DeployCP v1.4.3 retains the managed v1.2 installation layout. Older v1.1 installations require a separate migration. Keep an independent backup and test recovery before updates.
+DeployCP v1.4.4 retains the managed v1.2 installation layout. Older v1.1 installations require a separate migration. Keep an independent backup and test recovery before updates.
 
-## Verify v1.4.3
+## Verify v1.4.4
 
 An upgrade leaves the existing panel address and firewall unchanged. To add HTTPS by IP, open **Settings → General → Panel access by IP**. Test a new login before retiring an old access route. If a backup was restored on a different server, check the configured IPv4, certificate, trusted CA and firewall sources. See [panel access by IP](panel-security.md#panel-access-by-ip).
 

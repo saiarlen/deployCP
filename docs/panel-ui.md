@@ -111,7 +111,7 @@ The panel shows up to three notifications. Success messages close after four sec
 
 ### Developer guidance
 
-For new server errors, use a typed public notice with a stable code, a summary and an actionable hint. Never use command output, credentials, raw SQL or a request body as the message. Existing validation strings are supported. The compatibility filter cannot guarantee safe handling of arbitrary diagnostic output. The JSON `error` field is retained for older clients. Use `notice.fields` for messages keyed by form control name. Recovery actions are chosen by the UI from fixed destinations with existing permission checks. One-time credentials stay separate from notices and job history. The v1.4.3 schema migration adds optional code and reference columns to the operation journal. Older records remain readable.
+For new server errors, use a typed public notice with a stable code, a summary and an actionable hint. Never use command output, credentials, raw SQL or a request body as the message. Existing validation strings are supported. The compatibility filter cannot guarantee safe handling of arbitrary diagnostic output. The JSON `error` field is retained for older clients. Use `notice.fields` for messages keyed by form control name. Recovery actions are chosen by the UI from fixed destinations with existing permission checks. One-time credentials stay separate from notices and job history. The v1.4.4 schema migration adds optional code and reference columns to the operation journal. Older records remain readable.
 
 ## Build and verify
 

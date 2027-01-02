@@ -60,7 +60,7 @@ host_check() {
     docker cp "$DEPLOYCP_PRIOR_SOURCE/frontend" "$trial":/lab/prior-frontend
   fi
   local env=(-e DEPLOYCP_DISPOSABLE_TEST=1)
-  if [[ $1 == install-linux ]]; then env=(-e DEPLOYCP_VERSION=v1.4.3); fi
+  if [[ $1 == install-linux ]]; then env=(-e DEPLOYCP_VERSION=v1.4.4); fi
   docker exec "${env[@]}" -w /lab "$trial" bash "tests/$1.sh" "${@:2}"
   finish_trial
 }
@@ -71,7 +71,7 @@ docker exec -w /lab "$trial" bash -ec '
   go build -o /tmp/channel ./cmd/release-channel
   go build -ldflags="-s -w" -o /tmp/deploycp .
   CGO_ENABLED=0 go build -ldflags="-s -w" -o /tmp/deploycp-ingress ./cmd/ingress
-  [[ $(/tmp/deploycp --version) == "v1.4.3" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
+  [[ $(/tmp/deploycp --version) == "v1.4.4" && $(/tmp/deploycp-ingress --version) == "$(/tmp/deploycp --version)" ]]
   /tmp/deploycp --self-test
   /tmp/deploycp-ingress --self-test
 '
