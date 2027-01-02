@@ -113,10 +113,15 @@ build_target() {
   source_url="https://github.com/$repo/blob/$VERSION"
   sed -E "s@\\]\\((docs/(production-readiness|stabilization|v1\\.2-(systemd-readiness|validation))\\.md|tests/|\\.github/)@]($source_url/\\1@g" \
     "$ROOT_DIR/readme.md" > "$out_dir/readme.md"
-  cp "$ROOT_DIR"/docs/{index,install,operations,troubleshooting}.html "$ROOT_DIR"/docs/{app.js,styles.css} "$out_dir/docs/"
+  cp "$ROOT_DIR"/{LICENSE,CONTRIBUTING.md,SECURITY.md} "$out_dir/"
+  cp "$ROOT_DIR"/docs/{index,install,platforms,runtimes,docker,operations,panel,security,recovery,troubleshooting,community}.html \
+    "$ROOT_DIR"/docs/{app.js,search-index.js,styles.css} "$out_dir/docs/"
+  mkdir -p "$out_dir/docs/media"
+  cp "$ROOT_DIR"/docs/media/{dashboard,docker,overview,platforms,review,runtimes}.png \
+    "$ROOT_DIR"/docs/media/{bolt.svg,icons.svg,network.svg,inter.woff2,Inter-LICENSE.txt,Lucide-LICENSE.txt} "$out_dir/docs/media/"
   cp -R "${ROOT_DIR}/assets/." "${out_dir}/assets/"
-  for doc in panel-ui panel-security separated-panel upgrade-recovery docker-hosting; do
-    sed -E "s@\]\((stabilization|production-readiness)\.md@]($source_url/docs/\1.md@g" "$ROOT_DIR/docs/$doc.md" > "$out_dir/docs/$doc.md"
+  for doc in panel-ui panel-security separated-panel upgrade-recovery docker-hosting operator-reference; do
+    sed -E "s@\]\((stabilization|production-readiness|v1\.2-(systemd-readiness|validation))\.md@]($source_url/docs/\1.md@g" "$ROOT_DIR/docs/$doc.md" > "$out_dir/docs/$doc.md"
   done
   cp -R "${ROOT_DIR}/frontend/." "${out_dir}/frontend/"
   python3 "$ROOT_DIR/scripts/release-sbom.py" "$out_dir" "$VERSION" "${suffix#linux-}"

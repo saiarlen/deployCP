@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Publish a website on your VPS | DeployCP</title>
+<meta name="description" content="Connect a domain, create a platform and serve a small site. Then add WordPress, an application runtime or Docker as needed.">
+<link rel="canonical" href="https://saiarlen.github.io/deployCP/platforms.html">
+<meta property="og:title" content="Publish a website on your VPS | DeployCP">
+<meta property="og:description" content="Connect a domain, create a platform and serve a small site. Then add WordPress, an application runtime or Docker as needed.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://saiarlen.github.io/deployCP/platforms.html">
+<meta property="og:image" content="https://saiarlen.github.io/deployCP/media/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="media/bolt.svg">
+<link rel="preload" href="media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Publish a website on your VPS | DeployCP", "name": "Publish a website on your VPS | DeployCP", "description": "Connect a domain, create a platform and serve a small site. Then add WordPress, an application runtime or Docker as needed.", "url": "https://saiarlen.github.io/deployCP/platforms.html", "inLanguage": "en", "image": "https://saiarlen.github.io/deployCP/media/overview.png"}</script>
+<script defer src="search-index.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="bar" aria-label="Main"><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a>
+<a class="wide" href="install.html">Install</a><a class="wide" href="platforms.html">Guides</a><a class="wide" href="security.html">Security</a><a class="wide" href="community.html">Contribute</a>
+<button type="button" hidden class="search" aria-label="Search documentation"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#search"/></svg><span>Search docs</span><kbd>/</kbd></button>
+<a class="gh" aria-label="GitHub repository" href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#github"/></svg><span>GitHub</span></a>
+<a href="https://github.com/sponsors/saiarlen" class="sponsor"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a>
+<details class="mobile"><summary aria-label="All guides"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#menu"/></svg></summary><div><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</div></details>
+</nav></header>
+<main class="guide" id="main">
+<nav class="rail" aria-label="Documentation"><strong>Documentation</strong><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</nav>
+<article><div class="crumb"><a href="index.html">DeployCP</a> / v1.4.4</div>
+<h1>Publish a website on your VPS</h1><p class="lead">Connect a domain, create a platform and serve a small site. Then add WordPress, an application runtime or Docker as needed.</p>
+<details class="jump"><summary>On this page</summary><a href="#dns">Point a domain to the server</a>
+<a href="#create">Create a platform</a>
+<a href="#static">Publish a static page</a>
+<a href="#ssl">Add aliases and HTTPS</a>
+<a href="#wordpress">Install WordPress with MariaDB</a>
+<a href="#lifecycle">Maintenance, migration and deletion</a></details>
+
+<h2 id="dns">Point a domain to the server</h2>
+<p>In your DNS provider, add an <strong>A</strong> record for <code>demo</code> pointing to your server’s public IPv4. Replace <code>demo.example.com</code> throughout this guide with a name you control. Add an AAAA record only if that IPv6 address reaches this server. Check the answer from another network.</p>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>nslookup demo.example.com</code></pre></div>
+<h2 id="create">Create a platform</h2>
+<ol><li>Open <strong>Platforms → New platform</strong>. Choose Static for a first test, PHP for WordPress or the runtime your app needs. For Compose use <a href="docker.html">Docker hosting</a>.</li>
+<li>Enter the hostname without a protocol, path or port. Check the suggested platform name, site username and managed root. The primary domain is locked after creation.</li>
+<li>Choose an available version if required. If the version is missing, install it under <strong>Settings → Services → Runtimes</strong> first. Use the displayed password controls and save any generated password privately before closing.</li>
+<li>Create the platform and open it by name. A platform is the site, Linux account and configuration associated with this domain. It can exist before an application process is running.</li></ol>
+<figure><a href="media/platforms.png"><img loading="lazy" src="media/platforms.png" alt="Filter platforms by runtime and review SSL coverage and health"></a><figcaption>Filter platforms by runtime and review SSL coverage and health · Sample data</figcaption></figure>
+<h2 id="static">Publish a static page</h2>
+<p>In <strong>File Manager</strong> open <code>htdocs</code>. Create <code>index.html</code> or upload your built files. Preserve any existing file you need. Paste this into the editor and save.</p>
+<div class="snippet"><div>index.html</div><pre tabindex="0"><code>&lt;!doctype html&gt;
+&lt;html lang="en"&gt;&lt;title&gt;Demo&lt;/title&gt;
+&lt;h1&gt;My first DeployCP site&lt;/h1&gt;
+&lt;/html&gt;</code></pre></div>
+<p>Open the domain and confirm the exact heading. If your files are in <code>htdocs/dist</code>, set <strong>General → Public directory</strong> to <code>dist</code>. Leave the field blank to serve <code>htdocs</code>. Change the directory only after checking that the new root contains no credentials.</p>
+<h2 id="ssl">Add aliases and HTTPS</h2>
+<ol><li>Point each alias at the same server, then add it under <strong>Domains &amp; SSL</strong>. Disable Varnish policy first if the controls are locked.</li>
+<li>Open <strong>Certificates → Manage</strong>. Choose Let’s Encrypt for publicly reachable names, provide the requested contact details and issue a certificate covering every name. Allow inbound HTTP validation.</li>
+<li>Alternatively import the matching certificate chain and private key through the protected form. Schedule manual replacement for imported certificates. Reserve self-signed certificates for controlled test clients.</li>
+<li>Verify the issuer, names and expiry for the primary domain and aliases. Reissue after adding aliases. An active certificate record alone does not establish alias coverage.</li></ol>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>curl -I https://demo.example.com</code></pre></div>
+<p>Confirm the expected response and no certificate error. Check the next renewal in the panel and monitor expiry independently. See <a href="troubleshooting.html#tls">certificate troubleshooting</a> if validation fails.</p>
+<h2 id="wordpress">Install WordPress with MariaDB</h2>
+<ol><li>Use a separate domain or new platform. Choose <strong>PHP</strong>, a compatible PHP-FPM version and <strong>Enable WordPress permalinks</strong>. Standard includes the native database and PHP packages.</li>
+<li>In <strong>Databases → Add connection</strong>, create a local MariaDB database and dedicated account. Store its name, host, username and generated password in a password manager.</li>
+<li>Set up HTTPS, then download the official <a href="https://wordpress.org/download/">WordPress distribution</a>. Extract it locally. Upload the contents of the directory so that <code>wp-admin</code> and <code>index.php</code> are inside the public root. The permalinks checkbox configures routing only.</li>
+<li>Visit your HTTPS URL. Supply the exact database fields and finish the WordPress wizard with a separate administrator password. Verify a permalink, a media upload and a database backup. Enable updates and remove unused plugins.</li></ol>
+<h2 id="lifecycle">Maintenance, migration and deletion</h2>
+<p>Use <strong>Maintenance</strong> in the platform header for planned downtime. Disable a conflicting cache policy first. Configure allowed maintenance addresses under Security. Check the public response in a separate browser and choose <strong>End maintenance</strong> when ready.</p>
+<p>To change the primary domain, create a replacement platform, copy data, test HTTPS and update DNS. Keep the old site until migration is verified.</p>
+<aside class="note"><strong>Permanent removal.</strong> Under General → Delete platform, review dependencies, choose backup retention and enter the exact primary domain. The site files, account and managed configuration are removed. Docker purge also deletes named volumes and project backups. Keep an independent copy first. Username reuse requires successful cleanup.</aside>
+<p>See <a href="https://github.com/saiarlen/deployCP/blob/main/docs/separated-panel.md#recovery-and-retention">retention and older retired accounts</a> for cleanup failures.</p>
+<div class="next"><a href="https://github.com/saiarlen/deployCP/blob/main/docs/platforms.html">View source</a><a href="runtimes.html">Native runtimes <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div></article>
+<nav class="toc" aria-label="On this page"><strong>On this page</strong><a href="#dns">Point a domain to the server</a>
+<a href="#create">Create a platform</a>
+<a href="#static">Publish a static page</a>
+<a href="#ssl">Add aliases and HTTPS</a>
+<a href="#wordpress">Install WordPress with MariaDB</a>
+<a href="#lifecycle">Maintenance, migration and deletion</a></nav></main>
+<footer><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a><span>© 2027 DeployCP contributors</span><a href="https://github.com/saiarlen/deployCP/blob/main/LICENSE">MIT license</a><a href="https://github.com/saiarlen/deployCP/releases">Releases</a><a href="https://github.com/saiarlen/deployCP/issues/new/choose">Report an issue</a><a href="https://github.com/sponsors/saiarlen">Sponsor</a></footer>
+<dialog aria-label="Search documentation"><form method="dialog"><input type="search" aria-label="Search guides" placeholder="Find a topic or command…" autocomplete="off"><button>Close</button></form><div id="results"></div></dialog>
+</body>
+</html>

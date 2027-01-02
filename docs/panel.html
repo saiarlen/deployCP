@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manage your server and team | DeployCP</title>
+<meta name="description" content="Read server health, control shared services, customize the panel and give teammates access to the sites they manage.">
+<link rel="canonical" href="https://saiarlen.github.io/deployCP/panel.html">
+<meta property="og:title" content="Manage your server and team | DeployCP">
+<meta property="og:description" content="Read server health, control shared services, customize the panel and give teammates access to the sites they manage.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://saiarlen.github.io/deployCP/panel.html">
+<meta property="og:image" content="https://saiarlen.github.io/deployCP/media/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="media/bolt.svg">
+<link rel="preload" href="media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Manage your server and team | DeployCP", "name": "Manage your server and team | DeployCP", "description": "Read server health, control shared services, customize the panel and give teammates access to the sites they manage.", "url": "https://saiarlen.github.io/deployCP/panel.html", "inLanguage": "en", "image": "https://saiarlen.github.io/deployCP/media/overview.png"}</script>
+<script defer src="search-index.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="bar" aria-label="Main"><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a>
+<a class="wide" href="install.html">Install</a><a class="wide" href="platforms.html">Guides</a><a class="wide" href="security.html">Security</a><a class="wide" href="community.html">Contribute</a>
+<button type="button" hidden class="search" aria-label="Search documentation"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#search"/></svg><span>Search docs</span><kbd>/</kbd></button>
+<a class="gh" aria-label="GitHub repository" href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#github"/></svg><span>GitHub</span></a>
+<a href="https://github.com/sponsors/saiarlen" class="sponsor"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a>
+<details class="mobile"><summary aria-label="All guides"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#menu"/></svg></summary><div><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</div></details>
+</nav></header>
+<main class="guide" id="main">
+<nav class="rail" aria-label="Documentation"><strong>Documentation</strong><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</nav>
+<article><div class="crumb"><a href="index.html">DeployCP</a> / v1.4.4</div>
+<h1>Manage your server and team</h1><p class="lead">Read server health, control shared services, customize the panel and give teammates access to the sites they manage.</p>
+<details class="jump"><summary>On this page</summary><a href="#dashboard">Read the dashboard</a>
+<a href="#navigation">Search and find work</a>
+<a href="#general">General settings and branding</a>
+<a href="#users">Users and profile</a>
+<a href="#services">Services, versions and packages</a>
+<a href="#activity">Activity, ports and updates</a></details>
+
+<h2 id="dashboard">Read the dashboard</h2>
+<p>Choose CPU, memory, disk, network or load in Resource monitor. Compare current, average and peak readings over one hour to 90 days. Check when the sample was taken. Live readings pause in hidden tabs. A missing measurement is unknown, not zero.</p>
+<figure><a href="media/dashboard.png"><img loading="lazy" src="media/dashboard.png" alt="Dashboard with resource history, server health and recent activity"></a><figcaption>Dashboard with resource history, server health and recent activity · Sample data</figcaption></figure>
+<p>Check server health for services, certificates and backup status. Open a warning for details. Under <strong>Platforms</strong>, filter by runtime or Needs attention. A site can be enabled while its service is stopped. Check the actual URL and run a new health check before declaring an outage resolved.</p>
+<h2 id="navigation">Search and find work</h2>
+<p>Use Ctrl+K or ⌘K for routes and assigned sites. Enter opens a result and Escape dismisses the dialog. On a platform use the horizontal tabs, arrow keys or the scroll buttons. Leave fullscreen before switching from Logs or File Manager. The back arrow returns to the filtered list.</p>
+<p>Open <strong>Recent jobs</strong> as an administrator. Check the target, stage, reference and final result before resubmitting. Some actions finish after a browser disconnect. A warning can mean only part of a change succeeded.</p>
+<h2 id="general">General settings and branding</h2>
+<p>Under <strong>Settings → General</strong> configure the system timezone before scheduling tasks. Check the resulting time on the server and verify the next run of existing jobs. Changing a timezone can shift an expected UTC run time.</p>
+<p>Point a separate panel domain at the server before configuring it. Verify a new HTTPS login before retiring IP access. <strong>Panel access by IP</strong> sets the HTTPS port and source addresses independently. For certificates and NAT see <a href="install.html#network">network setup</a>.</p>
+<p>Choose the panel accent, then a logo name up to 32 characters and one of 12 built-in icons. Select whether the favicon follows it and choose <strong>Save branding</strong>. Confirm on a signed-out page. In Profile → Appearance, choose Light, Dark or System and a personal preset or six-digit hex color. Apply custom colors or use the panel default.</p>
+<h2 id="users">Users and profile</h2>
+<p>In <strong>Settings → Users</strong>, select a role, assign only the intended platforms and verify the active status. Use a scoped User for a site owner. Reserve administrator access for people trusted with the whole host. Review a new login’s visible platforms before sharing access. Panel accounts and Linux SSH logins are separate.</p>
+<p>Use the account menu for My profile. Edit your name and email in Account. Changing the password ends all sessions. Use Sessions to inspect sign-ins, revoke an unfamiliar device or sign out other browsers. Set up an <a href="security.html#identity">authenticator</a> before requiring it for your team.</p>
+<h2 id="services">Services, versions and packages</h2>
+<p>In <strong>Settings → Services</strong>, inspect status and recent logs. Start and stop affect the current process. Autostart applies on boot. Review dependencies before restarting shared Nginx, databases or PHP-FPM. An unavailable status requires investigation.</p>
+<p>Preview additions in the installation profile area. Check the package plan and wait for completion before changing versions. Use <a href="runtimes.html#versions">Runtimes</a> for language versions and <a href="docker.html#engine">Docker hosting</a> for the engine. To monitor an existing custom unit, follow the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/separated-panel.md#approving-a-custom-service">approved unit procedure</a>. Untracking a custom entry leaves it installed.</p>
+<h2 id="activity">Activity, ports and updates</h2>
+<p>Under <strong>Settings → Activity</strong> narrow events by actor, resource and date before downloading. Redact logs before sharing. <strong>Ports</strong> lists app assignments and relay reservations. Check availability before creating a runtime. Check <a href="security.html#firewall">Firewall</a> separately for actual exposure.</p>
+<p>The footer version links administrators to <a href="recovery.html#updates">Updates</a>. See the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/panel-ui.md">full panel reference</a> for shortcuts, result messages and browser behavior.</p>
+<div class="next"><a href="https://github.com/saiarlen/deployCP/blob/main/docs/panel.html">View source</a><a href="security.html">Security & access <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div></article>
+<nav class="toc" aria-label="On this page"><strong>On this page</strong><a href="#dashboard">Read the dashboard</a>
+<a href="#navigation">Search and find work</a>
+<a href="#general">General settings and branding</a>
+<a href="#users">Users and profile</a>
+<a href="#services">Services, versions and packages</a>
+<a href="#activity">Activity, ports and updates</a></nav></main>
+<footer><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a><span>© 2027 DeployCP contributors</span><a href="https://github.com/saiarlen/deployCP/blob/main/LICENSE">MIT license</a><a href="https://github.com/saiarlen/deployCP/releases">Releases</a><a href="https://github.com/saiarlen/deployCP/issues/new/choose">Report an issue</a><a href="https://github.com/sponsors/saiarlen">Sponsor</a></footer>
+<dialog aria-label="Search documentation"><form method="dialog"><input type="search" aria-label="Search guides" placeholder="Find a topic or command…" autocomplete="off"><button>Close</button></form><div id="results"></div></dialog>
+</body>
+</html>

@@ -1,165 +1,107 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DeployCP v1.2 Troubleshooting</title>
-  <meta name="description" content="Verification, reconciliation, and recovery steps for DeployCP production hosts.">
-  <link rel="stylesheet" href="styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troubleshoot DeployCP | DeployCP</title>
+<meta name="description" content="Start with read-only checks. Identify whether the failure is in the panel, web server, app, database or provider network before making changes.">
+<link rel="canonical" href="https://saiarlen.github.io/deployCP/troubleshooting.html">
+<meta property="og:title" content="Troubleshoot DeployCP | DeployCP">
+<meta property="og:description" content="Start with read-only checks. Identify whether the failure is in the panel, web server, app, database or provider network before making changes.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://saiarlen.github.io/deployCP/troubleshooting.html">
+<meta property="og:image" content="https://saiarlen.github.io/deployCP/media/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="media/bolt.svg">
+<link rel="preload" href="media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Troubleshoot DeployCP | DeployCP", "name": "Troubleshoot DeployCP | DeployCP", "description": "Start with read-only checks. Identify whether the failure is in the panel, web server, app, database or provider network before making changes.", "url": "https://saiarlen.github.io/deployCP/troubleshooting.html", "inLanguage": "en", "image": "https://saiarlen.github.io/deployCP/media/overview.png"}</script>
+<script defer src="search-index.js"></script>
+<script defer src="app.js"></script>
 </head>
-<body data-page="troubleshooting">
-  <div class="site-bg"></div>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="bar" aria-label="Main"><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a>
+<a class="wide" href="install.html">Install</a><a class="wide" href="platforms.html">Guides</a><a class="wide" href="security.html">Security</a><a class="wide" href="community.html">Contribute</a>
+<button type="button" hidden class="search" aria-label="Search documentation"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#search"/></svg><span>Search docs</span><kbd>/</kbd></button>
+<a class="gh" aria-label="GitHub repository" href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#github"/></svg><span>GitHub</span></a>
+<a href="https://github.com/sponsors/saiarlen" class="sponsor"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a>
+<details class="mobile"><summary aria-label="All guides"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#menu"/></svg></summary><div><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</div></details>
+</nav></header>
+<main class="guide" id="main">
+<nav class="rail" aria-label="Documentation"><strong>Documentation</strong><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</nav>
+<article><div class="crumb"><a href="index.html">DeployCP</a> / v1.4.4</div>
+<h1>Troubleshoot DeployCP</h1><p class="lead">Start with read-only checks. Identify whether the failure is in the panel, web server, app, database or provider network before making changes.</p>
+<details class="jump"><summary>On this page</summary><a href="#verify">Check the host</a>
+<a href="#service-health">The panel won’t open</a>
+<a href="#common-failures">A website returns an error</a>
+<a href="#tls">HTTPS or renewal failed</a>
+<a href="#docker">Docker still shows old code</a>
+<a href="#ssh">SSH refused a forwarded connection</a>
+<a href="#reconcile">Preview repairs</a>
+<a href="#recovery-order">Escalate with useful evidence</a></details>
 
-  <nav class="topnav">
-    <a class="nav-brand" href="index.html">
-      <span class="mark">D</span>
-      <span>DeployCP</span>
-    </a>
-    <button class="mobile-menu-btn" type="button" aria-label="Toggle navigation" aria-expanded="false">Menu</button>
-    <div class="nav-links">
-      <a href="index.html">Overview</a>
-      <a href="install.html">Install</a>
-      <a href="operations.html">Operations</a>
-      <a class="active" href="troubleshooting.html">Troubleshooting</a>
-    </div>
-  </nav>
-
-  <div class="page-shell">
-    <div class="page">
-      <main class="content">
-        <header class="hero hero-compact">
-          <div class="hero-copy">
-            <div class="eyebrow">Troubleshooting</div>
-            <h1>Verify the host before making repairs.</h1>
-            <p class="hero-lead">Start with service status, the journal and a read-only preview. If an update was interrupted, recover the update before repairing individual resources.</p>
-          </div>
-          <div class="hero-side">
-            <div class="command-spotlight">
-              <div class="terminal-head">
-                <div class="dots"><span></span><span></span><span></span></div>
-                <span class="title">Core Recovery Commands</span>
-              </div>
-              <pre><code>sudo deploycp verify-host
-sudo deploycp reconcile-managed --preview</code></pre>
-            </div>
-          </div>
-        </header>
-
-        <section class="section anchor-section" id="verify">
-          <div class="section-head">
-            <div class="section-label">Step 1</div>
-            <h2>Run host verification.</h2>
-          </div>
-          <div class="code-block"><pre><code>sudo deploycp verify-host</code></pre></div>
-          <p>The command validates root access, required binaries, service paths, configured directories, firewall backend support, and the configuration needed for local managed DB operations.</p>
-        </section>
-
-        <section class="section anchor-section" id="reconcile">
-          <div class="section-head">
-            <div class="section-label">Step 2</div>
-            <h2>Preview managed changes.</h2>
-          </div>
-          <div class="code-block"><pre><code>sudo deploycp reconcile-managed --preview</code></pre></div>
-          <p>Preview reads the inventory and identifies differences without applying changes. Add <code>--platform 42</code> to focus on one site. Replace 42 with the ID from <code>sudo deploycp inventory</code>.</p>
-        </section>
-
-        <section class="section anchor-section" id="service-health">
-          <div class="section-head">
-            <div class="section-label">Core Checks</div>
-            <h2>Check the panel service and web stack.</h2>
-          </div>
-          <div class="feature-grid">
-            <article class="feature-card">
-              <h3>DeployCP service</h3>
-              <div class="code-block"><pre><code>sudo systemctl status deploycp deploycp-ingress deploycp-host.socket --no-pager</code></pre></div>
-            </article>
-            <article class="feature-card">
-              <h3>Panel journal</h3>
-              <div class="code-block"><pre><code>sudo journalctl -u deploycp -u deploycp-ingress -n 100 --no-pager</code></pre></div>
-            </article>
-            <article class="feature-card">
-              <h3>Nginx validation</h3>
-              <div class="code-block"><pre><code>sudo nginx -t</code></pre></div>
-            </article>
-            <article class="feature-card">
-              <h3>Platform inventory</h3>
-              <div class="code-block"><pre><code>sudo deploycp inventory</code></pre></div>
-            </article>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="common-failures">
-          <div class="section-head">
-            <div class="section-label">Common Cases</div>
-            <h2>What to check when a live action fails.</h2>
-          </div>
-          <div class="stack">
-            <div class="callout warn">
-              <strong>Interrupted panel update</strong>
-              <p>Preserve the recovery journal. From the same verified replacement release outside the installed tree, run <code>sudo bash scripts/linux/update.sh --recover-only</code>. Check the restored version and services before retrying.</p>
-            </div>
-            <div class="callout warn">
-              <strong>Certificate issuance or renewal fails</strong>
-              <p>Check every requested DNS name, HTTP access on port 80 and the Certbot logs. Confirm the certificate Nginx actually serves. The isolated lab CA cannot verify public reachability.</p>
-            </div>
-            <div class="callout warn">
-              <strong>Managed DB creation fails</strong>
-              <p>Check whether the database service is running and accepts local socket connections. Review database tool access in Settings → Security.</p>
-            </div>
-            <div class="callout warn">
-              <strong>Nginx updates do not go live</strong>
-              <p>Run <code>sudo nginx -t</code>. DeployCP aborts reload when config validation fails.</p>
-            </div>
-            <div class="callout warn">
-              <strong>Runtime installation fails</strong>
-              <p>Check the package source, requested version, free space and operation log. Retry the failed installation only after correcting the cause.</p>
-            </div>
-            <div class="callout warn">
-              <strong>Varnish looks configured but traffic is unchanged</strong>
-              <p>Confirm that live traffic really passes through Varnish before nginx. Valid generated VCL alone does not mean active caching.</p>
-            </div>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="recovery-order">
-          <div class="section-head">
-            <div class="section-label">Recommended Order</div>
-            <h2>Repair an affected platform.</h2>
-          </div>
-          <div class="timeline">
-            <article class="timeline-item">
-              <div class="timeline-index">01</div>
-              <div><h3>Inspect service state</h3><p>Check the controller, ingress and host socket. Review their journal entries.</p></div>
-            </article>
-            <article class="timeline-item">
-              <div class="timeline-index">02</div>
-              <div><h3>Run verification</h3><p>Run <code>sudo deploycp verify-host</code> and review the reported prerequisites.</p></div>
-            </article>
-            <article class="timeline-item">
-              <div class="timeline-index">03</div>
-              <div><h3>Fix missing prerequisites</h3><p>Correct missing packages and service issues. Preserve a backup and review manual edits before applying changes.</p></div>
-            </article>
-            <article class="timeline-item">
-              <div class="timeline-index">04</div>
-              <div><h3>Apply a scoped repair</h3><p>After reviewing the preview for the same ID, run <code>sudo deploycp reconcile-managed --platform 42</code>. Validate Nginx and test the site. A bulk repair can leave earlier changes in place if it fails.</p></div>
-            </article>
-          </div>
-        </section>
-      </main>
-
-      <aside class="toc">
-        <div class="toc-title">Troubleshooting</div>
-        <ul class="toc-list">
-          <li><a href="#verify">Verify</a></li>
-          <li><a href="#reconcile">Reconcile</a></li>
-          <li><a href="#service-health">Service Health</a></li>
-          <li><a href="#common-failures">Common Cases</a></li>
-          <li><a href="#recovery-order">Recovery Order</a></li>
-        </ul>
-      </aside>
-    </div>
-  </div>
-
-  <script src="app.js"></script>
+<h2 id="verify">Check the host</h2>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>sudo deploycp --version
+sudo deploycp verify-host
+sudo deploycp inventory
+sudo systemctl --failed
+df -h /</code></pre></div>
+<p>Note the failed item, site, time and reference. Service health, the current application process and public reachability are different checks. Sanitize all diagnostic output before sharing it.</p>
+<h2 id="service-health">The panel won’t open</h2>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>sudo systemctl status deploycp deploycp-ingress deploycp-host.socket --no-pager
+sudo journalctl -u deploycp -u deploycp-ingress -n 80 --no-pager
+sudo nginx -t</code></pre></div>
+<p>Check the actual URL, source allowlist and provider firewall. Use the <a href="install.html#tunnel">SSH fallback</a> for initial setup. An expired setup token can be replaced before the first administrator exists. An expired browser security token needs a fresh page or sign-in. Check the clock on both devices for authenticator failures.</p>
+<h2 id="common-failures">A website returns an error</h2>
+<dl>
+<dt>403 Forbidden</dt><dd>Review site IP access, maintenance exceptions, authentication and file permissions. Confirm the request address that the server sees.</dd>
+<dt>404 Not found</dt><dd>Confirm the hostname, public directory, index file, permalink rules and application route.</dd>
+<dt>413 Upload too large</dt><dd>Compare Nginx, PHP and application limits. The panel file uploader has its own limit.</dd>
+<dt>502 or 503</dt><dd>Check maintenance status, whether the service is attached and running, and its actual port. For Docker inspect the HTTP target, required dependencies, last deployment and health endpoint.</dd>
+<dt>409 Conflict</dt><dd>Review Recent jobs and current settings before retrying. Preserve a local draft and merge changes. Never delete operation locks.</dd></dl>
+<h2 id="tls">HTTPS or renewal failed</h2>
+<p>Check public A and AAAA records for every name, TCP 80 reachability, redirects and certificate coverage. A stale IPv6 record can direct validation to the wrong host. Review the renewal log and expiry. Panel IP certificates use a different renewal path from website certificates. Never bypass browser certificate errors.</p>
+<h2 id="docker">Docker still shows old code</h2>
+<p>Inspect the selected project directory and saved file on the server. Check build context, COPY, .dockerignore, volume mounts and environment overrides. Choose Deploy latest changes. Confirm the reviewed revision, check the active release and test a known route. Avoid purging volumes to fix a code problem.</p>
+<h2 id="ssh">SSH refused a forwarded connection</h2>
+<p>A listening local SSH client alone does not prove the remote endpoint is available. Check the exact allowed destination for this site user, the server-side listener and the client port. Reopen the session after editing permissions. Never enable global forwarding for a single app.</p>
+<h2 id="reconcile">Preview repairs</h2>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>sudo deploycp reconcile-managed --preview
+sudo deploycp reconcile-managed --preview --platform 42</code></pre></div>
+<p>Replace 42 with the platform ID from inventory. Back up edited files and check the proposed targets first. Choose Operations → Repair for a scoped change. Do not overwrite unrelated custom configuration.</p>
+<h2 id="recovery-order">Escalate with useful evidence</h2>
+<p>Recheck the affected domain, logs and host after a fix. For a failed release use <a href="recovery.html#rollback">update recovery</a>. For a reproducible bug, <a href="https://github.com/saiarlen/deployCP/issues/new/choose">open a report</a> with version, OS, architecture and sanitized steps. Keep suspected vulnerabilities private.</p>
+<div class="next"><a href="https://github.com/saiarlen/deployCP/blob/main/docs/troubleshooting.html">View source</a><a href="community.html">Contribute <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div></article>
+<nav class="toc" aria-label="On this page"><strong>On this page</strong><a href="#verify">Check the host</a>
+<a href="#service-health">The panel won’t open</a>
+<a href="#common-failures">A website returns an error</a>
+<a href="#tls">HTTPS or renewal failed</a>
+<a href="#docker">Docker still shows old code</a>
+<a href="#ssh">SSH refused a forwarded connection</a>
+<a href="#reconcile">Preview repairs</a>
+<a href="#recovery-order">Escalate with useful evidence</a></nav></main>
+<footer><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a><span>© 2027 DeployCP contributors</span><a href="https://github.com/saiarlen/deployCP/blob/main/LICENSE">MIT license</a><a href="https://github.com/saiarlen/deployCP/releases">Releases</a><a href="https://github.com/saiarlen/deployCP/issues/new/choose">Report an issue</a><a href="https://github.com/sponsors/saiarlen">Sponsor</a></footer>
+<dialog aria-label="Search documentation"><form method="dialog"><input type="search" aria-label="Search guides" placeholder="Find a topic or command…" autocomplete="off"><button>Close</button></form><div id="results"></div></dialog>
 </body>
 </html>

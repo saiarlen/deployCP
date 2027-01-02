@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a reproducible problem using synthetic data
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "For vulnerabilities, follow [private reporting guidance](https://github.com/saiarlen/deployCP/blob/main/SECURITY.md). Remove secrets and customer data before sharing."
+  - type: input
+    id: version
+    attributes:
+      label: DeployCP version, Linux distribution and architecture
+      placeholder: v1.4.4, Ubuntu 26.04, amd64
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Installation or update
+        - Website or runtime
+        - Docker
+        - Database or backup
+        - Dashboard or settings
+        - Other
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+      description: Include the profile, steps, expected result and actual result. Use example domains.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized error or screenshot
+      description: Include a reference code if available. Avoid raw logs and environment files.

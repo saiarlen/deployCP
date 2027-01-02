@@ -1,191 +1,69 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DeployCP v1.4 Docs</title>
-  <meta name="description" content="Install DeployCP v1.4 on a fresh Linux host, configure services and troubleshoot managed sites.">
-  <link rel="stylesheet" href="styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeployCP | Open-source Linux hosting control panel for your VPS</title>
+<meta name="description" content="Host WordPress, PHP, Node.js, Python, Go and Docker Compose on your own VPS. Manage domains, SSL, databases and backups with an open-source Linux control panel.">
+<link rel="canonical" href="https://saiarlen.github.io/deployCP/">
+<meta property="og:title" content="DeployCP | Open-source Linux hosting control panel for your VPS">
+<meta property="og:description" content="Host WordPress, PHP, Node.js, Python, Go and Docker Compose on your own VPS. Manage domains, SSL, databases and backups with an open-source Linux control panel.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://saiarlen.github.io/deployCP/">
+<meta property="og:image" content="https://saiarlen.github.io/deployCP/media/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="media/bolt.svg">
+<link rel="preload" href="media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "headline": "DeployCP | Open-source Linux hosting control panel for your VPS", "name": "DeployCP", "description": "Host WordPress, PHP, Node.js, Python, Go and Docker Compose on your own VPS. Manage domains, SSL, databases and backups with an open-source Linux control panel.", "url": "https://saiarlen.github.io/deployCP/", "inLanguage": "en", "image": "https://saiarlen.github.io/deployCP/media/overview.png", "operatingSystem": "Linux", "softwareVersion": "v1.4.4", "applicationCategory": "DeveloperApplication", "license": "https://github.com/saiarlen/deployCP/blob/main/LICENSE", "sameAs": "https://github.com/saiarlen/deployCP", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+<script defer src="search-index.js"></script>
+<script defer src="app.js"></script>
 </head>
-<body data-page="overview">
-  <div class="site-bg"></div>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="bar" aria-label="Main"><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a>
+<a class="wide" href="install.html">Install</a><a class="wide" href="platforms.html">Guides</a><a class="wide" href="security.html">Security</a><a class="wide" href="community.html">Contribute</a>
+<button type="button" hidden class="search" aria-label="Search documentation"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#search"/></svg><span>Search docs</span><kbd>/</kbd></button>
+<a class="gh" aria-label="GitHub repository" href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#github"/></svg><span>GitHub</span></a>
+<a href="https://github.com/sponsors/saiarlen" class="sponsor"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a>
+<details class="mobile"><summary aria-label="All guides"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#menu"/></svg></summary><div><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</div></details>
+</nav></header>
 
-  <nav class="topnav">
-    <a class="nav-brand" href="index.html">
-      <span class="mark">D</span>
-      <span>DeployCP</span>
-    </a>
-    <button class="mobile-menu-btn" type="button" aria-label="Toggle navigation" aria-expanded="false">Menu</button>
-    <div class="nav-links">
-      <a class="active" href="index.html">Overview</a>
-      <a href="install.html">Install</a>
-      <a href="operations.html">Operations</a>
-      <a href="troubleshooting.html">Troubleshooting</a>
-    </div>
-  </nav>
-
-  <div class="page-shell">
-    <div class="page">
-      <main class="content">
-        <header class="hero">
-          <div class="hero-copy">
-            <div class="eyebrow">DeployCP Linux Docs</div>
-            <h1>DeployCP v1.4 for a fresh Linux server.</h1>
-            <p class="hero-lead">Start on a fresh systemd host. The official installer includes the public key, verifies the release and saves the key for future updates. Use a disposable guest for development builds.</p>
-
-            <div class="hero-actions">
-              <a class="btn btn-primary" href="install.html">Install DeployCP</a>
-              <a class="btn" href="operations.html">See Managed Operations</a>
-            </div>
-
-            <div class="command-spotlight">
-              <div class="terminal-head">
-                <div class="dots"><span></span><span></span><span></span></div>
-                <span class="title">Example signed release</span>
-              </div>
-              <pre><code>sudo DEPLOYCP_VERSION=v1.4.4 bash deploycp-install.sh --profile minimal</code></pre>
-            </div>
-          </div>
-
-          <div class="hero-side">
-            <div class="hero-panel">
-              <div class="panel-kicker">Installation checklist</div>
-              <ul class="check-list">
-                <li>Creates separate accounts for the controller and ingress</li>
-                <li>Installs both binaries for <code>amd64</code>, <code>arm64</code>, or <code>armv7</code></li>
-                <li>Starts the services and checks the host</li>
-              </ul>
-            </div>
-            <div class="stat-grid">
-              <article class="stat-card">
-                <div class="stat-value">Profiles</div>
-                <p>Start with Minimal or use the Standard default.</p>
-              </article>
-              <article class="stat-card">
-                <div class="stat-value">Site isolation</div>
-                <p>Each site runs under its own Linux account.</p>
-              </article>
-              <article class="stat-card">
-                <div class="stat-value">Signed releases</div>
-                <p>The remote installer checks the signed checksum before extraction.</p>
-              </article>
-            </div>
-          </div>
-        </header>
-
-        <section class="section anchor-section" id="start">
-          <div class="section-head">
-            <div class="section-label">Start Here</div>
-            <h2>First installation</h2>
-          </div>
-          <div class="timeline">
-            <article class="timeline-item">
-              <div class="timeline-index">01</div>
-              <div>
-                <h3>Run the bootstrap installer</h3>
-                <p>Download <a href="install.html#pinned-install">the official installer</a> from the trusted release page. Replace the example tag with your chosen signed v1.4 release.</p>
-                <div class="code-block"><pre><code>sudo DEPLOYCP_VERSION=v1.4.4 bash deploycp-install.sh --profile minimal</code></pre></div>
-              </div>
-            </article>
-            <article class="timeline-item">
-              <div class="timeline-index">02</div>
-              <div>
-                <h3>Verify the host after bootstrap</h3>
-                <p>Check the systemd unit and run the built-in verification command before creating live platforms.</p>
-                <div class="code-block"><pre><code>sudo systemctl status deploycp deploycp-ingress deploycp-host.socket --no-pager
-sudo deploycp verify-host</code></pre></div>
-              </div>
-            </article>
-            <article class="timeline-item">
-              <div class="timeline-index">03</div>
-              <div>
-                <h3>Create the first administrator</h3>
-                <p>Use the installer’s HTTPS link on port 8103 or its SSH tunnel command. The separate setup token expires in 60 minutes. Run <code>sudo deploycp setup-token</code> to replace it before creating the administrator. Protect <code>/etc/deploycp/config.env</code> with your backups.</p>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="why">
-          <div class="section-head">
-            <div class="section-label">Managed Scope</div>
-            <h2>Managed resources</h2>
-          </div>
-          <div class="feature-grid">
-            <article class="feature-card">
-              <h3>Platform resources</h3>
-              <p>Creates platform folders, site users, runtime env files, scoped logs, cron wrappers, and app process units under the managed directory tree.</p>
-            </article>
-            <article class="feature-card">
-              <h3>Web stack</h3>
-              <p>Writes nginx config, validates before reload, issues or maps certificates, and keeps platform logs tied to their actual host files.</p>
-            </article>
-            <article class="feature-card">
-              <h3>Data and edge services</h3>
-              <p>Handles managed DB users and databases, FTP users, Redis instances, Varnish includes, and firewall rules from the panel flows.</p>
-            </article>
-            <article class="feature-card">
-              <h3>Lifecycle</h3>
-              <p>Install, update, reconcile, verify, and uninstall are all packaged with the release so the operator path stays consistent.</p>
-            </article>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="layout">
-          <div class="section-head">
-            <div class="section-label">Filesystem Layout</div>
-            <h2>Default directories</h2>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Path</th><th>Role</th></tr>
-              </thead>
-              <tbody>
-                <tr><td><code>/etc/deploycp</code></td><td>Controller configuration and trusted public key</td></tr>
-                <tr><td><code>/opt/deploycp</code></td><td>Controller and ingress binaries, scripts, templates and assets</td></tr>
-                <tr><td><code>/home/deploycp-sites</code></td><td>Managed platform roots and per-platform runtime files</td></tr>
-                <tr><td><code>/var/log/deploycp</code></td><td>Panel and host operation logs</td></tr>
-                <tr><td><code>/var/lib/deploycp</code></td><td>SQLite, registry, certificates, runtimes and backups</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="release">
-          <div class="section-head">
-            <div class="section-label">Release Flow</div>
-            <h2>How installs and updates are sourced.</h2>
-          </div>
-          <div class="stack">
-            <div class="info-strip">
-              <strong>Remote installer</strong>
-              <span>The remote bootstrap script downloads release assets directly from GitHub Releases and runs the packaged installer.</span>
-            </div>
-            <div class="tag-row">
-              <span class="tag">linux/amd64</span>
-              <span class="tag">linux/arm64</span>
-              <span class="tag">linux/arm/v7</span>
-              <span class="tag">signed checksums</span>
-            </div>
-          </div>
-        </section>
-
-        <div class="page-footer"><a href="install.html#post-install">First sign-in</a> · <a href="troubleshooting.html">Recovery and troubleshooting</a></div>
-      </main>
-
-      <aside class="toc">
-        <div class="toc-title">On this page</div>
-        <ul class="toc-list">
-          <li><a href="#start">Start Here</a></li>
-          <li><a href="#why">Managed Scope</a></li>
-          <li><a href="#layout">Filesystem Layout</a></li>
-          <li><a href="#release">Release Flow</a></li>
-        </ul>
-      </aside>
-    </div>
-  </div>
-
-  <script src="app.js"></script>
+<main id="main">
+<section class="hero">
+<a class="release" href="https://github.com/saiarlen/deployCP/releases/tag/v1.4.4"><span></span>DeployCP v1.4.4 <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a>
+<h1>Your apps, on your own server.</h1>
+<p>DeployCP is an open-source Linux control panel for hosting websites, native apps and Docker Compose projects on one VPS.</p>
+<div class="actions"><a class="primary" href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a><a href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#star"/></svg>Star on GitHub</a></div>
+<div class="preview">
+<div class="switch" role="group" aria-label="Panel previews" hidden><button aria-pressed="true" data-screen="dashboard"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard</button><button aria-pressed="false" data-screen="platforms"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Platforms</button><button aria-pressed="false" data-screen="docker"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker</button></div>
+<a class="shot" href="media/dashboard.png" aria-label="Open full dashboard screenshot"><img src="media/dashboard.png" alt="DeployCP dashboard showing server resources, site health and recent activity with sample data" width="1280" height="1451" fetchpriority="high"></a>
+</div></section>
+<section class="wrap why" id="why"><h2>Choose how each app runs.</h2>
+<p>Serve a WordPress site, a Go API and a containerized worker on the same machine. Each project can use the deployment model that fits its code.</p>
+<div class="paths"><div><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg><h3>Websites</h3><p>Publish static files or choose a PHP-FPM version. Pair WordPress with MariaDB and add HTTPS for each domain.</p><a href="platforms.html#wordpress">Set up WordPress <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div>
+<div><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg><h3>Native services</h3><p>Run Node.js, Python, Go or a compiled binary under systemd. Pin versions per site and inspect the process journal.</p><a href="runtimes.html#node">Launch a Node.js app <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div>
+<div><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg><h3>Rootless Docker</h3><p>Choose a Compose folder, Dockerfile or public image. Check the actual source snapshot before switching traffic.</p><a href="docker.html#first">Deploy a Compose file <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div></div></section>
+<section class="contrast" id="layout"><div class="wrap"><h2>Is DeployCP a good fit?</h2>
+<p>Use it for a single server running applications you trust. Here’s how the workflow compares with other ways to host.</p>
+<dl><dt>Coming from manual Nginx setup?</dt><dd>Test managed routing changes, compare the draft with active rules and keep a short configuration history. SSH and the CLI remain available.</dd>
+<dt>Coming from container-only hosting?</dt><dd>Keep existing PHP and systemd workflows. Add Docker when you need it. Use private database tools or a localhost relay instead of publishing a database port.</dd>
+<dt>Responsible for production access?</dt><dd>Separate panel roles, site users and privileged operations. Review the <a href="security.html">security model</a> and test recovery. Workloads share a kernel and managed Docker engine.</dd>
+<dt>Need a cluster or untrusted tenants?</dt><dd>Choose dedicated isolation or a multi-host orchestrator for those workloads. DeployCP focuses on a single Linux host.</dd></dl></div></section>
+<section class="wrap" id="start"><h2>Documentation</h2><div class="catalog"><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg><span><b>Install on a VPS</b>Start with a fresh Linux server. Copy one command, create your administrator account and verify the panel before adding a site.</span><svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a><a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg><span><b>Your first website</b>Connect a domain, create a platform and serve a small site. Then add WordPress, an application runtime or Docker as needed.</span><svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a><a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg><span><b>Native runtimes</b>Choose a runtime per site, deploy a working example and check the Nginx route to your systemd service.</span><svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a><a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg><span><b>Docker & Compose</b>Run a Dockerfile, a public image or a Compose project. Review exactly which files and services will change before deploying.</span><svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a><a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg><span><b>Platform tools</b>Use the tabs under a platform name to maintain a site, deploy changes and find what happened after a failed request.</span><svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a><a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg><span><b>Dashboard & settings</b>Read server health, control shared services, customize the panel and give teammates access to the sites they manage.</span><svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a><a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg><span><b>Security & access</b>Separate administrator access, per-site controls and network exposure. Each protects a different part of your server.</span><svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a><a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg><span><b>Backups & updates</b>Choose the correct backup before a release, migration or permanent deletion. Rehearse recovery on a separate machine.</span><svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a><a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg><span><b>Troubleshooting</b>Start with read-only checks. Identify whether the failure is in the panel, web server, app, database or provider network before making changes.</span><svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a><a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg><span><b>Contribute</b>A good first contribution can be a clearer setup step, a tested deployment recipe or a regression test for a bug you can reproduce.</span><svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-up-right"/></svg></a></div></section>
+<section id="release" class="invite wrap"><div><h2>Build DeployCP with us.</h2><p>Test a clean install, share a recipe or help fix a bug.</p></div><div class="actions"><a class="primary" href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#git-branch"/></svg>Get involved</a><a href="https://github.com/sponsors/saiarlen"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a></div></section>
+</main>
+<footer><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a><span>© 2027 DeployCP contributors</span><a href="https://github.com/saiarlen/deployCP/blob/main/LICENSE">MIT license</a><a href="https://github.com/saiarlen/deployCP/releases">Releases</a><a href="https://github.com/saiarlen/deployCP/issues/new/choose">Report an issue</a><a href="https://github.com/sponsors/saiarlen">Sponsor</a></footer>
+<dialog aria-label="Search documentation"><form method="dialog"><input type="search" aria-label="Search guides" placeholder="Find a topic or command…" autocomplete="off"><button>Close</button></form><div id="results"></div></dialog>
 </body>
 </html>

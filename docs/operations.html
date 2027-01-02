@@ -1,175 +1,111 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DeployCP v1.2 Operations</title>
-  <meta name="description" content="Operational behavior for runtime management, nginx, SSL, cron, firewall, DB, FTP, Redis, Varnish, and logs in DeployCP.">
-  <link rel="stylesheet" href="styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manage files, databases and jobs | DeployCP</title>
+<meta name="description" content="Use the tabs under a platform name to maintain a site, deploy changes and find what happened after a failed request.">
+<link rel="canonical" href="https://saiarlen.github.io/deployCP/operations.html">
+<meta property="og:title" content="Manage files, databases and jobs | DeployCP">
+<meta property="og:description" content="Use the tabs under a platform name to maintain a site, deploy changes and find what happened after a failed request.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://saiarlen.github.io/deployCP/operations.html">
+<meta property="og:image" content="https://saiarlen.github.io/deployCP/media/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="media/bolt.svg">
+<link rel="preload" href="media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Manage files, databases and jobs | DeployCP", "name": "Manage files, databases and jobs | DeployCP", "description": "Use the tabs under a platform name to maintain a site, deploy changes and find what happened after a failed request.", "url": "https://saiarlen.github.io/deployCP/operations.html", "inLanguage": "en", "image": "https://saiarlen.github.io/deployCP/media/overview.png"}</script>
+<script defer src="search-index.js"></script>
+<script defer src="app.js"></script>
 </head>
-<body data-page="operations">
-  <div class="site-bg"></div>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="bar" aria-label="Main"><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a>
+<a class="wide" href="install.html">Install</a><a class="wide" href="platforms.html">Guides</a><a class="wide" href="security.html">Security</a><a class="wide" href="community.html">Contribute</a>
+<button type="button" hidden class="search" aria-label="Search documentation"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#search"/></svg><span>Search docs</span><kbd>/</kbd></button>
+<a class="gh" aria-label="GitHub repository" href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#github"/></svg><span>GitHub</span></a>
+<a href="https://github.com/sponsors/saiarlen" class="sponsor"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a>
+<details class="mobile"><summary aria-label="All guides"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#menu"/></svg></summary><div><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</div></details>
+</nav></header>
+<main class="guide" id="main">
+<nav class="rail" aria-label="Documentation"><strong>Documentation</strong><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</nav>
+<article><div class="crumb"><a href="index.html">DeployCP</a> / v1.4.4</div>
+<h1>Manage files, databases and jobs</h1><p class="lead">Use the tabs under a platform name to maintain a site, deploy changes and find what happened after a failed request.</p>
+<details class="jump"><summary>On this page</summary><a href="#platform-scope">File Manager and Code Editor</a>
+<a href="#runtime">Git deploy and runtime changes</a>
+<a href="#web-edge">Nginx and Varnish Cache</a>
+<a href="#services-data">Databases and Redis</a>
+<a href="#cron">Cron jobs and timezone</a>
+<a href="#health">Health, alerts and repair</a>
+<a href="#logs-cleanup">Find and export requests</a></details>
 
-  <nav class="topnav">
-    <a class="nav-brand" href="index.html">
-      <span class="mark">D</span>
-      <span>DeployCP</span>
-    </a>
-    <button class="mobile-menu-btn" type="button" aria-label="Toggle navigation" aria-expanded="false">Menu</button>
-    <div class="nav-links">
-      <a href="index.html">Overview</a>
-      <a href="install.html">Install</a>
-      <a class="active" href="operations.html">Operations</a>
-      <a href="troubleshooting.html">Troubleshooting</a>
-    </div>
-  </nav>
-
-  <div class="page-shell">
-    <div class="page">
-      <main class="content">
-        <header class="hero hero-compact">
-          <div class="hero-copy">
-            <div class="eyebrow">Managed Operations</div>
-            <h1>Manage sites and services on Linux.</h1>
-            <p class="hero-lead">DeployCP v1.2 separates the web listener, panel controller and privileged host worker. The worker checks the target and its ownership before applying each change.</p>
-          </div>
-        </header>
-
-        <section class="section anchor-section" id="platform-scope">
-          <div class="section-head">
-            <div class="section-label">Platform Scope</div>
-            <h2>Site ownership and files</h2>
-          </div>
-          <div class="feature-grid">
-            <article class="feature-card">
-              <h3>Site users</h3>
-              <p>Each platform has its own Linux account. Enable restricted SSH access only for trusted operators. Additional logins have separate identities.</p>
-            </article>
-            <article class="feature-card">
-              <h3>Platform folders</h3>
-              <p>Upload site files to <code>/home/deploycp-sites/&lt;domain&gt;/htdocs</code>. Keep private files outside the document root.</p>
-            </article>
-            <article class="feature-card">
-              <h3>Cleanup</h3>
-              <p>Detaching an application keeps the site and files. Requests return HTTP 503 until you attach a working service. Deleting a platform retires its home.</p>
-            </article>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="runtime">
-          <div class="section-head">
-            <div class="section-label">Runtime Strategy</div>
-            <h2>Choose a runtime for each platform.</h2>
-          </div>
-          <div class="timeline">
-            <article class="timeline-item">
-              <div class="timeline-index">01</div>
-              <div>
-                <h3>Choose a runtime version</h3>
-                <p>Settings → Services lists versions of Node.js, PHP, Python and Go. Catalogs refresh daily. Select a version and choose Add Version. PHP builds run in the background and create an independent FPM service.</p>
-              </div>
-            </article>
-            <article class="timeline-item">
-              <div class="timeline-index">02</div>
-              <div>
-                <h3>Set the entry point and port</h3>
-                <p>Choose a free port from 1024 to 65535 that matches the application. DeployCP sets <code>PORT</code>. If your app reads <code>APP_PORT</code> instead, enter that name in <strong>Port variable</strong>. Both names follow subsequent port changes.</p>
-                <p>Go, Node.js, Python and Binary / Other can listen on <code>127.0.0.1</code>, <code>0.0.0.0</code> or dual-stack <code>[::]</code>. Nginx uses IPv4 loopback. Leave the application port closed in the firewall. New and reconfigured services require cgroup v2 with BPF ingress filtering. Start an existing service before using Reconfigure Runtime to apply protection. This restarts that service.</p>
-              </div>
-            </article>
-            <article class="timeline-item">
-              <div class="timeline-index">03</div>
-              <div>
-                <h3>In-use versions are protected</h3>
-                <p>DeployCP blocks runtime removal when platforms still depend on that version.</p>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="web-edge">
-          <div class="section-head">
-            <div class="section-label">Web And Edge</div>
-            <h2>Routing, certificates and access</h2>
-          </div>
-          <div class="feature-grid">
-            <article class="feature-card">
-              <h3>Nginx</h3>
-              <p>In Vhost, administrators can set local redirects, rewrites and selected headers. Static sites support SPA fallback and asset caching. Proxy sites support WebSocket upgrades and timeouts. DeployCP checks configuration before reloading Nginx. Review alias coverage, access rules and the document root after changes.</p>
-            </article>
-            <article class="feature-card">
-              <h3>SSL</h3>
-              <p>Certbot uses HTTP-01. Verify public DNS and port 80 for the primary name and every alias. The controller checks eligible active Let’s Encrypt certificates within 30 days of expiry. Replace imported and self-signed certificates manually.</p>
-            </article>
-            <article class="feature-card">
-              <h3>Firewall</h3>
-              <p>Open Settings → Firewall to edit, disable or delete verified UFW rules. Use one TCP or UDP port per rule and separate rules for non-overlapping IPv4 sources. Add allow rules before starting the listener. You can revoke access while it runs. SSH, panel and relay ports stay protected.</p>
-              <p>Use Adopt rule only for compatible external rules you want DeployCP to manage. Adoption preserves access and marks the rule for future management, including removal during managed teardown. Manage Docker rules from the owning application.</p>
-            </article>
-            <article class="feature-card">
-              <h3>Varnish</h3>
-              <p>The worker validates a shared policy include and reloads Varnish. Route traffic through Varnish separately. Purge one exact path with its query variants or clear the site and its aliases. Disable caching before changing aliases, access rules or maintenance mode.</p>
-            </article>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="services-data">
-          <div class="section-head">
-            <div class="section-label">Services And Data</div>
-            <h2>Services and scheduled jobs</h2>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Area</th><th>Host behavior</th></tr>
-              </thead>
-              <tbody>
-                <tr><td><code>system services</code></td><td>Detects installed state, installs packages when needed for supported services, and runs start/stop/restart/status via systemd.</td></tr>
-                <tr><td><code>MariaDB / PostgreSQL</code></td><td>Provisions local databases and users through Unix sockets. The authenticated panel opens Adminer on demand.</td></tr>
-                <tr><td><code>FTP</code></td><td>New installations require explicit FTPS. Verify the server certificate before signing in. Virtual accounts share the site UID and stay inside <code>htdocs</code>.</td></tr>
-                <tr><td><code>Redis</code></td><td>Each local instance uses a separate port starting at 6380. Choose DB 0–255. The connection card shows the assigned port.</td></tr>
-                <tr><td><code>Git deploy</code></td><td>Use Operations to choose an optional Node.js or Go build and a relative subfolder. Only enable builds for trusted code. Builds run offline before publication. The optional npm ci step needs network access.</td></tr>
-                <tr><td><code>cron</code></td><td>Runs as the site owner with the selected runtime and managed Python environment when present. Jobs start in the site home without service secrets.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="logs-cleanup">
-          <div class="section-head">
-            <div class="section-label">Logs And Delete Flow</div>
-            <h2>Logs and platform retirement</h2>
-          </div>
-          <div class="stack">
-            <div class="info-strip">
-              <strong>Logs</strong>
-              <span>Inspect Nginx access and error logs under <code>/var/log/deploycp/system/sites</code> or <code>/var/lib/deploycp/site-logs</code> on hosts with group-writable <code>/var/log</code>. Application output goes to the systemd journal.</span>
-            </div>
-            <div class="info-strip">
-              <strong>Backups</strong>
-              <span>Platform file restore replaces the document root. Data recovery is a separate action. For a replacement server, keep an independent host backup and plan to rebuild the OS, packages, accounts and database roles. Test recovery on a separate machine.</span>
-            </div>
-            <div class="info-strip">
-              <strong>Permanent deletion</strong>
-              <span>Verify a backup and remove linked databases, Redis instances, FTP accounts, cron jobs and additional users separately. Deleting a managed platform removes the site files and account. Choose how to handle panel backups and type the primary domain to confirm. Save Docker data separately before deleting volumes.</span>
-            </div>
-          </div>
-        </section>
-      </main>
-
-      <aside class="toc">
-        <div class="toc-title">Operations</div>
-        <ul class="toc-list">
-          <li><a href="#platform-scope">Platform Scope</a></li>
-          <li><a href="#runtime">Runtime Strategy</a></li>
-          <li><a href="#web-edge">Web And Edge</a></li>
-          <li><a href="#services-data">Services And Data</a></li>
-          <li><a href="#logs-cleanup">Logs And Delete</a></li>
-        </ul>
-      </aside>
-    </div>
-  </div>
-
-  <script src="app.js"></script>
+<h2 id="platform-scope">File Manager and Code Editor</h2>
+<p>Choose <strong>Platforms → your site → File Manager</strong>. Open <code>htdocs</code>, navigate with Folders or enter a path relative to the site root. Drop files onto the workspace or use Upload. Check replacement prompts and retry failed transfers. Each upload supports up to 128 MiB.</p>
+<table><thead><tr><th>Focus</th><th>Action</th></tr></thead><tbody>
+<tr><td>File list</td><td>Arrow keys move, Shift extends selection, Enter opens and F2 renames. F7 creates a folder.</td></tr>
+<tr><td>Selected files</td><td>Use Ctrl+C or Ctrl+X, open a destination and use Ctrl+V. Clear a pending server copy before pasting local files.</td></tr>
+<tr><td>Editor</td><td>Open a UTF-8 file up to 256 KiB. Ctrl+F finds text, Ctrl+G jumps to a line. Use Save and check the result.</td></tr></tbody></table>
+<p>Open the keyboard button for platform-specific shortcuts. Toggle wrap and the minimap in the editor. Close a file before moving or overwriting it. If a concurrent edit is detected, keep a private copy of your draft, reopen the file and merge. Exit fullscreen to return to the tabs.</p>
+<h2 id="runtime">Git deploy and runtime changes</h2>
+<ol><li>Open <strong>Operations → Git deploy</strong>. Enter the repository URL and branch. Start with an empty document root for the first checkout. Save before changing keys.</li>
+<li>For private access, register the displayed public deploy key with read access on that repository. Never copy a private key into an issue. Replace the registered public key after rotation.</li>
+<li>Choose <strong>Save &amp; deploy</strong>. Subsequent syncs expect a clean tree and fast-forward history. Resolve local edits before retrying. Check the selected restart policy and test the live route. Docker needs a separate deployment review.</li></ol>
+<p>For automation, after configuring the repository, the server administrator can run these commands against the intended domain.</p>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>sudo deploycp deploy --platform demo.example.com --branch main
+sudo deploycp health-check --platform demo.example.com</code></pre></div>
+<p>See <a href="runtimes.html">runtime setup</a> for versions and application startup.</p>
+<h2 id="web-edge">Nginx and Varnish Cache</h2>
+<p>For example, add <code>redirect /old /new;</code> to send an old route to another path on the same site. Use a real destination and avoid chains. External destinations are refused.</p>
+<p>In <strong>Nginx → Basic</strong>, save upload limits and site rules separately. In <strong>Advanced</strong> use the supplied examples and supported directives, one per line. Choose <strong>Test config</strong>, inspect the generated file, compare changes and select <strong>Save &amp; reload</strong>. Testing alone does not publish changes.</p>
+<p>History stores up to five previous rule sets. Restore a selection to the editor, retest and save. If a concurrent change invalidates your test, reload and merge. See <a href="https://github.com/saiarlen/deployCP/blob/main/docs/separated-panel.md">managed host constraints</a>.</p>
+<p>Under <strong>Varnish Cache</strong>, check service health and actual traffic routing separately. Enabling a policy alone does not route Nginx through Varnish. Exclude personal responses. Purge a changed path or the site and aliases. Disable policy before changing maintenance, aliases or restricted access.</p>
+<h2 id="services-data">Databases and Redis</h2>
+<ol><li>In <strong>Databases → Add connection</strong>, choose the local SQL engine, a database name and a dedicated user. Save the issued password immediately. For external connections, provision credentials and network access at the remote server first.</li>
+<li>Copy the exact host, port and database into your app. Test a connection with <code>SELECT 1</code>. For PHP database tools, use the panel’s Adminer link and follow the identity prompt. Keep the helper private.</li>
+<li>For Redis choose a dedicated managed instance and unused port where available. Supply its address and password to your app and test with an authenticated client. Keep Redis off public interfaces.</li>
+<li>Coordinate password changes with every dependent app. Check backup eligibility and take a dump before removing data. Read the confirmation dialog for the difference between forgetting a connection and dropping a managed database.</li></ol>
+<h2 id="cron">Cron jobs and timezone</h2>
+<p>Set <strong>Settings → General → System timezone</strong> first. Under <strong>Cron jobs → New job</strong> select a preset or enter a five-field expression such as <code>0 9 * * *</code> for 09:00 daily. Use the site’s actual path and a command that runs without prompts.</p>
+<div class="snippet"><div>Example PHP task</div><pre tabindex="0"><code>php "$HOME/htdocs/bin/report.php"</code></pre></div>
+<p>Verify the estimated next run and check the result. Jobs run as the site owner. Application and container clocks can differ. Avoid duplicate schedules and secrets in command arguments.</p>
+<h2 id="health">Health, alerts and repair</h2>
+<p>Run a fresh check under <strong>Operations → Health</strong>. Compare recent history with application logs. Inspect Alerts for new failures. Administrators can configure <code>ALERT_WEBHOOK_URL</code> in the protected environment for new alerts. Use a trusted HTTPS receiver.</p>
+<p>Take a backup before <strong>Repair</strong>. Review the affected platform and configurations, apply only the required fix and rerun health. For file and data restoration follow <a href="recovery.html">Backups and updates</a>.</p>
+<h2 id="logs-cleanup">Find and export requests</h2>
+<p>Open <strong>Logs</strong>, select Nginx access, errors or the runtime journal, and choose a preview size. Search for a path such as <code>/api/v1/orders</code> using Ctrl+F. Enter moves forward and Shift+Enter moves back. Use Live tail while reproducing a request. Search counts cover the loaded sample only.</p>
+<p>Choose <strong>Today</strong> or custom inclusive dates in the panel timezone, then <strong>Download range</strong>. All retained includes available rotations. Save displayed lines exports only the preview. Use a shorter period for exports over 256 MiB. To count requests for one exact path in a downloaded standard Nginx access log, rename the gzip file to access.log.gz and run on Linux</p>
+<div class="snippet"><div>Standard combined log format</div><pre tabindex="0"><code>gzip -dc access.log.gz | awk '$7 ~ /^\/api\/v1\/orders(\?|$)/ {n++} END {print n+0}'</code></pre></div>
+<p>Check the log format first. Custom formats may use a different request field. Confirm the export succeeded before interpreting a count of zero. For containers use <a href="docker.html#logs">Docker logs</a>.</p>
+<div class="next"><a href="https://github.com/saiarlen/deployCP/blob/main/docs/operations.html">View source</a><a href="panel.html">Dashboard & settings <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div></article>
+<nav class="toc" aria-label="On this page"><strong>On this page</strong><a href="#platform-scope">File Manager and Code Editor</a>
+<a href="#runtime">Git deploy and runtime changes</a>
+<a href="#web-edge">Nginx and Varnish Cache</a>
+<a href="#services-data">Databases and Redis</a>
+<a href="#cron">Cron jobs and timezone</a>
+<a href="#health">Health, alerts and repair</a>
+<a href="#logs-cleanup">Find and export requests</a></nav></main>
+<footer><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a><span>© 2027 DeployCP contributors</span><a href="https://github.com/saiarlen/deployCP/blob/main/LICENSE">MIT license</a><a href="https://github.com/saiarlen/deployCP/releases">Releases</a><a href="https://github.com/saiarlen/deployCP/issues/new/choose">Report an issue</a><a href="https://github.com/sponsors/saiarlen">Sponsor</a></footer>
+<dialog aria-label="Search documentation"><form method="dialog"><input type="search" aria-label="Search guides" placeholder="Find a topic or command…" autocomplete="off"><button>Close</button></form><div id="results"></div></dialog>
 </body>
 </html>

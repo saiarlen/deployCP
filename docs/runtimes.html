@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run PHP, Node.js, Python and Go | DeployCP</title>
+<meta name="description" content="Choose a runtime per site, deploy a working example and check the Nginx route to your systemd service.">
+<link rel="canonical" href="https://saiarlen.github.io/deployCP/runtimes.html">
+<meta property="og:title" content="Run PHP, Node.js, Python and Go | DeployCP">
+<meta property="og:description" content="Choose a runtime per site, deploy a working example and check the Nginx route to your systemd service.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://saiarlen.github.io/deployCP/runtimes.html">
+<meta property="og:image" content="https://saiarlen.github.io/deployCP/media/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="media/bolt.svg">
+<link rel="preload" href="media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Run PHP, Node.js, Python and Go | DeployCP", "name": "Run PHP, Node.js, Python and Go | DeployCP", "description": "Choose a runtime per site, deploy a working example and check the Nginx route to your systemd service.", "url": "https://saiarlen.github.io/deployCP/runtimes.html", "inLanguage": "en", "image": "https://saiarlen.github.io/deployCP/media/overview.png"}</script>
+<script defer src="search-index.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="bar" aria-label="Main"><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a>
+<a class="wide" href="install.html">Install</a><a class="wide" href="platforms.html">Guides</a><a class="wide" href="security.html">Security</a><a class="wide" href="community.html">Contribute</a>
+<button type="button" hidden class="search" aria-label="Search documentation"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#search"/></svg><span>Search docs</span><kbd>/</kbd></button>
+<a class="gh" aria-label="GitHub repository" href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#github"/></svg><span>GitHub</span></a>
+<a href="https://github.com/sponsors/saiarlen" class="sponsor"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a>
+<details class="mobile"><summary aria-label="All guides"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#menu"/></svg></summary><div><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</div></details>
+</nav></header>
+<main class="guide" id="main">
+<nav class="rail" aria-label="Documentation"><strong>Documentation</strong><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</nav>
+<article><div class="crumb"><a href="index.html">DeployCP</a> / v1.4.4</div>
+<h1>Run PHP, Node.js, Python and Go</h1><p class="lead">Choose a runtime per site, deploy a working example and check the Nginx route to your systemd service.</p>
+<details class="jump"><summary>On this page</summary><a href="#versions">Install and assign versions</a>
+<a href="#node">Node.js example</a>
+<a href="#python">Python with Gunicorn</a>
+<a href="#go">Go and other binaries</a>
+<a href="#service">Ports, variables and service controls</a>
+<a href="#php">PHP-FPM and uploads</a></details>
+
+<h2 id="versions">Install and assign versions</h2>
+<ol><li>Open <strong>Settings → Services → Runtimes</strong>. Review the installed, ready and available versions. Use <strong>Refresh catalogs</strong> if the choices are stale. This can also refresh APT or DNF metadata.</li>
+<li>Choose a version and <strong>Add version</strong>. Review dependencies and build requirements. Wait for the job to finish. Leave the distribution Python installed. Additional PHP versions can require a longer build.</li>
+<li>Create the matching platform or open <strong>Runtime → Platform version</strong>. Save the version. Reconnect SSH and check the CLI version. A new command default leaves existing explicit selections intact.</li></ol>
+<figure><a href="media/runtimes.png"><img loading="lazy" src="media/runtimes.png" alt="Manage available Go, Node.js, Python and PHP versions"></a><figcaption>Manage available Go, Node.js, Python and PHP versions · Sample data</figcaption></figure>
+<p>Before removing a version, check assignments, shell dependencies and defaults. Move affected sites first. Removing a managed entry may leave system packages installed.</p>
+<h2 id="node">Node.js example</h2>
+<p>Create a Node.js platform and save the following as <code>htdocs/server.js</code>. Check that port 3007 is free in <strong>Settings → Ports</strong>. Replace it in both places if needed.</p>
+<div class="snippet"><div>server.js</div><pre tabindex="0"><code>const http = require('node:http')
+http.createServer((req, res) =&gt; {
+  res.writeHead(200, {'Content-Type': 'text/plain'})
+  res.end('Ready')
+}).listen(3007, '127.0.0.1')</code></pre></div>
+<p>Under <strong>Runtime</strong>, choose the directory containing the script, the <code>server.js</code> entry point and port <code>3007</code>. Use direct execution for this example. Create the runtime configuration, start it if stopped and visit the domain. You should see <strong>Ready</strong>. PM2 is available for supported applications. Initial npm dependency installation disables lifecycle scripts.</p>
+<h2 id="python">Python with Gunicorn</h2>
+<p>In the application directory create <code>requirements.txt</code> containing <code>Flask</code> and <code>gunicorn</code> on separate lines. Pin reviewed versions for production. Create <code>app.py</code> alongside it.</p>
+<div class="snippet"><div>app.py</div><pre tabindex="0"><code>from flask import Flask
+app = Flask(__name__)
+
+@app.get('/')
+def home():
+    return 'Ready'</code></pre></div>
+<p>Select Gunicorn, set the WSGI callable to <code>app:app</code> and choose a free port. The first name identifies the module and the second the application object. A top-level requirements file or a managed WSGI server triggers a virtual environment. Direct Python scripts and uWSGI are also supported.</p>
+<h2 id="go">Go and other binaries</h2>
+<p>Build a Linux executable for the server CPU. For a pure Go project targeting a typical x86-64 VPS, run this in the project on your build machine.</p>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o api .</code></pre></div>
+<p>Upload <code>api</code> under <code>htdocs</code>. Give the site owner execute permission. Set the working directory, executable and matching app port. Choose Binary/Other for a prebuilt non-Go executable. Check shared library requirements before deploying dynamically linked apps.</p>
+<h2 id="service">Ports, variables and service controls</h2>
+<p>Prefer a loopback listener. Managed wildcard listeners require host protection and connectivity checks. Keep the port private and let Nginx serve HTTPS. A different process on the selected port is a conflict.</p>
+<p>Enter one <code>NAME=value</code> per line in <strong>Environment variables</strong>, using names your code actually reads. Existing values stay hidden. Review CPU, memory, restart policy and health settings. <strong>Apply and restart</strong> affects the running app. Autostart controls the next boot.</p>
+<p>Use <strong>View logs</strong> to investigate a stopped service. Restore a working startup command before editing settings that require a running instance. Reset applies process settings. Removing the linked service keeps the platform files and can leave Nginx serving 503. Port changes revoke affected forwarding grants.</p>
+<h2 id="php">PHP-FPM and uploads</h2>
+<p>Select an installed CLI and FPM pair. Check pool resource limits, PHP upload and POST limits and the Nginx request limit. The smallest applicable limit wins. Save each group, verify the public page and check the error log. Keep configuration files outside the public directory.</p>
+<div class="next"><a href="https://github.com/saiarlen/deployCP/blob/main/docs/runtimes.html">View source</a><a href="docker.html">Docker & Compose <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div></article>
+<nav class="toc" aria-label="On this page"><strong>On this page</strong><a href="#versions">Install and assign versions</a>
+<a href="#node">Node.js example</a>
+<a href="#python">Python with Gunicorn</a>
+<a href="#go">Go and other binaries</a>
+<a href="#service">Ports, variables and service controls</a>
+<a href="#php">PHP-FPM and uploads</a></nav></main>
+<footer><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a><span>© 2027 DeployCP contributors</span><a href="https://github.com/saiarlen/deployCP/blob/main/LICENSE">MIT license</a><a href="https://github.com/saiarlen/deployCP/releases">Releases</a><a href="https://github.com/saiarlen/deployCP/issues/new/choose">Report an issue</a><a href="https://github.com/sponsors/saiarlen">Sponsor</a></footer>
+<dialog aria-label="Search documentation"><form method="dialog"><input type="search" aria-label="Search guides" placeholder="Find a topic or command…" autocomplete="off"><button>Close</button></form><div id="results"></div></dialog>
+</body>
+</html>

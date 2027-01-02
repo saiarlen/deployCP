@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secure the panel and hosted apps | DeployCP</title>
+<meta name="description" content="Separate administrator access, per-site controls and network exposure. Each protects a different part of your server.">
+<link rel="canonical" href="https://saiarlen.github.io/deployCP/security.html">
+<meta property="og:title" content="Secure the panel and hosted apps | DeployCP">
+<meta property="og:description" content="Separate administrator access, per-site controls and network exposure. Each protects a different part of your server.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://saiarlen.github.io/deployCP/security.html">
+<meta property="og:image" content="https://saiarlen.github.io/deployCP/media/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="media/bolt.svg">
+<link rel="preload" href="media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Secure the panel and hosted apps | DeployCP", "name": "Secure the panel and hosted apps | DeployCP", "description": "Separate administrator access, per-site controls and network exposure. Each protects a different part of your server.", "url": "https://saiarlen.github.io/deployCP/security.html", "inLanguage": "en", "image": "https://saiarlen.github.io/deployCP/media/overview.png"}</script>
+<script defer src="search-index.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="bar" aria-label="Main"><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a>
+<a class="wide" href="install.html">Install</a><a class="wide" href="platforms.html">Guides</a><a class="wide" href="security.html">Security</a><a class="wide" href="community.html">Contribute</a>
+<button type="button" hidden class="search" aria-label="Search documentation"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#search"/></svg><span>Search docs</span><kbd>/</kbd></button>
+<a class="gh" aria-label="GitHub repository" href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#github"/></svg><span>GitHub</span></a>
+<a href="https://github.com/sponsors/saiarlen" class="sponsor"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a>
+<details class="mobile"><summary aria-label="All guides"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#menu"/></svg></summary><div><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</div></details>
+</nav></header>
+<main class="guide" id="main">
+<nav class="rail" aria-label="Documentation"><strong>Documentation</strong><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</nav>
+<article><div class="crumb"><a href="index.html">DeployCP</a> / v1.4.4</div>
+<h1>Secure the panel and hosted apps</h1><p class="lead">Separate administrator access, per-site controls and network exposure. Each protects a different part of your server.</p>
+<details class="jump"><summary>On this page</summary><a href="#boundaries">How the host is divided</a>
+<a href="#identity">Protect administrator sign-in</a>
+<a href="#firewall">Choose the right access control</a>
+<a href="#site">Restrict an individual site</a>
+<a href="#ssh">SSH, forwarding and FTPS</a>
+<a href="#checklist">Before accepting traffic</a></details>
+
+<h2 id="boundaries">How the host is divided</h2>
+<p>Managed Linux installations separate the non-root HTTP ingress, panel controller and privileged host worker. The controller checks sessions, roles and site permissions. A local socket starts a worker for specific operations with peer, target and ownership checks. Protect the controller as a high-value account.</p>
+<p>Each managed site has a Linux identity. PHP uses site pools, native runtimes use systemd and Docker projects share a rootless engine. These boundaries reduce accidental cross-site access. Use separate hosts for mutually untrusted customers. Review dependencies and application authorization independently.</p>
+<p>Read the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/separated-panel.md#process-boundaries">process and filesystem boundaries</a> and the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/production-readiness.md">test evidence and open checks</a> before a production rollout.</p>
+<h2 id="identity">Protect administrator sign-in</h2>
+<ol><li>Use the panel over verified HTTPS or a local SSH tunnel. Restrict administrator access to known addresses where possible. Keep a tested recovery route.</li>
+<li>In <strong>Profile → Security</strong>, enter the current password, scan the authenticator QR code or enter its key, then verify a six-digit code. Save the eight single-use recovery codes in secure offline storage.</li>
+<li>Test a new sign-in. Under <strong>Settings → Security</strong>, set the two-factor policy for administrators or everyone. Review sessions and Activity after changes.</li>
+<li>Set database tools per engine. Keep administrator-only access unless a user needs an assigned database. Prefer manual login and enable identity reconfirmation for sensitive operations. This does not revoke native SQL privileges.</li></ol>
+<h2 id="firewall">Choose the right access control</h2>
+<table><thead><tr><th>Goal</th><th>Where to change it</th></tr></thead><tbody>
+<tr><td>Limit the panel</td><td>Settings → Security and General → Panel access by IP. Review the domain route as well.</td></tr>
+<tr><td>Restrict just one website</td><td>Platform → Security → IP Access Control. Nginx applies the rule to the site and aliases.</td></tr>
+<tr><td>Protect all host ports</td><td>Provider firewall and Settings → Firewall. Blocking 80 or 443 here affects every site using them.</td></tr>
+<tr><td>Private container service</td><td>Docker → Networking. Use a localhost relay and a narrow SSH grant.</td></tr></tbody></table>
+<p>Check the provider console, current SSH port and a second key-based login before editing a firewall. Add the narrow required allow rule and test connectivity before removing anything. Review protocol, direction and source. Edit or remove eligible managed rules only. Adopt supported external rules before editing. Change Docker-owned rules in their owning project.</p>
+<p><strong>Sync SSH ports</strong> updates the managed Fail2ban jail. It does not change OpenSSH or the provider firewall. Verify a custom jail separately. If UFW is unavailable, inspect the host’s actual firewall backend.</p>
+<h2 id="site">Restrict an individual site</h2>
+<p>Choose Public, Block selected IPs or Allow only selected IPs. Enter one address or network per line. For a private staging site add your actual browser address, developer VPN and monitoring sources. Verify the client IP seen through any proxy before saving. Test allowed and excluded clients.</p>
+<p>Basic authentication and bot rules remain separate. Maintenance Access applies during maintenance only. Review aliases and disable conflicting Varnish caching first. Site rules cannot restrict SSH, a direct application listener or a database relay.</p>
+<h2 id="ssh">SSH, forwarding and FTPS</h2>
+<p>Open <strong>SSH &amp; FTP</strong>. Check whether the primary site owner has SSH enabled. Use the displayed command and actual port. Create a separate additional login for each trusted collaborator. Their ability to change executable app files is powerful. Revoke access when the assignment ends.</p>
+<p>Forwarding starts disabled. An administrator can allow selected local TCP destinations for one login. Reconnect to apply changes. Recheck grants after password resets, service removal and port changes. Follow the <a href="docker.html#relay">database tunnel example</a>.</p>
+<p>For file transfer, create an FTP user scoped to an existing subfolder or the whole site folder. Use explicit FTPS on TCP 21, verify the certificate and configure the server’s passive range in the provider firewall. Remove unused logins.</p>
+<h2 id="checklist">Before accepting traffic</h2>
+<ul><li>Verify DNS, certificate renewal, SSH continuity and inaccessible private ports from another network.</li><li>Use separate database credentials, store secrets outside the document root and redact logs. Review access after every team change.</li><li>Set resource limits, monitor disk usage and rehearse a restore off the source host.</li><li>Keep Linux packages, runtime versions, containers and application dependencies patched independently of panel updates.</li></ul>
+<p>See the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/panel-security.md">security runbook</a> for trusted proxy, login key and database tool details. Follow <a href="https://github.com/saiarlen/deployCP/blob/main/SECURITY.md">private reporting guidance</a> for suspected vulnerabilities.</p>
+<div class="next"><a href="https://github.com/saiarlen/deployCP/blob/main/docs/security.html">View source</a><a href="recovery.html">Backups & updates <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div></article>
+<nav class="toc" aria-label="On this page"><strong>On this page</strong><a href="#boundaries">How the host is divided</a>
+<a href="#identity">Protect administrator sign-in</a>
+<a href="#firewall">Choose the right access control</a>
+<a href="#site">Restrict an individual site</a>
+<a href="#ssh">SSH, forwarding and FTPS</a>
+<a href="#checklist">Before accepting traffic</a></nav></main>
+<footer><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a><span>© 2027 DeployCP contributors</span><a href="https://github.com/saiarlen/deployCP/blob/main/LICENSE">MIT license</a><a href="https://github.com/saiarlen/deployCP/releases">Releases</a><a href="https://github.com/saiarlen/deployCP/issues/new/choose">Report an issue</a><a href="https://github.com/sponsors/saiarlen">Sponsor</a></footer>
+<dialog aria-label="Search documentation"><form method="dialog"><input type="search" aria-label="Search guides" placeholder="Find a topic or command…" autocomplete="off"><button>Close</button></form><div id="results"></div></dialog>
+</body>
+</html>

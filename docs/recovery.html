@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Back up, restore and upgrade | DeployCP</title>
+<meta name="description" content="Choose the correct backup before a release, migration or permanent deletion. Rehearse recovery on a separate machine.">
+<link rel="canonical" href="https://saiarlen.github.io/deployCP/recovery.html">
+<meta property="og:title" content="Back up, restore and upgrade | DeployCP">
+<meta property="og:description" content="Choose the correct backup before a release, migration or permanent deletion. Rehearse recovery on a separate machine.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://saiarlen.github.io/deployCP/recovery.html">
+<meta property="og:image" content="https://saiarlen.github.io/deployCP/media/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="media/bolt.svg">
+<link rel="preload" href="media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Back up, restore and upgrade | DeployCP", "name": "Back up, restore and upgrade | DeployCP", "description": "Choose the correct backup before a release, migration or permanent deletion. Rehearse recovery on a separate machine.", "url": "https://saiarlen.github.io/deployCP/recovery.html", "inLanguage": "en", "image": "https://saiarlen.github.io/deployCP/media/overview.png"}</script>
+<script defer src="search-index.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="bar" aria-label="Main"><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a>
+<a class="wide" href="install.html">Install</a><a class="wide" href="platforms.html">Guides</a><a class="wide" href="security.html">Security</a><a class="wide" href="community.html">Contribute</a>
+<button type="button" hidden class="search" aria-label="Search documentation"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#search"/></svg><span>Search docs</span><kbd>/</kbd></button>
+<a class="gh" aria-label="GitHub repository" href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#github"/></svg><span>GitHub</span></a>
+<a href="https://github.com/sponsors/saiarlen" class="sponsor"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a>
+<details class="mobile"><summary aria-label="All guides"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#menu"/></svg></summary><div><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</div></details>
+</nav></header>
+<main class="guide" id="main">
+<nav class="rail" aria-label="Documentation"><strong>Documentation</strong><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</nav>
+<article><div class="crumb"><a href="index.html">DeployCP</a> / v1.4.4</div>
+<h1>Back up, restore and upgrade</h1><p class="lead">Choose the correct backup before a release, migration or permanent deletion. Rehearse recovery on a separate machine.</p>
+<details class="jump"><summary>On this page</summary><a href="#scope">Choose what to protect</a>
+<a href="#site">Restore a platform</a>
+<a href="#server">Protect the entire server</a>
+<a href="#updates">Install a signed update</a>
+<a href="#rollback">If an update stops</a></details>
+
+<h2 id="scope">Choose what to protect</h2>
+<table><thead><tr><th>Operation</th><th>Scope and limitations</th></tr></thead><tbody>
+<tr><td>Operations → Backups</td><td>Site files and eligible attached data. Check the actual archive and restore scopes. Private deploy keys need separate handling.</td></tr>
+<tr><td>Docker → Recovery</td><td>Approved source, release configuration, pinned images and named volumes. Excludes external services and writable container layers.</td></tr>
+<tr><td>Scheduled server backup</td><td>Panel environment, database and configured host resources. Check site content and database flags before assuming an app is covered.</td></tr>
+<tr><td>Updater snapshot</td><td>Matching panel release and managed update state. Application data changes and OS package changes need separate recovery.</td></tr></tbody></table>
+<h2 id="site">Restore a platform</h2>
+<ol><li>Open <strong>Operations → Backups</strong>. Create a backup and wait for completion. Record its time, platform identity and included data. Keep a copy outside the VPS.</li>
+<li>Pause writes and background jobs. Refresh the list, select the correct backup and choose <strong>Restore</strong>. Files only replaces the document root. Data only or Files and data appears for eligible archives. Read the required acknowledgements.</li>
+<li>Check Recent jobs before retrying. Test files, database content, runtime health and HTTPS. Verify scheduled jobs before resuming traffic. For containers follow <a href="docker.html#recovery">volume recovery</a>.</li></ol>
+<h2 id="server">Protect the entire server</h2>
+<p>Inspect <code>/etc/cron.d/deploycp-backup</code> and the protected environment. Confirm BACKUP_TARGET_DIR, BACKUP_INCLUDE_DATABASES and BACKUP_INCLUDE_SITE_CONTENT. Verify external and shared databases independently. Full Docker exports can stop writers. Schedule a maintenance window and check capacity.</p>
+<div class="snippet"><div>Administrator · planned backup</div><pre tabindex="0"><code>sudo /opt/deploycp/scripts/linux/backup.sh</code></pre></div>
+<p>The local archive can contain plaintext secrets. Protect it and keep a separate encrypted copy outside the host. Follow the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/upgrade-recovery.md#encrypted-server-backups">restic setup</a> for repository configuration and retention. Store the recovery credentials separately.</p>
+<p>On a disposable Linux recovery host, from a verified release directory, check the recovered archive before extraction. Replace the sample path.</p>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>sudo bash scripts/linux/check-backup.sh /private/recovered/deploycp.tar.gz</code></pre></div>
+<p>Inventory check success is only the first step. Recreate verified accounts and services, restore the matching environment and panel database, recover site files, data and Docker projects and test traffic in isolation. Follow the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/upgrade-recovery.md#moving-to-a-different-linux-host">replacement host sequence</a> before moving DNS.</p>
+<h2 id="updates">Install a signed update</h2>
+<p>For managed v1.2 and newer, back up first, check available disk space and keep SSH open. In <strong>Updates</strong> choose <strong>Check for updates</strong>, review the release notes and version, then confirm <strong>Install update</strong>. Schedule for a brief disconnect and possible service restarts.</p>
+<p>For a deliberate command-line upgrade from an older compatible version to v1.4.4, use the installed trusted updater. Never use this to downgrade a newer panel.</p>
+<div class="snippet"><div>Alternative to the panel</div><pre tabindex="0"><code>sudo DEPLOYCP_VERSION=v1.4.4 bash /opt/deploycp/scripts/linux/install-remote.sh --update</code></pre></div>
+<p>Wait for reconnection. Review Installation log, confirm the version, run <code>sudo deploycp verify-host</code> and test a second SSH login. Verify each website and the active Docker release. The upgrade leaves Docker installation and existing IP access choices unchanged.</p>
+<h2 id="rollback">If an update stops</h2>
+<p>Check the version, logs and matching recovery journal before retrying. A pending operation may recover first and exit. Do not remove locks, trust files or journals. Use the same verified release for recovery. A mismatched older binary and migrated SQLite database can prevent startup.</p>
+<p>Follow the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/upgrade-recovery.md#updating">interrupted update runbook</a>. For a signing key change or a repository move, use the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/upgrade-recovery.md#key-rotation-and-repository-migration">offline recovery policy</a>. Never bypass signature verification.</p>
+<div class="next"><a href="https://github.com/saiarlen/deployCP/blob/main/docs/recovery.html">View source</a><a href="troubleshooting.html">Troubleshooting <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div></article>
+<nav class="toc" aria-label="On this page"><strong>On this page</strong><a href="#scope">Choose what to protect</a>
+<a href="#site">Restore a platform</a>
+<a href="#server">Protect the entire server</a>
+<a href="#updates">Install a signed update</a>
+<a href="#rollback">If an update stops</a></nav></main>
+<footer><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a><span>© 2027 DeployCP contributors</span><a href="https://github.com/saiarlen/deployCP/blob/main/LICENSE">MIT license</a><a href="https://github.com/saiarlen/deployCP/releases">Releases</a><a href="https://github.com/saiarlen/deployCP/issues/new/choose">Report an issue</a><a href="https://github.com/sponsors/saiarlen">Sponsor</a></footer>
+<dialog aria-label="Search documentation"><form method="dialog"><input type="search" aria-label="Search guides" placeholder="Find a topic or command…" autocomplete="off"><button>Close</button></form><div id="results"></div></dialog>
+</body>
+</html>

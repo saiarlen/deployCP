@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploy Docker Compose on a VPS | DeployCP</title>
+<meta name="description" content="Run a Dockerfile, a public image or a Compose project. Review exactly which files and services will change before deploying.">
+<link rel="canonical" href="https://saiarlen.github.io/deployCP/docker.html">
+<meta property="og:title" content="Deploy Docker Compose on a VPS | DeployCP">
+<meta property="og:description" content="Run a Dockerfile, a public image or a Compose project. Review exactly which files and services will change before deploying.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://saiarlen.github.io/deployCP/docker.html">
+<meta property="og:image" content="https://saiarlen.github.io/deployCP/media/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="media/bolt.svg">
+<link rel="preload" href="media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Deploy Docker Compose on a VPS | DeployCP", "name": "Deploy Docker Compose on a VPS | DeployCP", "description": "Run a Dockerfile, a public image or a Compose project. Review exactly which files and services will change before deploying.", "url": "https://saiarlen.github.io/deployCP/docker.html", "inLanguage": "en", "image": "https://saiarlen.github.io/deployCP/media/overview.png"}</script>
+<script defer src="search-index.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="bar" aria-label="Main"><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a>
+<a class="wide" href="install.html">Install</a><a class="wide" href="platforms.html">Guides</a><a class="wide" href="security.html">Security</a><a class="wide" href="community.html">Contribute</a>
+<button type="button" hidden class="search" aria-label="Search documentation"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#search"/></svg><span>Search docs</span><kbd>/</kbd></button>
+<a class="gh" aria-label="GitHub repository" href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#github"/></svg><span>GitHub</span></a>
+<a href="https://github.com/sponsors/saiarlen" class="sponsor"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a>
+<details class="mobile"><summary aria-label="All guides"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#menu"/></svg></summary><div><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</div></details>
+</nav></header>
+<main class="guide" id="main">
+<nav class="rail" aria-label="Documentation"><strong>Documentation</strong><a href="install.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</nav>
+<article><div class="crumb"><a href="index.html">DeployCP</a> / v1.4.4</div>
+<h1>Deploy Docker Compose on a VPS</h1><p class="lead">Run a Dockerfile, a public image or a Compose project. Review exactly which files and services will change before deploying.</p>
+<details class="jump"><summary>On this page</summary><a href="#engine">Enable the engine</a>
+<a href="#first">Run a small Compose project</a>
+<a href="#source">Choose the correct source</a>
+<a href="#database">Connect Python to PostgreSQL</a>
+<a href="#containers">Monitor containers and databases</a>
+<a href="#relay">Reach a private database over SSH</a>
+<a href="#logs">Inspect deployment and service logs</a>
+<a href="#recovery">Protect volumes and roll back</a></details>
+
+<h2 id="engine">Enable the engine</h2>
+<p>Fresh Full installations request rootless Docker automatically. On an existing panel or Minimal or Standard installation, open <strong>Settings → Services → Docker hosting</strong>. Check the installation, choose <strong>Install Docker</strong> and type <code>INSTALL</code> when prompted. Verify Engine, Compose and Buildx versions.</p>
+<p>The engine uses a dedicated account. Keep its socket private. Projects share the engine and build cache. Use trusted workloads only. If the host has conflicting packages, inspect them before making changes. An upgrade leaves Docker unchanged.</p>
+<h2 id="first">Run a small Compose project</h2>
+<ol><li>Choose <strong>Docker → New Docker app</strong>. Create the domain and site account. Point DNS to your VPS.</li>
+<li>Open <strong>File Manager</strong>. Create <code>htdocs/apps/shop/compose.yaml</code> with this example from the supported Compose subset.</li></ol>
+<div class="snippet"><div>compose.yaml</div><pre tabindex="0"><code>services:
+  web:
+    image: nginx:alpine
+    expose: ["80"]
+  cache:
+    image: redis:7-alpine
+    volumes: ["cachedb:/data"]
+volumes:
+  cachedb: {}</code></pre></div>
+<ol start="3"><li>In <strong>Docker → Deployment → Source and configuration</strong>, select <code>htdocs/apps/shop</code>. Use Auto-detect or pick the exact Compose file. Set HTTP service to <code>web</code>, container port to <code>80</code> and health path to <code>/</code>.</li>
+<li>Choose <strong>Deploy latest changes</strong>. Check the folder, file differences, services, volumes and HTTP target. Choose <strong>Confirm deployment</strong> and wait for routing. Check the domain for the default Nginx page. Redis stays private. This example demonstrates two services without connecting Nginx to Redis.</li></ol>
+<figure><a href="media/review.png"><img loading="lazy" src="media/review.png" alt="Review a pending Docker deployment before confirming"></a><figcaption>Review a pending Docker deployment before confirming · Sample data</figcaption></figure>
+<h2 id="source">Choose the correct source</h2>
+<ul><li><strong>Compose</strong> accepts compose.yaml, compose.yml and the docker-compose equivalents. Choose explicitly when multiple files match. Use named volumes and local build directories. Omit top-level name, host port mappings, privileged access and host binds.</li>
+<li><strong>Dockerfile</strong> uses the selected build context. Set the internal HTTP port or use a single literal EXPOSE. Bind the app to its container interface, typically <code>0.0.0.0</code>.</li>
+<li><strong>Registry image</strong> takes a public image and port. Pin a reviewed digest where reproducibility matters. Configure storage for persistent writes.</li></ul>
+<p>The scan looks up to 12 levels deep. Use manual relative input for a missed directory. Snapshots exclude Git metadata, .env files and SSH material. Remove symlinks and special files. Plan for the 1 GiB source limit, fewer than 50,000 entries, 24 services and 32 named volumes.</p>
+<aside class="note"><strong>Changed a file?</strong> Save or sync it first. Deploy latest changes captures files on the server. A rebuild uses the saved source. Redeploy uses the pinned release. Neither pulls a changed Git branch. Check .dockerignore, COPY instructions and the project directory if old code is still running.</aside>
+<h2 id="database">Connect Python to PostgreSQL</h2>
+<p>Place this next to a Dockerfile that runs your Python app on port 8000. Choose <code>web</code> and <code>8000</code>. Configure the app to read the DB variables and retry until the database is ready. The connection hostname is <code>db</code> on the private project network.</p>
+<div class="snippet"><div>compose.yaml</div><pre tabindex="0"><code>services:
+  web:
+    build: .
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: shop
+      DB_USER: shop
+      DB_PASSWORD: "${DB_PASSWORD}"
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: "${DB_PASSWORD}"
+    volumes: ["shopdata:/var/lib/postgresql/data"]
+volumes:
+  shopdata: {}</code></pre></div>
+<p>Under <strong>Environment and storage → Shared Compose variables</strong>, set DB_PASSWORD to a unique secret. Use a dedicated application login in production. Changing the variable after initialization does not rotate the password inside an existing volume. Rotate it in the database too.</p>
+<p>Use a service override such as <code>web.LOG_LEVEL=info</code>. Review saved names before selecting replacement or clearing a list. Check persistent paths, optional services, migration jobs and per-service CPU, memory and process limits. Build and disk usage require separate monitoring.</p>
+<h2 id="containers">Monitor containers and databases</h2>
+<figure><a href="media/docker.png"><img loading="lazy" src="media/docker.png" alt="Inspect Docker service state, memory and container actions"></a><figcaption>Inspect Docker service state, memory and container actions · Sample data</figcaption></figure>
+<p>Check <strong>Docker → Applications</strong> for project health, then open <strong>Containers</strong> for CPU, RAM, network and restarts. Use the service actions or Start all and Stop all. Stopping the HTTP target interrupts traffic. Running alone can mean health checks are incomplete. Inspect failed required services before retrying.</p>
+<p>Choose <strong>Manage database</strong> on supported official PostgreSQL, MySQL and MariaDB containers. Sign in with database credentials, inspect tables, run <code>SELECT 1</code> and export SQL before changes. Imports can partially apply. Use <strong>Redis diagnostics</strong> for supported Redis images. Access follows the panel’s database policy.</p>
+<h2 id="relay">Reach a private database over SSH</h2>
+<ol><li>For a MySQL project, open <strong>Docker → Networking → TCP relays</strong>. Select the running db service and container port 3306. Choose an unused server port such as 13306 and <strong>Localhost only</strong>.</li>
+<li>Under <strong>SSH &amp; FTP</strong>, edit the site login’s TCP forwarding permissions. Allow local forwarding only to the selected relay. Reconnect and use Copy tunnel. Keep the relay port closed externally.</li>
+<li>On your computer, substitute the correct SSH port, account and server. Leave this terminal open.</li></ol>
+<div class="snippet"><div>Client terminal 1</div><pre tabindex="0"><code>ssh -p 7722 -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:13307:127.0.0.1:13306 siteuser@server.example</code></pre></div>
+<div class="snippet"><div>Client terminal 2</div><pre tabindex="0"><code>mysql --protocol=TCP -h 127.0.0.1 -P 13307 -u appuser -p</code></pre></div>
+<p>For direct access from a fixed server, <strong>Allowed IPv4 clients</strong> requires a restricted source list. Match it in the provider firewall and configure database TLS. Test both allowed and denied clients. Disabling a relay reserves the port. Removing it releases the reservation. See the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/docker-hosting.md#docker-tcp-relays">relay lifecycle</a>.</p>
+<h2 id="logs">Inspect deployment and service logs</h2>
+<p>Choose Docker → Logs, select the service or all services and set the period. Use <strong>Download range</strong> for retained lines outside the preview. Reconnect a restricted site user for these read-only examples. Substitute the actual service name.</p>
+<div class="snippet"><div>Site SSH</div><pre tabindex="0"><code>deploycp status
+deploycp logs --service web --since 24h --tail 500
+deploycp logs --service web --follow</code></pre></div>
+<p>Follow polls every three seconds and can skip lines during bursts. Log rotation limits how far back you can go. Treat exports as sensitive even with masking.</p>
+<h2 id="recovery">Protect volumes and roll back</h2>
+<p>Use <strong>Docker → Recovery</strong> for source, release configuration, pinned images and named volumes. Plan downtime for a cold backup. Pause external writes and dump critical databases separately. Writable container layers and external databases are excluded.</p>
+<p>Rollback restores a previous release without reversing data changes. Restore replaces selected volume data. Verify migrations and health before reopening traffic. Purging project data destroys local backups and volumes. Read the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/docker-hosting.md#back-up-and-recover">full recovery procedure</a> before a restore.</p>
+<div class="next"><a href="https://github.com/saiarlen/deployCP/blob/main/docs/docker.html">View source</a><a href="operations.html">Platform tools <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div></article>
+<nav class="toc" aria-label="On this page"><strong>On this page</strong><a href="#engine">Enable the engine</a>
+<a href="#first">Run a small Compose project</a>
+<a href="#source">Choose the correct source</a>
+<a href="#database">Connect Python to PostgreSQL</a>
+<a href="#containers">Monitor containers and databases</a>
+<a href="#relay">Reach a private database over SSH</a>
+<a href="#logs">Inspect deployment and service logs</a>
+<a href="#recovery">Protect volumes and roll back</a></nav></main>
+<footer><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a><span>© 2027 DeployCP contributors</span><a href="https://github.com/saiarlen/deployCP/blob/main/LICENSE">MIT license</a><a href="https://github.com/saiarlen/deployCP/releases">Releases</a><a href="https://github.com/saiarlen/deployCP/issues/new/choose">Report an issue</a><a href="https://github.com/sponsors/saiarlen">Sponsor</a></footer>
+<dialog aria-label="Search documentation"><form method="dialog"><input type="search" aria-label="Search guides" placeholder="Find a topic or command…" autocomplete="off"><button>Close</button></form><div id="results"></div></dialog>
+</body>
+</html>

@@ -1,0 +1,17 @@
+name: Documentation feedback
+description: Improve a guide or contribute a deployment recipe
+labels: [documentation]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Guide URL or topic
+    validations:
+      required: true
+  - type: textarea
+    id: feedback
+    attributes:
+      label: What was missing, confusing or incorrect?
+      description: Suggest a correction or a tested example. Replace private hostnames and credentials.
+    validations:
+      required: true

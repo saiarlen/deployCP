@@ -32,7 +32,9 @@ for file in .env.example scripts/linux/install.sh scripts/linux/install-remote.s
             scripts/linux/check-backup.sh frontend/assets/vendor/packages.json frontend/templates/platform_deploy.jet.html \
             frontend/assets/vendor/{utilities.css,auth.js,auth.css,auth-icons.js,panel.js,lucide.min.js,panel.css,Dashboard-*.js,Platforms-*.js,Management-*.js,DockerWorkspace-*.js,DockerDatabase-*.js,versions-*.js,charts-*.js,client-*.js,workspace-*.js,Settings-*.js,PanelSelect*.js,TooltipContent*.js,dockerHistory-*.js,reka-ui.license.txt,reka-ui.notice.txt,inter-*.woff2,inter.license.txt} \
             frontend/assets/vendor/vs/{loader.js,editor/editor.main.js,editor/editor.main.css,base/worker/workerMain.js} \
-            readme.md docs/{index,install,operations,troubleshooting}.html docs/{app.js,styles.css} \
+            readme.md LICENSE CONTRIBUTING.md SECURITY.md docs/{index,install,platforms,runtimes,docker,operations,panel,security,recovery,troubleshooting,community}.html \
+            docs/{app.js,search-index.js,styles.css,operator-reference.md} docs/media/{dashboard,docker,overview,platforms,review,runtimes}.png \
+            docs/media/{bolt.svg,icons.svg,network.svg,inter.woff2,Inter-LICENSE.txt,Lucide-LICENSE.txt} \
             docs/{panel-ui,panel-security,separated-panel,upgrade-recovery,docker-hosting}.md frontend/assets/{platform,logs,files,docker,docker-database}.js frontend/templates/platform_docker.jet.html frontend/templates/docker_database.jet.html \
             assets/adminer/adminer.php frontend/templates/platforms_show.jet.html frontend/templates/platform_nav.jet.html \
             frontend/templates/platform_{backups,cron,operations}.jet.html frontend/assets/css/app.css sbom.cdx.json; do

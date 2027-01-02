@@ -1,0 +1,22 @@
+# DeployCP
+
+> Open-source Linux hosting control panel for trusted applications on a VPS. Documentation for v1.4.4. Verify a current release and backups before running privileged commands.
+
+## Guides
+
+- [Install DeployCP on your own VPS](https://saiarlen.github.io/deployCP/install.html): Start with a fresh Linux server. Copy one command, create your administrator account and verify the panel before adding a site.
+- [Publish a website on your VPS](https://saiarlen.github.io/deployCP/platforms.html): Connect a domain, create a platform and serve a small site. Then add WordPress, an application runtime or Docker as needed.
+- [Run PHP, Node.js, Python and Go](https://saiarlen.github.io/deployCP/runtimes.html): Choose a runtime per site, deploy a working example and check the Nginx route to your systemd service.
+- [Deploy Docker Compose on a VPS](https://saiarlen.github.io/deployCP/docker.html): Run a Dockerfile, a public image or a Compose project. Review exactly which files and services will change before deploying.
+- [Manage files, databases and jobs](https://saiarlen.github.io/deployCP/operations.html): Use the tabs under a platform name to maintain a site, deploy changes and find what happened after a failed request.
+- [Manage your server and team](https://saiarlen.github.io/deployCP/panel.html): Read server health, control shared services, customize the panel and give teammates access to the sites they manage.
+- [Secure the panel and hosted apps](https://saiarlen.github.io/deployCP/security.html): Separate administrator access, per-site controls and network exposure. Each protects a different part of your server.
+- [Back up, restore and upgrade](https://saiarlen.github.io/deployCP/recovery.html): Choose the correct backup before a release, migration or permanent deletion. Rehearse recovery on a separate machine.
+- [Troubleshoot DeployCP](https://saiarlen.github.io/deployCP/troubleshooting.html): Start with read-only checks. Identify whether the failure is in the panel, web server, app, database or provider network before making changes.
+- [Help build DeployCP](https://saiarlen.github.io/deployCP/community.html): A good first contribution can be a clearer setup step, a tested deployment recipe or a regression test for a bug you can reproduce.
+
+## Project
+
+- [Code](https://github.com/saiarlen/deployCP)
+- [Releases](https://github.com/saiarlen/deployCP/releases)
+- [Security reporting](https://github.com/saiarlen/deployCP/blob/main/SECURITY.md)

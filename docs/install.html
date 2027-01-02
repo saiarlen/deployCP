@@ -1,186 +1,140 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DeployCP v1.4 Install</title>
-  <meta name="description" content="Fresh v1.4 install, version-pinned install, update, and uninstall for DeployCP on Linux.">
-  <link rel="stylesheet" href="styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install DeployCP on your own VPS | DeployCP</title>
+<meta name="description" content="Start with a fresh Linux server. Copy one command, create your administrator account and verify the panel before adding a site.">
+<link rel="canonical" href="https://saiarlen.github.io/deployCP/install.html">
+<meta property="og:title" content="Install DeployCP on your own VPS | DeployCP">
+<meta property="og:description" content="Start with a fresh Linux server. Copy one command, create your administrator account and verify the panel before adding a site.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://saiarlen.github.io/deployCP/install.html">
+<meta property="og:image" content="https://saiarlen.github.io/deployCP/media/overview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="media/bolt.svg">
+<link rel="preload" href="media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Install DeployCP on your own VPS | DeployCP", "name": "Install DeployCP on your own VPS | DeployCP", "description": "Start with a fresh Linux server. Copy one command, create your administrator account and verify the panel before adding a site.", "url": "https://saiarlen.github.io/deployCP/install.html", "inLanguage": "en", "image": "https://saiarlen.github.io/deployCP/media/overview.png"}</script>
+<script defer src="search-index.js"></script>
+<script defer src="app.js"></script>
 </head>
-<body data-page="install">
-  <div class="site-bg"></div>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="bar" aria-label="Main"><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a>
+<a class="wide" href="install.html">Install</a><a class="wide" href="platforms.html">Guides</a><a class="wide" href="security.html">Security</a><a class="wide" href="community.html">Contribute</a>
+<button type="button" hidden class="search" aria-label="Search documentation"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#search"/></svg><span>Search docs</span><kbd>/</kbd></button>
+<a class="gh" aria-label="GitHub repository" href="https://github.com/saiarlen/deployCP"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#github"/></svg><span>GitHub</span></a>
+<a href="https://github.com/sponsors/saiarlen" class="sponsor"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#heart"/></svg>Sponsor</a>
+<details class="mobile"><summary aria-label="All guides"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#menu"/></svg></summary><div><a href="install.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</div></details>
+</nav></header>
+<main class="guide" id="main">
+<nav class="rail" aria-label="Documentation"><strong>Documentation</strong><a href="install.html" aria-current="page"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#terminal"/></svg>Install on a VPS</a>
+<a href="platforms.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#globe"/></svg>Your first website</a>
+<a href="runtimes.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#server"/></svg>Native runtimes</a>
+<a href="docker.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#box"/></svg>Docker & Compose</a>
+<a href="operations.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#files"/></svg>Platform tools</a>
+<a href="panel.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#layout-dashboard"/></svg>Dashboard & settings</a>
+<a href="security.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#shield-check"/></svg>Security & access</a>
+<a href="recovery.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#hard-drive"/></svg>Backups & updates</a>
+<a href="troubleshooting.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#wrench"/></svg>Troubleshooting</a>
+<a href="community.html"><svg class="ico" aria-hidden="true"><use href="media/icons.svg#users"/></svg>Contribute</a>
+</nav>
+<article><div class="crumb"><a href="index.html">DeployCP</a> / v1.4.4</div>
+<h1>Install DeployCP on your own VPS</h1><p class="lead">Start with a fresh Linux server. Copy one command, create your administrator account and verify the panel before adding a site.</p>
+<details class="jump"><summary>On this page</summary><a href="#latest-install">Choose a server</a>
+<a href="#network">Set the provider firewall</a>
+<a href="#connect">Connect from your computer</a>
+<a href="#pinned-install">Copy the install command</a>
+<a href="#what-happens">Watch the installation</a>
+<a href="#post-install">Create the first administrator</a>
+<a href="#verify">Check the installation</a>
+<a href="#update-flow">Already running DeployCP?</a></details>
 
-  <nav class="topnav">
-    <a class="nav-brand" href="index.html">
-      <span class="mark">D</span>
-      <span>DeployCP</span>
-    </a>
-    <button class="mobile-menu-btn" type="button" aria-label="Toggle navigation" aria-expanded="false">Menu</button>
-    <div class="nav-links">
-      <a href="index.html">Overview</a>
-      <a class="active" href="install.html">Install</a>
-      <a href="operations.html">Operations</a>
-      <a href="troubleshooting.html">Troubleshooting</a>
-    </div>
-  </nav>
-
-  <div class="page-shell">
-    <div class="page">
-      <main class="content">
-        <header class="hero hero-compact">
-          <div class="hero-copy">
-            <div class="eyebrow">Install Guide</div>
-            <h1>Install DeployCP v1.4 on a fresh server.</h1>
-            <p class="hero-lead">Start on a fresh systemd host. The official installer includes the public key, verifies the release and saves the key for future updates. Use a disposable guest for development builds.</p>
-          </div>
-          <div class="hero-side">
-            <div class="command-spotlight">
-              <div class="terminal-head">
-                <div class="dots"><span></span><span></span><span></span></div>
-                <span class="title">Verify the host after installation</span>
-              </div>
-              <pre><code>sudo deploycp verify-host</code></pre>
-            </div>
-          </div>
-        </header>
-
-        <section class="section anchor-section" id="latest-install">
-          <div class="section-head">
-            <div class="section-label">Fresh Install</div>
-            <h2>Prepare a fresh host.</h2>
-          </div>
-          <p>The v1.4 installer requires a new installation. Keep an existing v1.1 server separate. The installer needs Bash, curl, tar and OpenSSL. Obtain it from a trusted source. Anyone who can change this initial script could also change its embedded key.</p>
-          <div class="callout ok">
-            <strong>Choose an installation profile.</strong>
-            <p>Minimal includes the panel, Nginx and TLS tools. Standard adds PHP and MariaDB and is the default. Fresh Full installs also include PostgreSQL, Redis, ProFTPD, Varnish and rootless Docker. Select Docker in Custom or add it later in Settings → Services. Upgrades leave Docker unchanged.</p>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="pinned-install">
-          <div class="section-head">
-            <div class="section-label">Pinned Version</div>
-            <h2>Install a specific tagged release.</h2>
-          </div>
-          <div class="code-block"><pre><code>tag=v1.4.4
-curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/saiarlen/deployCP/releases/download/$tag/deploycp-install.sh" -o deploycp-install.sh &amp;&amp;
-sudo DEPLOYCP_VERSION="$tag" bash deploycp-install.sh --profile minimal</code></pre></div>
-          <p>Use a new private directory and a published v1.4 tag that includes <code>deploycp-install.sh</code>. Omit <code>--profile minimal</code> for Standard. The installer saves the verified public key at <code>/etc/deploycp/release-public.pem</code> and preserves an existing trusted key.</p>
-          <p>If v1.4.4 reports a paused installation, fix the reported cause and run <code>sudo bash deploycp-install.sh --resume</code> from the same private directory. Keep the original installer, setup token and configuration.</p>
-        </section>
-
-        <section class="section anchor-section" id="update-flow">
-          <div class="section-head">
-            <div class="section-label">Update</div>
-            <h2>Update a v1.2 installation.</h2>
-          </div>
-          <div class="code-block"><pre><code>sudo DEPLOYCP_VERSION=v1.4.4 bash /opt/deploycp/scripts/linux/install-remote.sh --update</code></pre></div>
-          <p>Choose a newer signed v1.4 tag and test a separate backup first. Updates require the saved key. If it is missing, restore it from a trusted backup. The updater verifies the signature, stages both binaries and assets together, snapshots SQLite, switches releases and checks readiness. It leaves tenant configuration in place.</p>
-          <p>Keep your SSH connection open. Run <code>sudo deploycp verify-host</code> and check that <code>fail2ban_ssh</code> lists the actual SSH ports. If you change ports later, use Settings → Firewall → Sync SSH ports. This action leaves the SSH daemon and firewall rules unchanged.</p>
-        </section>
-
-        <section class="section anchor-section" id="what-happens">
-          <div class="section-head">
-            <div class="section-label">Bootstrap Steps</div>
-            <h2>What the packaged installer does.</h2>
-          </div>
-          <div class="timeline">
-            <article class="timeline-item">
-              <div class="timeline-index">01</div>
-              <div>
-                <h3>Validates root and host prerequisites</h3>
-                <p>Detects distro family, installs required packages, resolves service names and binary paths, and checks the system can run live Linux operations.</p>
-              </div>
-            </article>
-            <article class="timeline-item">
-              <div class="timeline-index">02</div>
-              <div>
-                <h3>Creates the managed DeployCP layout</h3>
-                <p>Creates dedicated service identities, a root-owned release tree, a separate directory for tenant homes and private storage for configuration and data.</p>
-              </div>
-            </article>
-            <article class="timeline-item">
-              <div class="timeline-index">03</div>
-              <div>
-                <h3>Installs and starts DeployCP</h3>
-                <p>Installs both executables under <code>/opt/deploycp/bin</code>, writes the private configuration and starts the controller, ingress and host socket.</p>
-              </div>
-            </article>
-            <article class="timeline-item">
-              <div class="timeline-index">04</div>
-              <div>
-                <h3>Runs host verification</h3>
-                <p>Performs post-install verification so the operator can fix missing host-level prerequisites before creating live platforms.</p>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="post-install">
-          <div class="section-head">
-            <div class="section-label">After Install</div>
-            <h2>Verify services and sign in.</h2>
-          </div>
-          <div class="feature-grid">
-            <article class="feature-card">
-              <h3>Service health</h3>
-              <div class="code-block"><pre><code>sudo systemctl status deploycp deploycp-ingress deploycp-host.socket --no-pager</code></pre></div>
-            </article>
-            <article class="feature-card">
-              <h3>Host verification</h3>
-              <div class="code-block"><pre><code>sudo deploycp verify-host</code></pre></div>
-            </article>
-            <article class="feature-card">
-              <h3>First sign-in</h3>
-              <p>Open the installer’s HTTPS link at <code>https://SERVER_IP:8103/setup</code> from the allowed address. Enter the separate one-time token within 60 minutes. To replace it, run <code>sudo deploycp setup-token</code> on the server.</p>
-              <p>If HTTPS is unavailable, use the printed SSH tunnel command on your workstation and open <code>http://127.0.0.1:2024/setup</code> locally. Keep port 2024 private and protect <code>/etc/deploycp/config.env</code> with your backups.</p>
-            </article>
-          </div>
-        </section>
-
-        <section class="section anchor-section" id="uninstall-flow">
-          <div class="section-head">
-            <div class="section-label">Uninstall</div>
-            <h2>Remove the panel services.</h2>
-          </div>
-          <div class="callout danger">
-            <strong>This stops panel access and scheduled panel backups.</strong>
-            <p>The uninstaller preserves tenant accounts, sites, app services, databases, configuration and release files. Protect the retained data and arrange separate backups.</p>
-          </div>
-          <div class="code-block"><pre><code>sudo /opt/deploycp/scripts/linux/uninstall.sh</code></pre></div>
-        </section>
-
-        <section class="section anchor-section" id="manual-fallback">
-          <div class="section-head">
-            <div class="section-label">Fallback Only</div>
-            <h2>Manual tarball install when remote bootstrap is not allowed.</h2>
-          </div>
-          <p>Start with an independently trusted copy of the installer and download the matching archive, checksum and signature. Replace the example tag and architecture. Run the following in a new directory. Stop if either verification fails.</p>
-          <div class="code-block"><pre><code>archive=deploycp-v1.4.4-linux-amd64.tar.gz
-bash deploycp-install.sh --print-public-key &gt; release-public.pem &amp;&amp;
-openssl dgst -sha256 -verify release-public.pem \
-  -signature "$archive.sha256.sig" "$archive.sha256" &amp;&amp;
-sha256sum -c "$archive.sha256" &amp;&amp;
-tar -xzf "$archive" &amp;&amp;
-cd "${archive%.tar.gz}" &amp;&amp;
-sudo bash scripts/linux/install.sh</code></pre></div>
-        </section>
-      </main>
-
-      <aside class="toc">
-        <div class="toc-title">Install Guide</div>
-        <ul class="toc-list">
-          <li><a href="#latest-install">Prerequisites</a></li>
-          <li><a href="#pinned-install">Pinned Version</a></li>
-          <li><a href="#update-flow">Update</a></li>
-          <li><a href="#what-happens">Bootstrap Steps</a></li>
-          <li><a href="#post-install">After Install</a></li>
-          <li><a href="#uninstall-flow">Uninstall</a></li>
-          <li><a href="#manual-fallback">Fallback</a></li>
-        </ul>
-      </aside>
-    </div>
-  </div>
-
-  <script src="app.js"></script>
+<h2 id="latest-install">Choose a server</h2>
+<ol><li>In your VPS provider’s console, create a fresh virtual machine with a public IPv4 address. A dedicated Linux server with systemd works too. Start with Ubuntu 26.04 or Debian 12. For a RHEL-family example, see the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/production-readiness.md">AlmaLinux lab notes</a>.</li>
+<li>Choose an SSH key and keep access to the provider’s recovery console. A practical starting size for a small PHP site is 2 vCPU, 4 GB RAM and 40 GB of SSD storage. Budget extra room for builds, databases, logs and backups.</li>
+<li>Keep existing production sites on their current server until migration is tested. The installer manages web server configuration, host packages, firewall rules and accounts. Take a snapshot first.</li></ol>
+<p>Release targets are Linux x86-64, ARM64 and ARMv7. Package availability varies by distribution and architecture. For Docker choose a modern 64-bit VPS with cgroup v2, user namespaces and subordinate UIDs and GIDs. A restricted shared shell or a regular Docker container is unsuitable as the host.</p>
+<h2 id="network">Set the provider firewall</h2>
+<table><thead><tr><th>Inbound TCP</th><th>Who needs access</th></tr></thead><tbody>
+<tr><td>SSH, usually 22</td><td>Your admin address. Preserve your actual SSH port and a second session.</td></tr>
+<tr><td>80 and 443</td><td>Public websites. Public IP certificate validation also needs TCP 80.</td></tr>
+<tr><td>8103</td><td>Only the browser’s public IPv4 for direct setup. Skip for tunnel-only access.</td></tr>
+<tr><td>2024, databases and app ports</td><td>Keep private. Nginx handles public web traffic.</td></tr></tbody></table>
+<p>Allow outbound DNS, HTTPS and package mirror traffic. If behind NAT, forward the required web ports to the same server. The panel cannot change a provider firewall or router.</p>
+<h2 id="connect">Connect from your computer</h2>
+<p>Replace the address and account with those from your provider. Verify the host fingerprint in its console. Use <code>ssh -p 7722</code> instead of <code>ssh</code> only if 7722 is your actual port.</p>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>ssh ubuntu@203.0.113.10</code></pre></div>
+<p>On the server, check that PID 1 is systemd, the OS is supported and you have administrative access. Install any missing prerequisites with your OS package manager.</p>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>cat /etc/os-release
+ps -p 1 -o comm=
+uname -m
+free -h
+df -h /
+command -v bash curl tar openssl sha256sum mktemp
+sudo -v</code></pre></div>
+<h2 id="pinned-install">Copy the install command</h2>
+<p>Choose a profile and paste the entire block into the <strong>server’s SSH terminal</strong>. You can inspect the <a href="https://github.com/saiarlen/deployCP/releases/tag/v1.4.4">release</a> and <a href="https://github.com/saiarlen/deployCP/blob/v1.4.4/scripts/linux/install-remote.sh">installer source</a> first. You are granting this script root access.</p>
+<div class="builder">
+<div class="options" hidden><label>Installation profile<select id="profile"><option value="standard">Standard · PHP and MariaDB</option><option value="minimal">Minimal · web server</option><option value="full">Full · all services</option><option value="custom">Custom · select services</option></select></label><label>Panel setup<select id="access"><option value="auto">Try HTTPS by IP</option><option value="off">SSH tunnel only</option></select></label></div>
+<fieldset hidden><legend>Include with Minimal</legend><label><input type="checkbox" value="php"> PHP</label><label><input type="checkbox" value="mariadb"> MariaDB</label><label><input type="checkbox" value="postgres"> PostgreSQL</label><label><input type="checkbox" value="redis"> Redis</label><label><input type="checkbox" value="ftp"> FTPS</label><label><input type="checkbox" value="varnish"> Varnish</label><label><input type="checkbox" value="docker"> Docker</label></fieldset>
+<p id="profile-hint" aria-live="polite">Standard adds PHP-FPM and MariaDB. Choose this for WordPress.</p>
+<div class="snippet"><div>Server · Bash · v1.4.4</div><pre tabindex="0"><code>(
+  set -eu
+  work=$(mktemp -d "$HOME/deploycp-install.XXXXXXXX")
+  cd "$work"
+  echo "Installer saved in $work"
+  curl -fsSL --proto '=https' --proto-redir '=https' \
+    https://github.com/saiarlen/deployCP/releases/download/v1.4.4/deploycp-install.sh \
+    -o deploycp-install.sh
+  echo '1d3fe83feadf7a046182b35d10e10e3f6f6a0c57d8a83c3f3f3d2511902b58eb  deploycp-install.sh' | sha256sum -c -
+  sudo DEPLOYCP_VERSION=v1.4.4 bash deploycp-install.sh --profile standard
+)</code></pre></div></div>
+<details><summary>Compare all four profiles and use the command without JavaScript</summary>
+<p><strong>Minimal</strong> includes the panel, SQLite, Nginx, TLS tools, cron, firewall tools, Fail2ban and log rotation. <strong>Standard</strong> adds PHP and MariaDB. <strong>Full</strong> adds PostgreSQL, Redis, ProFTPD with TLS, Varnish and rootless Docker.</p>
+<p>Change the final profile name to <code>minimal</code> or <code>full</code>. For <strong>Custom</strong>, use <code>--profile custom</code> and add <code>DEPLOYCP_COMPONENTS=php,postgres</code> after sudo. For tunnel-only access add <code>DEPLOYCP_PANEL_IP=off</code> after sudo.</p></details>
+<p>The block checks the installer’s SHA-256 against the pinned release before running it. The installer then verifies the signed package checksum. This still requires trust in the source of the initial command. If verification fails, stop and check the release independently.</p>
+<h2 id="what-happens">Watch the installation</h2>
+<p>Leave the SSH session open. The installer selects the architecture, installs the requested services, configures local accounts and starts the panel. Standard and Full detect distribution PHP packages automatically, including PHP 8.5 on Ubuntu 26.04 when available. Read any warnings before continuing.</p>
+<aside class="note">Save the printed installer directory and keep the setup token private. If installation pauses, correct the reported cause, return to that directory and run <code>sudo bash deploycp-install.sh --resume</code>. Keep the original script and pending state.</aside>
+<h2 id="post-install">Create the first administrator</h2>
+<ol><li>Use the printed HTTPS link, typically <code>https://SERVER_IP:8103/setup</code>, from the permitted network. A public IP certificate requires validation. Never proceed through a certificate warning.</li>
+<li>Enter the separate one-time token within 60 minutes. If it expired or was not displayed, run <code>sudo deploycp setup-token</code> before setup. The replacement invalidates the previous token.</li>
+<li>Choose a unique administrator name, email and strong password. Sign in, open <strong>Profile → Security</strong>, enable two-factor authentication and save the recovery codes offline.</li></ol>
+<h3 id="tunnel">If direct setup is unavailable</h3>
+<p>Run this on <strong>your computer</strong> in another terminal. Substitute your account, server and SSH port. Keep the tunnel open and visit <code>http://127.0.0.1:2024/setup</code> on that same computer.</p>
+<div class="snippet"><div>Your computer</div><pre tabindex="0"><code>ssh -p 22 -N -L 127.0.0.1:2024:127.0.0.1:2024 ubuntu@203.0.113.10</code></pre></div>
+<p>For a VPN, bastion or private address, read the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/panel-security.md#panel-access-by-ip">source address and certificate requirements</a>. Never expose port 2024 publicly.</p>
+<h2 id="verify">Check the installation</h2>
+<div class="snippet"><div>Shell</div><pre tabindex="0"><code>sudo deploycp --version
+sudo deploycp verify-host
+sudo systemctl status deploycp deploycp-ingress deploycp-host.socket --no-pager</code></pre></div>
+<p>Confirm v1.4.4, a running controller and ingress, a listening host socket and your actual SSH port in Fail2ban. Open a second SSH connection. Review warnings, then set the server timezone, configure a backup and <a href="platforms.html">publish a first site</a>.</p>
+<h2 id="update-flow">Already running DeployCP?</h2>
+<p>Use the <a href="recovery.html#updates">signed update procedure</a> for managed v1.2 and newer installations. A v1.1 host needs separate migration planning. Never run a fresh install over it.</p>
+<h3 id="manual-fallback">Offline installation</h3><p>Use the matching architecture archive, signed checksum and independently trusted public key. Follow the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/upgrade-recovery.md#release-verification">release verification steps</a> before extraction. Provide package mirrors or a local package cache. The installed browser interface includes its own assets.</p>
+<h3 id="uninstall-flow">Remove the panel</h3><p>Take an independent backup first. Review the installed <code>/opt/deploycp/scripts/linux/uninstall.sh</code> before running it with sudo. The normal uninstaller preserves hosted workloads and customer data. Read the <a href="https://github.com/saiarlen/deployCP/blob/main/docs/upgrade-recovery.md#retiring-managed-resources">separate teardown procedure</a> before decommissioning a server.</p>
+<div class="next"><a href="https://github.com/saiarlen/deployCP/blob/main/docs/install.html">View source</a><a href="platforms.html">Your first website <svg class="ico" aria-hidden="true"><use href="media/icons.svg#arrow-right"/></svg></a></div></article>
+<nav class="toc" aria-label="On this page"><strong>On this page</strong><a href="#latest-install">Choose a server</a>
+<a href="#network">Set the provider firewall</a>
+<a href="#connect">Connect from your computer</a>
+<a href="#pinned-install">Copy the install command</a>
+<a href="#what-happens">Watch the installation</a>
+<a href="#post-install">Create the first administrator</a>
+<a href="#verify">Check the installation</a>
+<a href="#update-flow">Already running DeployCP?</a></nav></main>
+<footer><a class="brand" href="index.html"><img width="27" height="31" src="media/bolt.svg" alt="">DeployCP</a><span>© 2027 DeployCP contributors</span><a href="https://github.com/saiarlen/deployCP/blob/main/LICENSE">MIT license</a><a href="https://github.com/saiarlen/deployCP/releases">Releases</a><a href="https://github.com/saiarlen/deployCP/issues/new/choose">Report an issue</a><a href="https://github.com/sponsors/saiarlen">Sponsor</a></footer>
+<dialog aria-label="Search documentation"><form method="dialog"><input type="search" aria-label="Search guides" placeholder="Find a topic or command…" autocomplete="off"><button>Close</button></form><div id="results"></div></dialog>
 </body>
 </html>
