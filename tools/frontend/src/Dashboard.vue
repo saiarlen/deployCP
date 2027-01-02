@@ -2,21 +2,17 @@
 import {timeZone} from './timezone'
 import {computed,reactive,ref,shallowRef,onMounted,onUnmounted,watch} from 'vue'
 import {admin,config,sslNames,directory,directoryState,request,tell,describeJob,type Job,type Item} from './client'
+import {windows,seriesFor,networkScale,validSample,type Field,type Sample,type History} from './dashboardSeries'
 import ServerHealth from './ServerHealth.vue'
 
 const props=defineProps<{data:DOMStringMap}>()
 const data=reactive<DOMStringMap>({websites:'—',apps:'—',services:'—',databases:'—',...props.data})
-type Field='cpu_usage'|'memory_used'|'disk_used'|'load_1'|'load_5'|'load_15'|'network_rx_bps'|'network_tx_bps'
-type Values=Record<Field,number>
-type Sample=Values & {timestamp:number,cpu_core_usage?:number[],uptime?:string,memory_bytes?:number,memory_total?:number,disk_bytes?:number,disk_free?:number,disk_total?:number}
-type History={points:Sample[],average?:Values,peak?:Values,count:number}
 const cpu={label:'CPU',icon:'cpu',keys:['cpu_usage'],names:['CPU'],colors:['mint']}
 const memory={label:'Memory',icon:'memory-stick',keys:['memory_used'],names:['Memory'],colors:['violet']}
 const disk={label:'Disk',icon:'hard-drive',keys:['disk_used'],names:['Disk'],colors:['blue']}
 const network={label:'Network',icon:'arrow-down-up',keys:['network_rx_bps','network_tx_bps'],names:['Inbound','Outbound'],colors:['mint','violet']}
 const load={label:'Load',icon:'activity',keys:['load_1','load_5','load_15'],names:['1 min','5 min','15 min'],colors:['mint','blue','amber']}
 const metrics=[cpu,memory,disk,network,load]
-const windows={'1h':3600,'6h':21600,'24h':86400,'7d':604800,'30d':2592000,'90d':7776000}
 const range=ref<keyof typeof windows>('1h')
 const metric=shallowRef(network)
 const hidden=ref<string[]>([])
@@ -34,13 +30,10 @@ const health=ref<InstanceType<typeof ServerHealth>>()
 const lastSample=ref(0)
 let lastHistory=0,lastOverview=0,lastJobs=0
 const stale=computed(()=>liveError.value||!!current.value&&now.value-lastSample.value>10000)
-const cutoff=computed(()=>Math.max(current.value?.timestamp||0,saved.value?.points.at(-1)?.timestamp||0)-windows[range.value])
-const inRange=computed(()=>recent.value.filter(p=>p.timestamp>=cutoff.value))
-const points=computed(()=>{
- const past=saved.value?.points||[]
- const end=past.at(-1)?.timestamp||0
- return past.filter(p=>p.timestamp>=cutoff.value).concat(inRange.value.filter(p=>p.timestamp>end))
-})
+const live=computed(()=>range.value==='Live')
+const series=computed(()=>seriesFor(range.value,recent.value,saved.value))
+const points=computed(()=>series.value.points)
+const scale=computed(()=>networkScale(points.value,!hidden.value.includes('Inbound'),!hidden.value.includes('Outbound')))
 function bytes(n?:number){
  if(n==null)return '—'
  const i=Math.max(0,Math.min(4,Math.floor(Math.log2(n||1)/10)))
@@ -48,7 +41,7 @@ function bytes(n?:number){
 }
 function speed(n:number){
  const bits=n*8
- if(!bits)return '0 Mbps'
+ if(!bits)return '0 Kbps'
  return bits>=1e9?(bits/1e9).toFixed(2)+' Gbps':bits>=1e6?(bits/1e6).toFixed(2)+' Mbps':bits>=1000?(bits/1000).toFixed(1)+' Kbps':Math.round(bits)+' bps'
 }
 function format(key:string,v?:number){
@@ -73,8 +66,10 @@ const cards=computed(()=>metrics.slice(0,4).map((m,i)=>{
 // Include recent spikes even before the next persisted minute sample.
 const stats=computed(()=>metric.value.keys.map((name,i)=>{
  const key=name as Field
- const peak=Math.max(saved.value?.peak?.[key]??-Infinity,...inRange.value.map(p=>p[key]))
- return {name:metric.value.names[i],ink:metric.value.colors[i],values:[current.value?.[key],saved.value?.average?.[key],peak].map(v=>format(key,v))}
+ const readings=series.value.readings
+ const average=live.value&&readings.length?readings.reduce((sum,p)=>sum+p[key],0)/readings.length:saved.value?.average?.[key]
+ const peak=readings.reduce((max,p)=>Math.max(max,p[key]),live.value?-Infinity:saved.value?.peak?.[key]??-Infinity)
+ return {name:metric.value.names[i],ink:metric.value.colors[i],values:[current.value?.[key],average,peak].map(v=>format(key,v))}
 }))
 let chart:ReturnType<typeof import('./charts').init>|undefined
 function draw(){
@@ -82,32 +77,48 @@ function draw(){
  const css=getComputedStyle(document.body)
  const color=(key:string)=>css.getPropertyValue('--'+key).trim()
  const m=metric.value, samples=points.value
- const end=(samples.at(-1)?.timestamp||Date.now()/1000)*1000
+ const end=(series.value.end||Date.now()/1000)*1000
+ const span=live.value&&samples.length?Math.max(30,end/1000-samples[0].timestamp):windows[range.value]
  const traffic=m===network,percent=!traffic&&m!==load
- const factor=traffic?8/1e6:1
- const unit=traffic?' Mbps':percent?'%':''
+ const factor=traffic?scale.value.factor:1
+ const unit=percent?'%':''
+ const gap=series.value.gap
+ function line(key:Field){
+  const data:[number,number|null][]=[]
+  for(const [i,p] of samples.entries()){
+   const prev=samples[i-1]
+   if(prev&&p.timestamp-prev.timestamp>gap)data.push([(p.timestamp+prev.timestamp)*500,null])
+   data.push([p.timestamp*1000,p[key]*factor])
+  }
+  return data
+ }
+ // Show dots on sparse charts so an isolated reading is still visible.
+ const sparse=samples.length===1||samples.some((p,i)=>i>0&&p.timestamp-samples[i-1].timestamp>gap)
  const narrow=(graph.value?.clientWidth||0)<450
  chart.setOption({
   animation:false,textStyle:{fontFamily:css.fontFamily},color:m.colors.map(color),
   grid:{left:3,right:16,bottom:3,top:14,containLabel:true},
   tooltip:{trigger:'axis',confine:true,renderMode:'richText',valueFormatter:(v:number)=>v==null?'—':traffic?speed(v/factor):Number(v).toFixed(2)+unit},
   dataZoom:[{type:'inside',zoomOnMouseWheel:'ctrl',moveOnMouseMove:false}],
-  xAxis:{type:'time',axisPointer:{label:{formatter:(p:{value:number})=>new Date(p.value).toLocaleString(undefined,{timeZone})}},min:end-windows[range.value]*1000,max:end,splitNumber:narrow?3:6,axisLabel:{color:color('muted'),fontSize:11,hideOverlap:true,formatter:(v:number)=>windows[range.value]>86400?new Date(v).toLocaleDateString(undefined,{timeZone,month:'short',day:'numeric'}):new Date(v).toLocaleTimeString(undefined,{timeZone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'})},axisLine:{show:false},axisTick:{show:false}},
+  xAxis:{type:'time',axisPointer:{label:{formatter:(p:{value:number})=>new Date(p.value).toLocaleString(undefined,{timeZone})}},min:end-span*1000,max:end,splitNumber:narrow?3:6,axisLabel:{color:color('muted'),fontSize:11,hideOverlap:true,formatter:(v:number)=>windows[range.value]>86400?new Date(v).toLocaleDateString(undefined,{timeZone,month:'short',day:'numeric'}):new Date(v).toLocaleTimeString(undefined,{timeZone,hour:'2-digit',minute:'2-digit',second:live.value?'2-digit':undefined,hourCycle:'h23'})},axisLine:{show:false},axisTick:{show:false}},
   yAxis:{type:'value',min:0,max:percent?100:undefined,splitNumber:4,axisLabel:{color:color('muted'),fontSize:11,formatter:'{value}'+(percent?'%':'')},splitLine:{lineStyle:{color:color('line'),type:'dashed'}}},
-  series:m.keys.map((k,i)=>({name:m.names[i],type:'line',smooth:0.18,smoothMonotone:'x',showSymbol:samples.length===1,lineStyle:{width:2},areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:color(m.colors[i])},{offset:1,color:color('surface')}]},opacity:.17},data:hidden.value.includes(m.names[i])?[]:samples.map(p=>[p.timestamp*1000,p[k as Field]*factor])}))
+  series:m.keys.map((k,i)=>({name:m.names[i],type:'line',showSymbol:sparse,symbol:'circle',symbolSize:4,lineStyle:{width:2},areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:color(m.colors[i])},{offset:1,color:color('surface')}]},opacity:.17},data:hidden.value.includes(m.names[i])?[]:line(k as Field)}))
  },{replaceMerge:['series']})
 }
 let historyRequest:AbortController|undefined
 async function history(reset=false){
  historyRequest?.abort()
  if(reset){saved.value=undefined;historyError.value='';chart?.clear()}
+ loading.value=false
  if(document.hidden)return
+ if(live.value){draw();return}
  const own=historyRequest=new AbortController()
  loading.value=true
  lastHistory=Date.now()
  try{
   const result=await request<History>('/dashboard/history?range='+range.value,{signal:AbortSignal.any([own.signal,AbortSignal.timeout(20000)])})
   if(own.signal.aborted)return
+  if(!Array.isArray(result?.points)||!Number.isInteger(result.count)||result.count<result.points.length||result.points.some((p,i)=>!validSample(p)||i>0&&p.timestamp<result.points[i-1].timestamp))throw Error()
   saved.value=result
   historyError.value=''
  }catch{
@@ -117,7 +128,7 @@ async function history(reset=false){
  }
 }
 function append(p:Sample){
- if(!p||!Number.isFinite(p.timestamp)||metrics.some(m=>m.keys.some(k=>!Number.isFinite(p[k as Field])))){
+ if(!validSample(p)){
   liveError.value=true
   return
  }
@@ -125,7 +136,8 @@ function append(p:Sample){
  lastSample.value=Date.now()
  liveError.value=false
  current.value=p
- recent.value=[...recent.value.slice(-149),p]
+ // Bound memory while keeping an hour of original two-second readings for peaks.
+ recent.value=[...recent.value.slice(-1800),p]
  draw()
 }
 let generation=0,stream:EventSource|undefined,timer=0,watchdog=0
@@ -194,7 +206,7 @@ function tick(){
  now.value=Date.now()
  if(now.value-lastOverview>=60000)overview()
  if(admin&&now.value-lastJobs>=15000)activity()
- if(!loading.value&&now.value-lastHistory>=(windows[range.value]<=86400?60000:300000))history()
+ if(!live.value&&!loading.value&&now.value-lastHistory>=(windows[range.value]<=86400?60000:300000))history()
 }
 function stop(){
  generation++;stream?.close();historyRequest?.abort();life.abort()
@@ -297,22 +309,23 @@ const runtimeNames:Record<string,string>={php:'PHP',go:'Go',node:'Node.js',pytho
      <button v-if="stats.length>1" class="plain" :aria-pressed="!hidden.includes(s.name)" @click="toggleSeries(s.name)"><i class="dot" :style="{background:'var(--'+s.ink+')'}"></i>{{s.name}}</button>
      <span v-else><i class="dot" :style="{background:'var(--'+s.ink+')'}"></i>{{s.name}}</span>
     </template>
-    <small v-if="metric===network">Mbps</small>
+    <small v-if="metric===network">{{scale.unit}}</small>
     <small v-else-if="metric===load">Load average</small>
     <small v-else-if="metric===memory&&current?.memory_total">{{bytes(current.memory_bytes)}} used</small>
     <small v-else-if="metric===disk&&current?.disk_total">{{bytes(current.disk_bytes)}} used</small>
     <small v-else-if="metric===cpu&&current?.cpu_core_usage?.length">Peak core {{Math.max(...current.cpu_core_usage).toFixed(1)}}%</small>
    </div>
-   <div ref="graph" class="graph" role="img" :aria-label="metric.label+' over '+range"></div>
+   <div ref="graph" class="graph" role="img" :aria-label="metric.label+(live?' live, up to 5 minutes':' over '+range)"></div>
    <p v-if="chartError||historyError" class="chart-notice" role="status">{{chartError||historyError}}</p>
    <p v-if="stale" class="chart-notice" role="status">{{(current?'Live data interrupted. Last reading at '+new Date(current.timestamp*1000).toLocaleTimeString(undefined,{timeZone}):'Waiting for live data…')}}</p>
    <div class="chart-stats">
     <div v-for="(title,i) in [stale?'Last reading':'Current','Average','Peak']" :key="title">
-     <small :title="i===1?'Average of saved samples in this range':i===2?'Highest saved or recent live reading':''">{{title}}</small>
+     <small :title="i===1?(live?'Average of visible live readings':'Average of saved samples in this range'):i===2?(live?'Highest visible live reading':'Highest saved or recent live reading'):''">{{title}}</small>
      <span v-for="s in stats" :key="s.name"><i v-if="stats.length>1" class="dot" :style="{background:'var(--'+s.ink+')'}"></i><span class="sr-only">{{s.name}} </span>{{s.values[i]}}</span>
     </div>
    </div>
-   <small v-if="!saved?.count&&!historyError" class="collect">{{loading?'Loading history…':'Collecting historical samples…'}}</small>
+   <small v-if="live" class="collect">Live readings · Up to 5 minutes in this tab</small>
+   <small v-else-if="!saved?.count&&!historyError" class="collect">{{loading?'Loading history…':'Collecting historical samples…'}}</small>
    <details class="core-values" v-if="metric===cpu&&current?.cpu_core_usage?.length">
     <summary>Per-core usage · {{current.cpu_core_usage.length}} cores</summary>
     <span v-for="(percent,index) in current.cpu_core_usage" :key="index">Core {{index+1}} · {{percent.toFixed(1)}}%</span>

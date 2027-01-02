@@ -19,7 +19,7 @@ const failures=[]
    })
    let offlineLive=false,afterSleep=false
    const now=Math.floor(Date.now()/1000)
-   const samples=Array.from({length:100},(_,i)=>({timestamp:now-(100-i)*36,cpu_core_usage:[25,38],cpu_usage:25+8*Math.sin(i),memory_used:47+i*.05,disk_used:38+i*.06,load_1:1,load_5:1,load_15:1,network_rx_bps:3e5+7e4*Math.sin(i/4)+7e4*Math.sin(i),network_tx_bps:1e5+4e4*Math.cos(i/3)}))
+   const samples=Array.from({length:60},(_,i)=>({timestamp:now-(60-i)*60,cpu_core_usage:[25,38],cpu_usage:25+8*Math.sin(i),memory_used:47+i*.05,disk_used:38+i*.06,load_1:1,load_5:1,load_15:1,network_rx_bps:3e5+7e4*Math.sin(i/4)+7e4*Math.sin(i),network_tx_bps:1e5+4e4*Math.cos(i/3)}))
    await p.route('**/*',async r=>{
     const url=new URL(r.request().url())
     if(url.origin!=='http://deploycp.invalid'){failures.push('external request');return r.abort()}
@@ -724,6 +724,7 @@ const failures=[]
       await p.getByText('Could not load platforms.',{exact:true}).waitFor()
       await p.locator('.finder').waitFor()
     }
+    if(view==='dashboard')await dashboardGraphs(p,width,samples[0])
     console.log('Rendered',view,width)
    }
    await shell(p,width)
@@ -1587,4 +1588,77 @@ async function shell(p,width){
  await p.getByText('No matches',{exact:true}).waitFor()
  await escape()
  console.log('Verified shared navigation',width)
+}
+
+async function dashboardGraphs(p,width,sample){
+ // Simulate a fresh stream after a long sleep. Don't wait three minutes for 90 events.
+ const start=Math.floor(Date.now()/60000)*60+14400
+ const points=Array.from({length:60},(_,i)=>({...sample,timestamp:start-(60-i)*60,network_rx_bps:500+50*Math.sin(i),network_tx_bps:700+120*Math.cos(i)}))
+ const history={points,count:60,average:points[0],peak:points[1]}
+ const calls=[]
+ const handle=r=>{calls.push(new URL(r.request().url()).searchParams.get('range'));return r.fulfill({json:history})}
+ await p.route('**/dashboard/history?*',handle)
+ await p.evaluate(()=>{
+   window.EventSource=class {
+     constructor(){window.feed=this}
+     close(){}
+     addEventListener(){}
+   }
+   window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))
+ })
+ const range=name=>p.getByRole('group',{name:'Time range'}).getByRole('button',{name,exact:true})
+ const graph=p.locator('.monitor')
+ const unit=graph.locator('.chart-key small')
+ await unit.getByText('Kbps',{exact:true}).waitFor()
+ await p.evaluate(({start,sample})=>{
+   for(let i=0;i<90;i++)window.feed.onmessage({data:JSON.stringify({...sample,timestamp:start+i*2,network_rx_bps:500+50*Math.sin(i),network_tx_bps:i===68?9500:750})})
+ },{start,sample})
+ const stats=graph.locator('.chart-stats>div')
+ await stats.last().getByText('76.0 Kbps').waitFor()
+ await stats.first().getByText('6.0 Kbps').waitFor()
+ const trend=p.locator('.metric .trend path[stroke]').last()
+ const length=()=>trend.evaluate(path=>path.getAttribute('d').match(/[ML]/g)?.length)
+ assert.equal(await length(),60) // 57 stored minutes + 3 live minutes
+ await graph.screenshot({path:path.join(fixtures,'graph-hour-'+width+'.png')})
+ await range('Live').click()
+ await stats.nth(1).getByText('6.8 Kbps').waitFor()
+ assert.equal(await length(),75) // live sparkline is capped at 75
+ await graph.screenshot({path:path.join(fixtures,'graph-live-'+width+'.png')})
+ assert.deepEqual(calls,['1h'])
+ await p.evaluate(({start,sample})=>{
+   const push=(timestamp,network_rx_bps)=>window.feed.onmessage({data:JSON.stringify({...sample,timestamp,network_rx_bps,network_tx_bps:750})})
+   push(start+180,125000)
+   push(start+180,3e8) // duplicate
+   push(start+178,3e8) // late
+ },{start,sample})
+ await unit.getByText('Mbps',{exact:true}).waitFor()
+ const inbound=graph.getByRole('button',{name:'Inbound'})
+ await inbound.click()
+ await unit.getByText('Kbps',{exact:true}).waitFor()
+ await inbound.click()
+ await range('1h').click()
+ await unit.getByText('Mbps',{exact:true}).waitFor()
+ await stats.last().getByText('76.0 Kbps').waitFor()
+ await graph.locator('.collect').waitFor({state:'hidden'})
+ assert.deepEqual(calls,['1h','1h'])
+ // Missing fields must not poison the chart or prevent switching ranges.
+ await p.route('**/dashboard/history?range=24h',r=>r.fulfill({json:{points:[{}],count:1}}),{times:1})
+ await range('24h').click()
+ await graph.getByText(/History unavailable/).waitFor()
+ await range('Live').click()
+ assert.equal(await graph.locator('.chart-notice').count(),0)
+ // Already reduced server data must not acquire a high-frequency tail.
+ await p.route('**/dashboard/history?range=90d',r=>r.fulfill({json:{...history,count:129600,peak:{...points[1],network_tx_bps:400000}}}),{times:1})
+ await range('90d').click()
+ await unit.getByText('Kbps',{exact:true}).waitFor()
+ assert.equal(await length(),60)
+ await stats.first().getByText('1.00 Mbps').waitFor()
+ // A stored peak must survive server-side averaging.
+ await stats.last().getByText('3.20 Mbps').waitFor()
+ if(width===390){
+   await p.setViewportSize({width:320,height:900})
+   assert(await graph.locator('.chart-head').evaluate(el=>el.scrollWidth<=el.clientWidth))
+   await p.setViewportSize({width,height:900})
+ }
+ await p.unroute('**/dashboard/history?*',handle)
 }

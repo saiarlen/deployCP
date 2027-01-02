@@ -19,7 +19,7 @@ chmod +x "$tmp/bin/deploycp"
 echo "echo 7722" >"$tmp/scripts/linux/ssh-protection.sh"
 export CORE_DIR="$tmp" ENV_FILE=unused SERVICE_NAME=deploycp
 unset DEPLOYCP_PANEL_IP DEPLOYCP_PANEL_ALLOW SSH_CONNECTION
-read_env_value(){ if [[ $2 == APP_PORT ]];then echo 2024;else echo v1.4.4;fi; }
+read_env_value(){ if [[ $2 == APP_PORT ]];then echo 2024;else echo v1.4.5;fi; }
 profile_has(){ return 1; }
 detected_external_ipv4(){ echo 203.0.113.20; }
 sed -n '/^print_summary_row() {/,/^}/p; /^is_public_ipv4() {/,/^}/p; /^# Resolve display values/,$p' scripts/linux/install.sh >"$tmp/summary"

@@ -2,7 +2,7 @@
 # Real ingress, controller, SQLite, host helper and Nginx on disposable Linux.
 set -Eeuo pipefail
 trap 'echo "IP access test failed at line $LINENO"' ERR
-export DEPLOYCP_VERSION=v1.4.4
+export DEPLOYCP_VERSION=v1.4.5
 source tests/install-linux.sh minimal
 [[ -f /.dockerenv && ${DEPLOYCP_DISPOSABLE_TEST:-} == 1 && $(wc -l </proc/net/route) == 1 ]]
 ln -s /tmp/install-tools/systemctl /usr/bin/systemctl

@@ -22,7 +22,7 @@ const examples=computed(()=>[
  props.data.kind==='proxy'?'location /stream/ {\n  proxy_pass @app;\n  proxy_buffering off;\n  proxy_read_timeout 120s;\n}':props.data.kind==='php'?'fastcgi_read_timeout 120s;\nfastcgi_buffering off;':'location /assets/ {\n  expires 7d;\n}'
 ])
 let editor:Monaco.editor.IStandaloneCodeEditor|undefined
-const amd=window as Window & {require?:(deps:string[],ready:()=>void,fail:()=>void)=>void,monaco:typeof Monaco}
+const amd=window as Window & {require?:(deps:string[],ready:()=>void,fail:()=>void)=>void,monaco?:typeof Monaco}
 const ask=(msg:string,cta:string)=>window.panel.ask?.(msg,{title:'Nginx configuration',cta})??window.confirm(msg)
 function revisionTime(item:Revision){
  return item.Actor?'Admin #'+item.Actor+' · '+new Date(item.At).toLocaleString(undefined,{timeZone}):'Original settings'
@@ -37,6 +37,7 @@ async function start(){
  amd.require(['vs/editor/editor.main'],()=>{
   if(!host.value||editor)return
   const m=amd.monaco
+  if(!m){plain.value=true;return}
   if(!m.languages.getLanguages().some(l=>l.id==='dcp-nginx')){
    m.languages.register({id:'dcp-nginx'})
    m.languages.setMonarchTokensProvider('dcp-nginx',{tokenizer:{root:[
@@ -51,7 +52,7 @@ async function start(){
   nextTick(()=>editor?.layout())
  },()=>{plain.value=true})
 }
-watch(dark,val=>{if(editor)amd.monaco.editor.setTheme(val?'vs-dark':'vs')})
+watch(dark,val=>{if(editor)amd.monaco?.editor.setTheme(val?'vs-dark':'vs')})
 watch(draft,()=>{tested.value='';error.value=''},{flush:'sync'})
 watch(tab,t=>{
  if(t!=='Basic' && !state.value && !busy.value)run('view')
