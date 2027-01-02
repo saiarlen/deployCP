@@ -3,6 +3,7 @@ package handlers
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"deploycp/internal/feedback"
 	"fmt"
 	"io"
 	"os"
@@ -79,7 +80,9 @@ func checkUploadTarget(dest string, overwrite bool) error {
 }
 
 func uploadConflict(c *fiber.Ctx) error {
-	return c.JSON(fiber.Map{"error": "A file with this name already exists.", "conflict": true})
+	response := publicError(c, feedback.Failure("ALREADY_EXISTS", "A file with this name already exists.", ""))
+	response["conflict"] = true
+	return c.JSON(response)
 }
 
 // Stage outside htdocs and expose only complete uploads. Check early to
@@ -196,7 +199,7 @@ func uploadWhole(root, dest string, size int64, src io.Reader, overwrite bool) e
 }
 
 func (h *ElfinderHandler) uploadChunk(c *fiber.Ctx, root string) error {
-	fail := func() error { return c.JSON(fiber.Map{"error": "Upload failed. Retry the file (128 MiB maximum)."}) }
+	fail := func() error { return fileError(c, "Upload failed. Retry the file (128 MiB maximum).") }
 	if root != "/site" || h.base != nil || c.Method() != fiber.MethodPost {
 		return fail()
 	}

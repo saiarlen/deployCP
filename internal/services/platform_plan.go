@@ -1,6 +1,7 @@
 package services
 
 import (
+	"deploycp/internal/feedback"
 	"fmt"
 	"strings"
 )
@@ -15,10 +16,10 @@ func (p PlatformPlan) Input(base string, phpVersions []string) (WebsiteInput, er
 	var empty WebsiteInput
 	domain := strings.ToLower(strings.TrimSpace(p.Domain))
 	if domain == "" {
-		return empty, fmt.Errorf("application domain is required")
+		return empty, feedback.Field("application_domain", "application domain is required")
 	}
 	if category := strings.ToLower(strings.TrimSpace(p.Category)); category != "" && category != "site" {
-		return empty, fmt.Errorf("selected category does not match the chosen stack")
+		return empty, feedback.Field("create_kind", "selected category does not match the chosen stack")
 	}
 	name := strings.TrimSpace(p.Name)
 	if name == "" {
@@ -38,7 +39,7 @@ func (p PlatformPlan) Input(base string, phpVersions []string) (WebsiteInput, er
 		in.WordPress = p.Kind == "wordpress"
 		in.PHPVersion = strings.TrimSpace(p.PHP)
 		if len(phpVersions) == 0 {
-			return empty, fmt.Errorf("no PHP-FPM versions are available on this server")
+			return empty, feedback.Field("php_version", "no PHP-FPM versions are available on this server")
 		}
 		if in.PHPVersion == "" {
 			in.PHPVersion = phpVersions[0]
@@ -48,18 +49,18 @@ func (p PlatformPlan) Input(base string, phpVersions []string) (WebsiteInput, er
 				return in, nil
 			}
 		}
-		return empty, fmt.Errorf("selected PHP-FPM version is not available on this server")
+		return empty, feedback.Field("php_version", "selected PHP-FPM version is not available on this server")
 	case "go", "node", "python", "binary":
 		in.ShellRuntime = p.Kind
 		if p.Kind != "binary" {
 			in.ShellRuntimeVersion = strings.TrimSpace(p.Version)
 			if in.ShellRuntimeVersion == "" {
 				label := map[string]string{"go": "Go", "node": "Node.js", "python": "Python"}[p.Kind]
-				return empty, fmt.Errorf("%s version is required", label)
+				return empty, feedback.Field("runtime_version", fmt.Sprintf("%s version is required", label))
 			}
 		}
 	default:
-		return empty, fmt.Errorf("select a valid platform tile")
+		return empty, feedback.Field("create_kind", "select a valid platform tile")
 	}
 	return in, nil
 }

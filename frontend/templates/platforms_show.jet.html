@@ -1,16 +1,26 @@
 <div class="manage-shell">
 {{ include "platform_nav" }}
 {{ include "platform_general" }}
-{{ include "platform_runtime" }}
+{{ if isset(Unavailable) && Unavailable["runtime"] }}
+{{ unavailableTab := "runtime" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_runtime" }}{{ end }}
 {{ if PlatformKind == "app" }}
 {{ dbOwner := Status.App }}
 {{ dbRoot := "/apps" }}
-{{ include "platform_databases" }}
+{{ if isset(Unavailable) && Unavailable["databases"] }}
+{{ unavailableTab := "databases" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_databases" }}{{ end }}
 
-{{ include "platform_ssl" }}
-{{ include "platform_accounts" }}
+{{ if isset(Unavailable) && Unavailable["ssl"] }}
+{{ unavailableTab := "ssl" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_ssl" }}{{ end }}
+{{ if isset(Unavailable) && Unavailable["ssh"] }}
+{{ unavailableTab := "ssh" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_accounts" }}{{ end }}
 
-{{ include "platform_operations" }}
+{{ if isset(Unavailable) && Unavailable["operations"] }}
+{{ unavailableTab := "operations" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_operations" }}{{ end }}
 
 {{ include "platform_logs" }}
 
@@ -19,16 +29,28 @@
 {{ if Item.Type == "docker" }}
 <div class="manage-panel" data-panel="docker">{{ include "platform_docker" }}</div>
 {{ end }}
-{{ include "platform_operations" }}
+{{ if isset(Unavailable) && Unavailable["operations"] }}
+{{ unavailableTab := "operations" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_operations" }}{{ end }}
 
 {{ include "platform_nginx" }}
 {{ dbOwner := Item }}
 {{ dbRoot := "/websites" }}
-{{ include "platform_databases" }}
-{{ include "platform_varnish" }}
-{{ include "platform_ssl" }}
-{{ include "platform_security" }}
-{{ include "platform_accounts" }}
+{{ if isset(Unavailable) && Unavailable["databases"] }}
+{{ unavailableTab := "databases" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_databases" }}{{ end }}
+{{ if isset(Unavailable) && Unavailable["varnish"] }}
+{{ unavailableTab := "varnish" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_varnish" }}{{ end }}
+{{ if isset(Unavailable) && Unavailable["ssl"] }}
+{{ unavailableTab := "ssl" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_ssl" }}{{ end }}
+{{ if isset(Unavailable) && Unavailable["security"] }}
+{{ unavailableTab := "security" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_security" }}{{ end }}
+{{ if isset(Unavailable) && Unavailable["ssh"] }}
+{{ unavailableTab := "ssh" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_accounts" }}{{ end }}
 
 <!-- ═══════════ File Manager ═══════════ -->
 <div class="manage-panel" data-panel="file-manager">
@@ -163,7 +185,9 @@
 
 </div>
 
-{{ include "platform_cron" }}
+{{ if isset(Unavailable) && Unavailable["cron-jobs"] }}
+{{ unavailableTab := "cron-jobs" }}{{ include "platform_unavailable" }}
+{{ else }}{{ include "platform_cron" }}{{ end }}
 
 {{ include "platform_logs" }}
 

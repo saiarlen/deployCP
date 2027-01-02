@@ -150,11 +150,19 @@ func (m *serviceManager) Status(ctx context.Context, name string) (platform.Serv
 	res, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"is-active", name}, Timeout: 5 * time.Second})
 	active := strings.TrimSpace(res.Stdout)
 	// is-active returns a nonzero exit status for stopped and failed units.
-	if err != nil && active != "inactive" && active != "failed" && active != "activating" && active != "deactivating" {
-		return platform.ServiceStatus{Name: name, Active: false, RawOutput: strings.TrimSpace(res.Stdout + res.Stderr)}, nil
+	if active == "" || res.ExitCode < 0 || (err != nil && active != "inactive" && active != "failed" && active != "activating" && active != "deactivating") {
+		return platform.ServiceStatus{Name: name}, errors.New("could not read service state")
 	}
-	enRes, _ := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"is-enabled", name}, Timeout: 5 * time.Second})
+	enRes, err := m.runner.Run(ctx, system.CommandRequest{Binary: m.cfg.Paths.SystemctlBinary, Args: []string{"is-enabled", name}, Timeout: 5 * time.Second})
 	boot := strings.TrimSpace(enRes.Stdout)
+	// Missing units can have no is-enabled output. Keep them distinct from
+	// a command failure so optional packages can still be installed.
+	if res.ExitCode == 4 && active == "inactive" && boot == "" && enRes.ExitCode > 0 {
+		return platform.ServiceStatus{Name: name, ActiveState: active, LoadState: "not-found"}, nil
+	}
+	if boot == "" || enRes.ExitCode < 0 || (err != nil && boot != "disabled" && boot != "masked" && boot != "masked-runtime" && boot != "not-found" && boot != "bad") {
+		return platform.ServiceStatus{Name: name}, errors.New("could not read service startup state")
+	}
 	status := platform.ServiceStatus{Name: name, Active: active == "active", ActiveState: active, Enabled: boot == "enabled", UnitFileState: boot, RawOutput: active}
 	if status.Active {
 		status.SubState = "running"
@@ -410,6 +418,9 @@ export GOCACHE="${GOCACHE:-$XDG_CACHE_HOME/go-build}"
 export GOPATH="${GOPATH:-$XDG_DATA_HOME/go}"
 mkdir -p "$GOCACHE" "$GOPATH/pkg/mod" >/dev/null 2>&1 || true
 export HISTFILE="$state_root/.bash_history"
+deploycp() {
+  /usr/local/libexec/deploycp-transfer docker-read "$DEPLOYCP_RUNTIME_CONTROL_SOCKET" "$@"
+}
 systemctl() {
   if [ -z "${DEPLOYCP_RUNTIME_CONTROL_SOCKET:-}" ]; then
     echo "DeployCP runtime control is unavailable in this session." >&2

@@ -24,6 +24,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/middleware"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
@@ -391,7 +392,7 @@ func (h *ElfinderHandler) fileCommand(c *fiber.Ctx, site *models.Website, root s
 	case "extract":
 		return h.cmdExtract(c, site, root)
 	default:
-		return c.JSON(fiber.Map{"error": "unknown command: " + cmd})
+		return fileError(c, "Unknown file manager command.")
 	}
 }
 
@@ -403,18 +404,18 @@ func (h *ElfinderHandler) cmdOpen(c *fiber.Ctx, root string) error {
 	if init != "1" && target != "" {
 		d, err := h.resolveTarget(root, target)
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "Folder unavailable. Refresh the file list."})
+			return fileError(c, "Folder unavailable. Refresh the file list.")
 		}
 		dir = d
 	}
 
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return c.JSON(fiber.Map{"error": "Folder unavailable. Refresh the file list."})
+		return fileError(c, "Folder unavailable. Refresh the file list.")
 	}
 	files, err := listElfDir(root, dir)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Cannot read this folder. Check its permissions."})
+		return fileError(c, "Cannot read this folder. Check its permissions.")
 	}
 	cwd := buildElfEntry(root, dir, info)
 
@@ -480,11 +481,11 @@ func elfSubdirs(root, dir string) ([]elfEntry, error) {
 func (h *ElfinderHandler) cmdTree(c *fiber.Ctx, root string) error {
 	dir, err := h.resolveTarget(root, c.FormValue("target"))
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Folder unavailable."})
+		return fileError(c, "Folder unavailable.")
 	}
 	tree, err := elfSubdirs(root, dir)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Cannot list subfolders. Check folder permissions."})
+		return fileError(c, "Cannot list subfolders. Check folder permissions.")
 	}
 	return c.JSON(fiber.Map{"tree": tree})
 }
@@ -492,14 +493,14 @@ func (h *ElfinderHandler) cmdTree(c *fiber.Ctx, root string) error {
 func (h *ElfinderHandler) cmdParents(c *fiber.Ctx, root string) error {
 	dir, err := h.resolveTarget(root, c.FormValue("target"))
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Folder unavailable."})
+		return fileError(c, "Folder unavailable.")
 	}
 	tree := []elfEntry{}
 	for dir != root && pathWithinRoot(root, dir) {
 		dir = filepath.Dir(dir)
 		dirs, err := elfSubdirs(root, dir)
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "Cannot read the parent folder."})
+			return fileError(c, "Cannot read the parent folder.")
 		}
 		tree = append(tree, dirs...)
 	}
@@ -509,11 +510,11 @@ func (h *ElfinderHandler) cmdParents(c *fiber.Ctx, root string) error {
 func (h *ElfinderHandler) cmdLs(c *fiber.Ctx, root string) error {
 	dir, err := h.resolveTarget(root, c.FormValue("target"))
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Folder unavailable."})
+		return fileError(c, "Folder unavailable.")
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Cannot read this folder. Check its permissions."})
+		return fileError(c, "Cannot read this folder. Check its permissions.")
 	}
 	names := make([]string, 0, len(entries))
 	for _, d := range entries {
@@ -529,27 +530,27 @@ func validEntryName(name string) bool {
 
 func entryError(c *fiber.Ctx, err error, fallback string) error {
 	if os.IsExist(err) {
-		return c.JSON(fiber.Map{"error": "That name is already in use. Choose another name."})
+		return fileError(c, "That name is already in use. Choose another name.")
 	}
-	return c.JSON(fiber.Map{"error": fallback})
+	return fileError(c, fallback)
 }
 
 func (h *ElfinderHandler) cmdCreate(c *fiber.Ctx, site *models.Website, root string, folder bool) error {
 	dir, err := h.resolveTarget(root, c.FormValue("target", c.Query("target")))
 	name := c.FormValue("name", c.Query("name"))
 	if err != nil || !validEntryName(name) {
-		return c.JSON(fiber.Map{"error": "Choose a valid folder and enter a name without slashes."})
+		return fileError(c, "Choose a valid folder and enter a name without slashes.")
 	}
 	path := filepath.Join(dir, name)
 	if err := ensureCreatablePathWithinRoot(root, path); err != nil {
-		return c.JSON(fiber.Map{"error": "Invalid creation destination."})
+		return fileError(c, "Invalid creation destination.")
 	}
 	if err := h.createForSite(c.Context(), site, path, folder); err != nil {
 		return entryError(c, err, "Could not create the item. Check the name and folder permissions.")
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Could not verify the new item. Refresh the folder."})
+		return fileError(c, "Could not verify the new item. Refresh the folder.")
 	}
 	return c.JSON(fiber.Map{"added": []elfEntry{buildElfEntry(root, path, info)}})
 }
@@ -559,18 +560,18 @@ func (h *ElfinderHandler) cmdRename(c *fiber.Ctx, site *models.Website, root str
 	name := c.FormValue("name", c.Query("name"))
 	abs, err := h.resolveTarget(root, target)
 	if err != nil || abs == root || !validEntryName(name) {
-		return c.JSON(fiber.Map{"error": "Select a valid item and enter a name without slashes."})
+		return fileError(c, "Select a valid item and enter a name without slashes.")
 	}
 	newPath := filepath.Join(filepath.Dir(abs), name)
 	if err := ensureCreatablePathWithinRoot(root, newPath); err != nil {
-		return c.JSON(fiber.Map{"error": "Invalid rename destination."})
+		return fileError(c, "Invalid rename destination.")
 	}
 	if err := h.renameForSite(c.Context(), site, abs, newPath); err != nil {
 		return entryError(c, err, "Could not rename the item. Check the name and folder permissions.")
 	}
 	info, err := os.Lstat(newPath)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Could not verify the renamed item. Refresh the folder."})
+		return fileError(c, "Could not verify the renamed item. Refresh the folder.")
 	}
 	return c.JSON(fiber.Map{"added": []elfEntry{buildElfEntry(root, newPath, info)}, "removed": []string{target}})
 }
@@ -610,7 +611,7 @@ func (h *ElfinderHandler) cmdRm(c *fiber.Ctx, site *models.Website, root string)
 		removed = append(removed, hash)
 	}
 	if len(removed) == 0 {
-		return c.JSON(fiber.Map{"error": "Select an item to delete."})
+		return fileError(c, "Select an item to delete.")
 	}
 	return c.JSON(fiber.Map{"removed": removed})
 }
@@ -619,11 +620,11 @@ func (h *ElfinderHandler) cmdUpload(c *fiber.Ctx, site *models.Website, root str
 	target := c.FormValue("target")
 	dir, err := h.resolveTarget(root, target)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Upload folder unavailable. Refresh the file list."})
+		return fileError(c, "Upload folder unavailable. Refresh the file list.")
 	}
 	form, err := c.MultipartForm()
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "no files"})
+		return fileError(c, "no files")
 	}
 
 	var added []elfEntry
@@ -632,15 +633,15 @@ func (h *ElfinderHandler) cmdUpload(c *fiber.Ctx, site *models.Website, root str
 	for _, fh := range files {
 		name := filepath.Base(fh.Filename)
 		if name == "." || name == ".." {
-			return c.JSON(fiber.Map{"error": "Could not save the uploaded file"})
+			return fileError(c, "Could not save the uploaded file")
 		}
 		dest := filepath.Join(dir, name)
 		if ensureCreatablePathWithinRoot(root, dest) != nil {
-			return c.JSON(fiber.Map{"error": "Could not save the uploaded file"})
+			return fileError(c, "Could not save the uploaded file")
 		}
 		src, err := fh.Open()
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "Could not save the uploaded file"})
+			return fileError(c, "Could not save the uploaded file")
 		}
 		if h.canRunAsSiteUser(site) {
 			err = checkUploadTarget(dest, overwrite)
@@ -659,16 +660,16 @@ func (h *ElfinderHandler) cmdUpload(c *fiber.Ctx, site *models.Website, root str
 			return uploadConflict(c)
 		}
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "Could not save the uploaded file"})
+			return fileError(c, "Could not save the uploaded file")
 		}
 		info, err := os.Stat(dest)
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "Could not verify the uploaded file. Refresh the folder."})
+			return fileError(c, "Could not verify the uploaded file. Refresh the folder.")
 		}
 		added = append(added, buildElfEntry(root, dest, info))
 	}
 	if len(added) == 0 {
-		return c.JSON(fiber.Map{"error": "No files saved"})
+		return fileError(c, "No files saved")
 	}
 	return c.JSON(fiber.Map{"added": added})
 }
@@ -682,7 +683,7 @@ func (h *ElfinderHandler) cmdGet(c *fiber.Ctx, root string) error {
 	target := c.FormValue("target", c.Query("target"))
 	abs, err := h.resolveTarget(root, target)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "File unavailable. Refresh the file list."})
+		return fileError(c, "File unavailable. Refresh the file list.")
 	}
 	data, err := readEditorFile(abs)
 	if err != nil {
@@ -711,7 +712,7 @@ func readEditorText(f *os.File) ([]byte, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(f, editorLimit+1))
 	if len(data) > editorLimit {
-		return nil, fmt.Errorf(editorLimitMessage)
+		return nil, feedback.Failure("EDITOR_LIMIT", editorLimitMessage, "")
 	}
 	if err != nil || !utf8.Valid(data) {
 		return nil, fmt.Errorf("Cannot read this file as UTF-8 text.")
@@ -721,35 +722,35 @@ func readEditorText(f *os.File) ([]byte, error) {
 
 func (h *ElfinderHandler) cmdPut(c *fiber.Ctx, site *models.Website, root string) error {
 	if c.Method() != fiber.MethodPost || !submittedField(c, "content") {
-		return c.JSON(fiber.Map{"error": "Missing editor content."})
+		return fileError(c, "Missing editor content.")
 	}
 	content := c.FormValue("content")
 	if len(content) > editorLimit {
-		return c.JSON(fiber.Map{"error": editorLimitMessage})
+		return c.JSON(publicError(c, feedback.Failure("EDITOR_LIMIT", editorLimitMessage, "")))
 	}
 	abs, err := h.resolveTarget(root, c.FormValue("target"))
 	if err != nil || !utf8.ValidString(content) {
-		return c.JSON(fiber.Map{"error": "Invalid editor target or text."})
+		return fileError(c, "Invalid editor target or text.")
 	}
 	// Each panel request runs in a separate worker. Hold the file lock
 	// from the revision check through publication, then release on close.
 	if !submittedField(c, "revision") || c.FormValue("revision") == "" {
-		return c.JSON(fiber.Map{"error": "Missing file revision. Copy your edits and reopen the file before saving."})
+		return fileError(c, "Missing file revision. Copy your edits and reopen the file before saving.")
 	}
 	lock, err := os.OpenFile(abs, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Cannot open this file for editing."})
+		return fileError(c, "Cannot open this file for editing.")
 	}
 	defer lock.Close()
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		return c.JSON(fiber.Map{"error": "File is busy. Your edits have not been saved."})
+		return fileError(c, "File is busy. Your edits have not been saved.")
 	}
 	// A previous save may have replaced the file between opening and locking it.
 	current, err := readEditorText(lock)
 	locked, statErr := lock.Stat()
 	onDisk, pathErr := os.Lstat(abs)
 	if err != nil || statErr != nil || pathErr != nil || !os.SameFile(locked, onDisk) || editorRevision(current) != c.FormValue("revision") {
-		return c.JSON(fiber.Map{"error": "File changed on disk. Copy your edits and reopen the file to compare."})
+		return fileError(c, "File changed on disk. Copy your edits and reopen the file to compare.")
 	}
 	if h.base == nil || h.base.Config.Features.PlatformMode == "dryrun" {
 		// The managed worker is already running as the site user.
@@ -758,11 +759,11 @@ func (h *ElfinderHandler) cmdPut(c *fiber.Ctx, site *models.Website, root string
 		err = h.writeFileForSite(c.Context(), site, abs, []byte(content), 0664, true)
 	}
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Could not save this file. Check permissions and available disk space."})
+		return fileError(c, "Could not save this file. Check permissions and available disk space.")
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Could not verify the saved file. Refresh the folder before retrying."})
+		return fileError(c, "Could not verify the saved file. Refresh the folder before retrying.")
 	}
 	return c.JSON(fiber.Map{"changed": []elfEntry{buildElfEntry(root, abs, info)}, "revision": editorRevision([]byte(content))})
 }
@@ -774,11 +775,11 @@ func (h *ElfinderHandler) cmdPaste(c *fiber.Ctx, site *models.Website, root stri
 
 	destDir, err := h.resolveTarget(root, dst)
 	if err != nil || len(targets) == 0 {
-		return c.JSON(fiber.Map{"error": "Select items and a valid destination folder."})
+		return fileError(c, "Select items and a valid destination folder.")
 	}
 	resolvedDest, err := realPath(destDir)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Destination folder is unavailable."})
+		return fileError(c, "Destination folder is unavailable.")
 	}
 
 	var added []elfEntry
@@ -786,18 +787,18 @@ func (h *ElfinderHandler) cmdPaste(c *fiber.Ctx, site *models.Website, root stri
 	for _, hash := range targets {
 		srcPath, err := h.resolveTarget(root, hash)
 		if err != nil || srcPath == root {
-			return c.JSON(fiber.Map{"error": "The selected item is unavailable."})
+			return fileError(c, "The selected item is unavailable.")
 		}
 		src, err := os.Lstat(srcPath)
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "The selected item is unavailable."})
+			return fileError(c, "The selected item is unavailable.")
 		}
 		if src.IsDir() && insideDirectory(src, resolvedDest) {
-			return c.JSON(fiber.Map{"error": "Choose a destination outside the selected folder."})
+			return fileError(c, "Choose a destination outside the selected folder.")
 		}
 		dstPath, err := nextAvailablePath(filepath.Join(destDir, filepath.Base(srcPath)))
 		if err != nil || ensureCreatablePathWithinRoot(root, dstPath) != nil {
-			return c.JSON(fiber.Map{"error": "Invalid paste destination."})
+			return fileError(c, "Invalid paste destination.")
 		}
 		if cut {
 			if err := h.renameForSite(c.Context(), site, srcPath, dstPath); err != nil {
@@ -809,7 +810,7 @@ func (h *ElfinderHandler) cmdPaste(c *fiber.Ctx, site *models.Website, root stri
 		}
 		info, err := os.Lstat(dstPath)
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "Could not verify the pasted item. Refresh the folder."})
+			return fileError(c, "Could not verify the pasted item. Refresh the folder.")
 		}
 		added = append(added, buildElfEntry(root, dstPath, info))
 	}
@@ -837,7 +838,7 @@ func (h *ElfinderHandler) cmdSearch(c *fiber.Ctx, root string) error {
 	target := c.FormValue("target", c.Query("target"))
 	dir, err := h.resolveTarget(root, target)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Search folder unavailable."})
+		return fileError(c, "Search folder unavailable.")
 	}
 
 	var results []elfEntry
@@ -872,7 +873,7 @@ func (h *ElfinderHandler) cmdSize(c *fiber.Ctx, root string) error {
 	for _, hash := range targets {
 		abs, err := h.resolveTarget(root, hash)
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "The selected item is unavailable."})
+			return fileError(c, "The selected item is unavailable.")
 		}
 		err = filepath.WalkDir(abs, func(_ string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -885,7 +886,7 @@ func (h *ElfinderHandler) cmdSize(c *fiber.Ctx, root string) error {
 			return err
 		})
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "Cannot calculate the full size. Check folder permissions."})
+			return fileError(c, "Cannot calculate the full size. Check folder permissions.")
 		}
 	}
 	return c.JSON(fiber.Map{"size": total})
@@ -895,11 +896,11 @@ func (h *ElfinderHandler) cmdFile(c *fiber.Ctx, root string) error {
 	target := c.FormValue("target", c.Query("target"))
 	abs, err := h.resolveTarget(root, target)
 	if err != nil {
-		return c.Status(400).SendString("File unavailable.")
+		return fiber.NewError(400, "File unavailable.")
 	}
 	info, err := os.Stat(abs)
 	if err != nil || !info.Mode().IsRegular() {
-		return c.Status(404).SendString("not found")
+		return fiber.ErrNotFound
 	}
 	dl := c.Query("download") == "1"
 	if dl {
@@ -984,29 +985,29 @@ func nextAvailablePath(path string) (string, error) {
 func (h *ElfinderHandler) cmdChmod(c *fiber.Ctx, site *models.Website, root string) error {
 	targets := elfTargets(c, true)
 	if len(targets) == 0 {
-		return c.JSON(fiber.Map{"error": "Select an item to change permissions."})
+		return fileError(c, "Select an item to change permissions.")
 	}
 	mode := c.FormValue("mode", c.Query("mode"))
 	perm, err := strconv.ParseUint(mode, 8, 9)
 	if err != nil || len(mode) < 3 || len(mode) > 4 {
-		return c.JSON(fiber.Map{"error": "Use a permission mode from 000 to 777, such as 0644."})
+		return fileError(c, "Use a permission mode from 000 to 777, such as 0644.")
 	}
 	var changed []elfEntry
 	for _, hash := range targets {
 		abs, err := h.resolveTarget(root, hash)
 		if err != nil || abs == root {
-			return c.JSON(fiber.Map{"error": "Select an existing file or folder."})
+			return fileError(c, "Select an existing file or folder.")
 		}
 		info, err := os.Lstat(abs)
 		if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
-			return c.JSON(fiber.Map{"error": "Permissions can only be changed on regular files and folders."})
+			return fileError(c, "Permissions can only be changed on regular files and folders.")
 		}
 		if err := h.chmodForSite(c.Context(), site, abs, os.FileMode(perm)); err != nil {
-			return c.JSON(fiber.Map{"error": "Could not change permissions. Check ownership and access."})
+			return fileError(c, "Could not change permissions. Check ownership and access.")
 		}
 		updated, err := os.Lstat(abs)
 		if err != nil || !os.SameFile(info, updated) || updated.Mode().Perm() != os.FileMode(perm) {
-			return c.JSON(fiber.Map{"error": "Could not verify permissions. Refresh the folder."})
+			return fileError(c, "Could not verify permissions. Refresh the folder.")
 		}
 		changed = append(changed, buildElfEntry(root, abs, updated))
 	}
@@ -1016,7 +1017,7 @@ func (h *ElfinderHandler) cmdChmod(c *fiber.Ctx, site *models.Website, root stri
 func (h *ElfinderHandler) cmdArchive(c *fiber.Ctx, site *models.Website, root string) error {
 	targets := elfTargets(c, false)
 	if len(targets) == 0 {
-		return c.JSON(fiber.Map{"error": "no targets"})
+		return fileError(c, "no targets")
 	}
 	name := strings.TrimSpace(c.FormValue("name", c.Query("name")))
 	if name == "" {
@@ -1026,37 +1027,37 @@ func (h *ElfinderHandler) cmdArchive(c *fiber.Ctx, site *models.Website, root st
 		name += ".zip"
 	}
 	if !validEntryName(name) {
-		return c.JSON(fiber.Map{"error": "Enter an archive name without slashes."})
+		return fileError(c, "Enter an archive name without slashes.")
 	}
 	var parentDir string
 	var names []string
 	for _, hash := range targets {
 		abs, err := h.resolveTarget(root, hash)
 		if err != nil || abs == root {
-			return c.JSON(fiber.Map{"error": "An item is unavailable. Refresh the selection before compressing."})
+			return fileError(c, "An item is unavailable. Refresh the selection before compressing.")
 		}
 		if parentDir == "" {
 			parentDir = filepath.Dir(abs)
 		}
 		rel, err := filepath.Rel(parentDir, abs)
 		if err != nil || !filepath.IsLocal(rel) {
-			return c.JSON(fiber.Map{"error": "Select items from the same folder."})
+			return fileError(c, "Select items from the same folder.")
 		}
 		names = append(names, rel)
 	}
 	archivePath := filepath.Join(parentDir, name)
 	if err := ensureCreatablePathWithinRoot(root, archivePath); err != nil {
-		return c.JSON(fiber.Map{"error": "Invalid archive destination."})
+		return fileError(c, "Invalid archive destination.")
 	}
 	if err := writeZipArchive(root, archivePath, parentDir, names); err != nil {
 		return c.JSON(publicError(c, err))
 	}
 	if err := h.ensureOwnedBySiteUser(c.Context(), site, archivePath); err != nil {
-		return c.JSON(fiber.Map{"error": "Archive created, but ownership could not be set."})
+		return fileError(c, "Archive created, but ownership could not be set.")
 	}
 	info, err := os.Stat(archivePath)
 	if err != nil {
-		return c.JSON(fiber.Map{"error": "Could not verify the archive. Refresh the folder."})
+		return fileError(c, "Could not verify the archive. Refresh the folder.")
 	}
 	entry := buildElfEntry(root, archivePath, info)
 	return c.JSON(fiber.Map{"added": []elfEntry{entry}})
@@ -1065,25 +1066,25 @@ func (h *ElfinderHandler) cmdArchive(c *fiber.Ctx, site *models.Website, root st
 func (h *ElfinderHandler) cmdExtract(c *fiber.Ctx, site *models.Website, root string) error {
 	targets := elfTargets(c, true)
 	if len(targets) == 0 {
-		return c.JSON(fiber.Map{"error": "no targets"})
+		return fileError(c, "no targets")
 	}
 
 	var added []elfEntry
 	for _, hash := range targets {
 		abs, err := h.resolveTarget(root, hash)
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "Archive unavailable. Refresh the selection."})
+			return fileError(c, "Archive unavailable. Refresh the selection.")
 		}
 		info, err := os.Lstat(abs)
 		if err != nil || !info.Mode().IsRegular() {
-			return c.JSON(fiber.Map{"error": "Select a regular archive file."})
+			return fileError(c, "Select a regular archive file.")
 		}
 		destDir, err := uniqueExtractDir(filepath.Dir(abs), info.Name())
 		if err != nil {
-			return c.JSON(fiber.Map{"error": "Could not select an extraction folder."})
+			return fileError(c, "Could not select an extraction folder.")
 		}
 		if err := ensureCreatablePathWithinRoot(root, destDir); err != nil {
-			return c.JSON(fiber.Map{"error": "Invalid extraction folder."})
+			return fileError(c, "Invalid extraction folder.")
 		}
 		err = extractUpload(root, abs, destDir)
 		if err != nil {
@@ -1091,7 +1092,7 @@ func (h *ElfinderHandler) cmdExtract(c *fiber.Ctx, site *models.Website, root st
 		}
 		extractedInfo, statErr := os.Stat(destDir)
 		if statErr != nil || h.ensureOwnedBySiteUser(c.Context(), site, destDir) != nil {
-			return c.JSON(fiber.Map{"error": "Could not verify the extracted folder and its ownership."})
+			return fileError(c, "Could not verify the extracted folder and its ownership.")
 		}
 		added = append(added, buildElfEntry(root, destDir, extractedInfo))
 	}
@@ -1521,4 +1522,14 @@ func cleanCopyStage(stage string) {
 	})
 	root.Close()
 	_ = os.RemoveAll(stage)
+}
+
+// The connector reports command errors in a successful HTTP response.
+// Keep the error string for existing file clients alongside the richer notice.
+func fileError(c *fiber.Ctx, title string) error {
+	n := feedback.Failure("FILE_OPERATION", title, "")
+	if strings.HasPrefix(title, "Archive created,") {
+		n.Kind = "warning"
+	}
+	return c.JSON(publicError(c, n))
 }

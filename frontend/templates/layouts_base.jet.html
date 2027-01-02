@@ -45,7 +45,7 @@
   </script>
   <div id="ui-root" class="app-shell">
 
-    <div id="dc-shell" data-managed="{{ if HostManaged && CanAccessSettings }}true{{ else }}false{{ end }}" data-name="{{ AppName }}" data-logo-name="{{ marks.Name }}" data-logo-path="{{ marks.Mark().Path }}"{{ if Page == "settings_index" }} data-logo-id="{{ marks.Logo }}" data-favicon="{{ marks.Favicon }}"{{ end }} data-token="{{ CSRFToken }}" data-host="{{ if isset(PanelHost) }}{{ PanelHost }}{{ end }}" data-title="{{ Title }}" data-role="{{ AuthUserRole }}" data-admin="{{ if CanAccessSettings }}true{{ else }}false{{ end }}" data-version="{{ AppVersion }}{{ if AppVersionIsDev && AppVersion!="dev" }} dev{{ end }}" data-user="{{ if AuthUser }}{{ authUserLabel(AuthUser) }}{{ else }}Account{{ end }}" data-theme="{{ if isset(ThemeChoice) }}{{ ThemeChoice }}{{ end }}" data-accent="{{ if isset(Accent) }}{{ Accent }}{{ end }}">
+    <div id="dc-shell" data-panel-accent="{{ PanelAccent }}" data-panel-color="{{ accentColor(PanelAccent) }}" data-personal-accent="{{ PersonalAccent }}" data-managed="{{ if HostManaged && CanAccessSettings }}true{{ else }}false{{ end }}" data-name="{{ AppName }}" data-logo-name="{{ marks.Name }}" data-logo-path="{{ marks.Mark().Path }}"{{ if Page == "settings_index" }} data-logo-id="{{ marks.Logo }}" data-favicon="{{ marks.Favicon }}"{{ end }} data-token="{{ CSRFToken }}" data-host="{{ if isset(PanelHost) }}{{ PanelHost }}{{ end }}" data-title="{{ Title }}" data-role="{{ AuthUserRole }}" data-admin="{{ if CanAccessSettings }}true{{ else }}false{{ end }}" data-version="{{ AppVersion }}{{ if AppVersionIsDev && AppVersion!="dev" }} dev{{ end }}" data-user="{{ if AuthUser }}{{ authUserLabel(AuthUser) }}{{ else }}Account{{ end }}" data-theme="{{ if isset(ThemeChoice) }}{{ ThemeChoice }}{{ end }}" data-accent="{{ if isset(Accent) }}{{ Accent }}{{ end }}">
       <div class="dc-preview" aria-hidden="true">
         <div class="dc shell-nav">
           <div class="shell-brand">
@@ -86,7 +86,7 @@
 
         {{ end }}
         {{ if Flash != "" }}
-          <div id="app-flash" class="flash-banner dc-fallback-content" {{ if isset(Notice) }}data-kind="{{ Notice.Kind }}" data-code="{{ Notice.Code }}" data-reference="{{ Notice.Reference }}" data-hint="{{ Notice.Hint }}"{{ end }} data-flash="{{ Flash }}">{{ Flash }}</div>
+          <div id="app-flash" class="flash-banner dc-fallback-content" {{ if isset(Notice) }}data-kind="{{ Notice.Kind }}" data-code="{{ Notice.Code }}" data-reference="{{ Notice.Reference }}" data-hint="{{ Notice.Hint }}" data-action="{{ Notice.Action }}" data-resource="{{ Notice.Resource }}"{{ end }} data-flash="{{ Flash }}">{{ Flash }}</div>
         {{ end }}
 
         <div class="page-body">

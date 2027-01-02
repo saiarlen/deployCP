@@ -54,6 +54,7 @@ onUnmounted(()=>{
      <strong>{{job.name}}</strong>
      <p>{{job.site?job.site+' · ':''}}#{{job.id}}<template v-if="job.stage"> · {{job.stage}}</template></p>
      <p v-if="job.detail">{{job.detail}}</p>
+     <small v-if="job.code">{{job.code}}<template v-if="job.reference"> · Reference {{job.reference}}</template></small>
     </div>
     <div class="shell-outcome">
      <span :class="job.state">{{job.state==='complete'?'Completed':job.state}}</span>

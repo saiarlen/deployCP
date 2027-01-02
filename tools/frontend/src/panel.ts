@@ -1,4 +1,6 @@
 import {createApp,h} from 'vue'
+import {protectDrafts} from './drafts'
+import {responseError,jobFailure,jobStatus} from './request'
 import Feedback from './Feedback.vue'
 import Confirm from './Confirm.vue'
 import {apply,request,tell,type Notice} from './client'
@@ -19,7 +21,7 @@ import './loading.css'
 declare global{
   interface Window{
     lucide:{icons:Record<string,[string,object,[string,object][]]>,createIcons:()=>void}
-    panel:{request:typeof request,tell:typeof tell,historyChart:typeof historyChart,
+    panel:{responseError:typeof responseError,jobFailure:typeof jobFailure,jobStatus:typeof jobStatus,request:typeof request,tell:typeof tell,historyChart:typeof historyChart,
       ask?:(message:string,options?:{title?:string,cta?:string,expected?:string,label?:string,hint?:string})=>Promise<boolean>}
   }
 }
@@ -43,12 +45,12 @@ function historyChart(el:HTMLElement, samples:Parameters<typeof import('./docker
   }).catch(()=>{if(!disposed)el.textContent='Chart unavailable. Reopen history to retry.'})
   return ()=>{disposed=true;dispose?.()}
 }
-window.panel={tell,request,historyChart}
+window.panel={responseError,jobFailure,jobStatus,tell,request,historyChart}
 mount('#dc-feedback',Feedback)
 const flash=document.querySelector<HTMLElement>('[data-flash]')
 if(flash){
-  const {kind,title,code,hint,reference}=flash.dataset
-  tell({kind:(kind||'info') as Notice['kind'],title:title||flash.dataset.flash||'',code,hint,reference})
+  const {kind,title,code,hint,reference,resource,action}=flash.dataset
+  tell({kind:(kind||'info') as Notice['kind'],title:title||flash.dataset.flash||'',code,hint,reference,resource,action})
   flash.remove()
 }
 const secret=document.querySelector<HTMLDialogElement>('#issued-secret')
@@ -63,6 +65,7 @@ function loadFailure(title:string){
 }
 if(document.getElementById('dc-shell')){
   apply()
+  protectDrafts()
   mount('#dc-confirm',Confirm)
   import('./workspace').then(({Shell})=>mount('#dc-shell',Shell))
     .catch(()=>loadFailure('Could not load the panel controls.'))

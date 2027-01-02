@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/jobs"
 	"deploycp/internal/models"
@@ -151,11 +152,11 @@ func managedBackupPath(root string, site *models.Website, b *models.PlatformBack
 func authenticateBackup(file io.ReadSeeker, b *models.PlatformBackup, secret string) error {
 	tag, err := hex.DecodeString(b.DataMAC)
 	if err != nil || len(tag) != sha256.Size || secret == "" || b.ID == 0 {
-		return fmt.Errorf("invalid backup authentication")
+		return feedback.Failure("BACKUP_INTEGRITY", "invalid backup authentication", "Verify the backup file and original server key before restoring.")
 	}
 	mac := newBackupMAC(secret, b)
 	if _, err = io.Copy(mac, file); err != nil || !hmac.Equal(tag, mac.Sum(nil)) {
-		return fmt.Errorf("backup authentication failed")
+		return feedback.Failure("BACKUP_INTEGRITY", "backup authentication failed", "Verify the backup file and original server key before restoring.")
 	}
 	_, err = file.Seek(0, io.SeekStart)
 	return err
@@ -185,7 +186,7 @@ func (p restorePlan) stage(file io.ReadSeeker, backup *models.PlatformBackup, se
 		return nil, err
 	}
 	if _, err = io.Copy(io.Discard, in); err != nil || !hmac.Equal(tag, mac.Sum(nil)) {
-		return nil, fmt.Errorf("backup authentication failed")
+		return nil, feedback.Failure("BACKUP_INTEGRITY", "backup authentication failed", "Verify the backup file and original server key before restoring.")
 	}
 	if err = p.checkManifest(stage); err != nil {
 		return nil, err
@@ -211,7 +212,7 @@ func (p restorePlan) stage(file io.ReadSeeker, backup *models.PlatformBackup, se
 
 func (p restorePlan) checkManifest(s *dataStage) error {
 	m := s.manifest
-	mismatch := errors.New("backup data stores do not match current platform connections")
+	mismatch := feedback.Failure("RESTORE_CONNECTIONS", "backup data stores do not match current platform connections", "Check the database and Redis connections before retrying.")
 	if len(m.Databases) != len(p.sql) || len(m.Redis) != len(p.caches) {
 		return mismatch
 	}

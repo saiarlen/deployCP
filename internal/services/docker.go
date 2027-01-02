@@ -17,6 +17,7 @@ import (
 	"deploycp/internal/jobs"
 	"deploycp/internal/models"
 	"deploycp/internal/system"
+	"deploycp/internal/utils"
 )
 
 func (s *WebsiteService) Docker(ctx context.Context, site *models.Website, req containers.Request, actor *uint, ip string) (containers.Summary, error) {
@@ -26,6 +27,13 @@ func (s *WebsiteService) Docker(ctx context.Context, site *models.Website, req c
 	return s.dockerCall(ctx, site, req, actor, ip, nil, nil)
 }
 
+func (s *WebsiteService) DockerLogs(ctx context.Context, site *models.Website, req containers.Request, actor *uint, ip string, dump io.Writer) error {
+	if req.Action != "logs" || !req.Download {
+		return errors.New("invalid log request")
+	}
+	_, err := s.dockerCall(ctx, site, req, actor, ip, nil, dump)
+	return err
+}
 func (s *WebsiteService) DockerDatabase(ctx context.Context, site *models.Website, req containers.Request, actor *uint, ip string, sql []byte, dump io.Writer) (containers.Summary, error) {
 	if req.Action != "database" || req.Check() != nil {
 		return containers.Summary{}, errors.New("invalid database operation")
@@ -36,10 +44,11 @@ func (s *WebsiteService) DockerDatabase(ctx context.Context, site *models.Websit
 // Keep large SQL bodies out of the control socket. Close the local file
 // even when the helper rejects the request before consuming its input.
 func databaseTransfer(req containers.Request, sql []byte, dump io.Writer, send func(*os.File) (string, error)) (string, error) {
-	if !req.DatabasePipe() {
+	if !req.TransferPipe() {
 		return send(nil)
 	}
-	if req.DB.Mode == "export" && dump == nil || len(sql) > containers.MaxSQL {
+	exporting := req.DB.Mode == "export" || req.Download
+	if exporting && dump == nil || len(sql) > containers.MaxSQL {
 		return "", errors.New("invalid SQL transfer")
 	}
 	reader, writer, e := os.Pipe()
@@ -47,17 +56,17 @@ func databaseTransfer(req containers.Request, sql []byte, dump io.Writer, send f
 		return "", errors.New("database transfer unavailable")
 	}
 	child, local := reader, writer
-	if req.DB.Mode == "export" {
+	if exporting {
 		child, local = writer, reader
 	}
 	done := make(chan error, 1)
 	go func() {
 		defer local.Close()
 		var err error
-		if req.DB.Mode == "export" {
+		if exporting {
 			var n int64
 			n, err = io.Copy(dump, io.LimitReader(local, containers.MaxDump+1))
-			if n > containers.MaxDump || n == 0 {
+			if n > containers.MaxDump || n == 0 && !req.Download {
 				err = errors.New("empty or oversized dump")
 			}
 		} else {
@@ -68,6 +77,9 @@ func databaseTransfer(req containers.Request, sql []byte, dump io.Writer, send f
 	out, err := send(child)
 	child.Close()
 	if e := <-done; e != nil && err == nil {
+		if req.Download {
+			return "", errors.New("log export exceeds 256 MiB or failed. Choose a shorter range")
+		}
 		err = errors.New("SQL transfer failed. Exports are limited to 256 MiB")
 	}
 	return out, err
@@ -97,6 +109,8 @@ func (s *WebsiteService) dockerCall(ctx context.Context, site *models.Website, r
 		if req.Action == "install" {
 			stage, _ := strconv.Atoi(data)
 			err = jobs.DockerSetupFailure(stage)
+		} else if req.Action == "logs" && data == utils.ErrLogDates.Error() {
+			err = utils.ErrLogDates
 		} else if data != "" && len(data) <= 300 {
 			err = errors.New(data)
 		} else {

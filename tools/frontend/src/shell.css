@@ -18,7 +18,13 @@ body[data-page] .app-main :is(a,button,input,select,textarea,[tabindex],:target)
 .shell-tools{gap:6px;margin-left:auto}
 .shell-path{min-width:0;gap:10px;font-size:14px;font-weight:550}
 .shell-path a{color:var(--muted)}
-.shell-path .shell-back{display:flex;gap:10px;align-items:center;color:var(--text)}
+.shell-path .shell-back{display:flex;gap:9px;align-items:center;flex:none;min-height:38px;color:var(--text)}
+.shell-path .shell-back:hover{color:var(--accent)}
+.shell-path .shell-back .lucide,.shell-path>.lucide{flex:none}
+.shell-path .shell-site{font-weight:600}
+.shell-path .shell-section{flex:none;color:var(--muted);font-weight:450}
+.shell-group{overflow-wrap:anywhere}
+#dc-shell[data-v-app]~.app-main .pc header>a,.dc-loading .pc header>a{display:none}
 .shell-path>.lucide{width:14px;color:var(--quiet)}
 .shell-host span,.shell-path>span,.shell-brand span,.shell-user span,.shell-result>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .shell-host{gap:9px;font-size:12.5px;font-weight:530;padding:12px 10px;background:color-mix(in srgb,var(--surface) 72%,transparent);border:1px solid var(--line);border-radius:11px}
@@ -107,6 +113,9 @@ body[data-page] .app-main :is(a,button,input,select,textarea,[tabindex],:target)
 @media(max-width:900px){body[data-page]{--rail:0px;--edge:14px;--bar:60px}
  .shell-bar,.app-footer{padding-inline:var(--edge)}
  .shell-drawer .shell-art{height:clamp(0px,100dvh - 705px,182px)}}
+@media(max-width:1050px){
+ .shell-path .shell-section,.shell-path .shell-site+.lucide{display:none}
+}
 @media(max-width:760px){
  body[data-page]{--gutter:14px;--bar:56px;--edge:8px;--foot:54px}
  .shell-inner{gap:6px}
@@ -120,7 +129,7 @@ body[data-page] .app-main :is(a,button,input,select,textarea,[tabindex],:target)
 }
 @media(max-width:480px){
  .shell-bar{padding-inline:7px}
- .shell-path a:not(.shell-back),.shell-back .lucide,.shell-path>.lucide,.finder-box .shell-dialog-foot{display:none}
+ .shell-path a:not(.shell-back),.shell-path>.lucide,.finder-box .shell-dialog-foot{display:none}
  .shell-dialog{top:4dvh;max-height:92dvh}
  .shell-dialog-head{padding:8px 9px 8px 14px}
  .shell-jobs .job{gap:9px;padding:10px 6px}
@@ -130,6 +139,10 @@ body[data-page] .app-main :is(a,button,input,select,textarea,[tabindex],:target)
  .shell-inner{gap:4px}
  .shell-tools{gap:0}
  .shell-back{line-height:1.2}
+ .shell-path .shell-back{min-width:38px;justify-content:center;flex-shrink:1;overflow:hidden}
+ .shell-back span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+ .shell-path:has(.shell-site){gap:2px}
+ .shell-path:has(.shell-site) .shell-back span{display:none}
 }
 @media(pointer:coarse){
  .shell-inner .plain,.shell-tools .finder,.shell-brand .plain,.shell-dialog-head .plain{min-width:40px;height:42px}
@@ -137,3 +150,11 @@ body[data-page] .app-main :is(a,button,input,select,textarea,[tabindex],:target)
 }
 
 @media(max-width:360px){.app-footer{justify-content:center;align-content:center}}
+
+/* Keep the toolbar and footer on the same reading line as normal pages. */
+@media(min-width:901px){
+ .shell-bar,.app-footer{padding-inline:max(clamp(20px,2.7vw,54px),calc((100% - var(--rail) - 1540px)/2))}
+ body[data-page=platforms_show] :is(.shell-bar,.app-footer){
+  padding-inline:max(var(--gutter),calc((100% - var(--rail) - 1540px)/2))
+ }
+}

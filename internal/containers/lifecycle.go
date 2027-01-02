@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"deploycp/internal/utils"
 )
 
 func (r Release) job(k string) bool      { return slices.Contains(splitList(r.Options.Jobs), k) }
@@ -251,6 +253,9 @@ func (p *project) deploy(id string, rollback bool) error {
 	if e != nil {
 		return e
 	}
+	if !rollback && r.Review != nil && r.Review.Base != p.state.Active {
+		return errors.New("the live release changed. Review the latest files again")
+	}
 	return p.deployRelease(r)
 }
 
@@ -388,6 +393,9 @@ func (p *project) action(req Request, src io.Reader) error {
 	id := p.state.Active
 	switch req.Action {
 	case "validate":
+		if req.Revision != "" && req.Revision != id && !(id == "" && req.Revision == "new") {
+			return errors.New("the live release changed. Refresh before reviewing")
+		}
 		return p.stage(req.Options, src)
 	case "deploy", "rollback":
 		return p.deploy(req.Revision, req.Action == "rollback")
@@ -552,6 +560,9 @@ func probe(ctx context.Context, r Release) bool {
 	return res.StatusCode >= 200 && res.StatusCode < 300
 }
 func (p *project) status(r Release, stats, size bool) (Summary, error) {
+	return p.serviceState(r, stats, size, true)
+}
+func (p *project) serviceState(r Release, stats, size, healthCheck bool) (Summary, error) {
 	objs, e := p.inventory(r, size)
 	if e != nil {
 		return Summary{}, e
@@ -629,6 +640,10 @@ func (p *project) status(r Release, stats, size bool) (Summary, error) {
 		s.Status = "Unhealthy"
 	case starting:
 		s.Status = "Starting"
+	case !healthCheck:
+		// Log readers must not generate application requests or interfere with
+		// HTTP access logs. Ownership and resource verification still run above.
+		s.Status = "Running"
 	case !probe(p.ctx, r):
 		s.Status = "Unhealthy"
 	default:
@@ -664,46 +679,69 @@ func (p *project) stats(rows []Row, ids []string) {
 		}
 	}
 }
-func (p *project) view(req Request) (Summary, error) {
+func (p *project) view(req Request) (Summary, error) { return p.viewLogs(req, nil) }
+func (p *project) viewLogs(req Request, out io.Writer) (Summary, error) {
 	st := p.state
 	s := Summary{Status: "Awaiting deployment"}
+	if req.Action == "logs" && req.Service == "" && !req.All {
+		b, err := os.ReadFile(p.root + "/operation.log")
+		if err != nil && (!os.IsNotExist(err) || req.Download) {
+			return s, errors.New("no deployment output available")
+		}
+		output := maskLog(string(b), nil)
+		if req.Since != 0 || req.Until != 0 {
+			var filtered strings.Builder
+			window := utils.LogWindow{Since: req.Since, Until: req.Until, Zone: "UTC"}
+			if err := window.Copy(p.ctx, &filtered, strings.NewReader(output)); err != nil {
+				return s, err
+			}
+			output = filtered.String()
+		}
+		if req.Download {
+			if out == nil {
+				return s, errors.New("missing log output")
+			}
+			_, err := io.WriteString(out, output)
+			return s, err
+		}
+		lines := strings.Split(strings.TrimSpace(output), "\n")
+		s.Logs = strings.Join(lines[max(0, len(lines)-req.Lines):], "\n")
+		s.Truncated = len(lines) > req.Lines
+		s.Active = st.Active
+		return s, nil
+	}
 	if st.Active != "" && st.Interrupted == "" {
 		r, e := p.load(st.Active)
 		if e != nil {
 			return s, e
 		}
-		s, e = p.status(r, req.Action == "status" || req.Action == "sample" || req.Action == "storage", req.Action == "storage")
+		s, e = p.serviceState(r, req.Action == "status" || req.Action == "sample" || req.Action == "storage", req.Action == "storage", req.Action != "logs")
 		if e != nil {
 			return s, e
 		}
-		if req.Action == "logs" && req.Service != "" {
-			if r.Plan.Services[req.Service] == nil {
-				return s, invalid
+		if req.Action == "logs" && (req.Service != "" || req.All) {
+			if req.Release != "" && req.Release != r.ID {
+				return s, errors.New("the live release changed. Refresh the log sources")
 			}
-			for _, row := range s.Rows {
-				if row.Name == req.Service && row.ID != "" {
-					var w tail
-					if p.run(nil, &w, "logs", "--timestamps", "--tail", strconv.Itoa(req.Lines), row.ID) != nil {
-						return s, errors.New("logs unavailable")
-					}
-					s.Logs = redact(r, string(w.b))
-				}
+			s.Logs, s.Truncated, e = p.containerLogs(r, s.Rows, req, out)
+			if e != nil {
+				return s, e
 			}
 		}
 	}
-	if req.Action == "logs" && req.Service == "" {
-		b, _ := os.ReadFile(p.root + "/operation.log")
-		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-		s.Logs = strings.Join(lines[max(0, len(lines)-req.Lines):], "\n")
-	}
+
 	// An unapproved snapshot is never needed for health checks, routing
 	// or disaster recovery. Keep the active release usable if it is lost.
+	if req.Action == "logs" {
+		return Summary{Active: s.Active, Status: s.Status, Logs: s.Logs, Truncated: s.Truncated}, nil
+	}
 	if st.Pending != "" && req.Action != "sample" && st.Interrupted == "" {
 		r, e := p.load(st.Pending)
 		if e != nil {
 			st.Pending = ""
 			st.Events = append([]string{"Pending snapshot unavailable. Validate the source again."}, st.Events...)
 		} else {
+			s.Review = r.Review
 			s.Services = r.Order
 			s.PendingKeys = append(variableNames(r.Options.Env), variableNames(r.Options.Vars)...)
 			s.Source = filepath.Join(r.Options.Directory, r.Options.File) + " · " + r.Options.Primary + ":" + strconv.Itoa(r.Options.Port)
@@ -738,6 +776,9 @@ func (p *project) execute(req Request, src io.Reader) (Summary, error) {
 	}
 	read := slices.Contains([]string{"status", "check", "storage", "logs", "sample", "purge-check"}, req.Action)
 	if _, err := os.Stat(p.root + "/state.json"); os.IsNotExist(err) {
+		if req.Download {
+			return Summary{}, errors.New("no active deployment to download logs from")
+		}
 		if read {
 			return Summary{Status: "Awaiting deployment"}, nil
 		}
@@ -772,7 +813,15 @@ func (p *project) execute(req Request, src io.Reader) (Summary, error) {
 		}
 		phase, _ := os.ReadFile(p.root + "/phase")
 		if read {
-			return Summary{Status: "Busy", Stage: "Working " + string(phase)}, nil
+			if req.Download {
+				return Summary{}, errors.New("project busy. Retry the log download after deployment")
+			}
+			progress := Summary{Status: "Busy", Stage: "Working " + string(phase)}
+			if req.Action == "check" || req.Action == "logs" && req.Service == "" && !req.All {
+				b, _ := os.ReadFile(p.root + "/progress.log")
+				progress.Logs = string(b)
+			}
+			return progress, nil
 		}
 		if len(phase) != 0 || time.Now().After(deadline) {
 			return Summary{}, errors.New("project busy")
@@ -800,7 +849,14 @@ func (p *project) execute(req Request, src io.Reader) (Summary, error) {
 		return Summary{Active: p.state.Active}, err
 	}
 	if read {
-		s, err := p.view(req)
+		var writer io.Writer
+		if req.Download {
+			if !req.Deployment && (p.state.Active == "" || p.state.Interrupted != "") {
+				return Summary{}, errors.New("no active deployment to download logs from")
+			}
+			writer, _ = src.(io.Writer)
+		}
+		s, err := p.viewLogs(req, writer)
 		if req.Action == "sample" {
 			if err != nil {
 				_ = p.route(Summary{})
@@ -814,6 +870,8 @@ func (p *project) execute(req Request, src io.Reader) (Summary, error) {
 		return Summary{}, errors.New("resolve the interrupted operation first")
 	}
 	defer os.Remove(p.root + "/phase")
+	_ = os.Remove(p.root + "/progress.log")
+	defer os.Remove(p.root + "/progress.log")
 	p.phase(req.Action)
 	if _, e = p.engine(); e != nil {
 		return Summary{}, e
@@ -852,6 +910,7 @@ func (p *project) execute(req Request, src io.Reader) (Summary, error) {
 		_ = p.route(Summary{})
 	}
 	if err == nil && req.Action != "validate" && req.Action != "pull" {
+		p.phase("Verifying application routing")
 		err = p.route(s)
 	}
 	if e != nil {
@@ -870,7 +929,7 @@ func Worker() error {
 		return invalid
 	}
 	var f *os.File
-	if r.DatabasePipe() || r.Action == "validate" && r.Options.File != "image" {
+	if r.TransferPipe() || r.Action == "validate" && r.Options.File != "image" {
 		f = os.NewFile(3, "source")
 		if f == nil {
 			return invalid
@@ -883,6 +942,9 @@ func Worker() error {
 		limit = 90 * time.Second
 	case "status", "check", "logs", "storage", "engine", "sample":
 		limit = 24 * time.Second
+	}
+	if r.Download {
+		limit = 90 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()

@@ -1,6 +1,7 @@
 package branding
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"math"
 )
@@ -21,12 +22,27 @@ func rgb(value string) []byte {
 	return color
 }
 
-func ValidAccent(value string) bool {
-	switch value {
-	case "mint", "blue", "violet", "rose", "amber":
-		return true
+// Use the light palette for the white glyph on the browser tab, regardless
+// of the browser's own tab strip theme.
+var presets = map[string]string{
+	"mint": "#08765b", "blue": "#2857dd", "violet": "#7243c4", "rose": "#bf3560", "amber": "#995504",
+}
+
+func ValidAccent(value string) bool { return presets[value] != "" || rgb(value) != nil }
+
+func AccentColor(value string) string {
+	if color := presets[value]; color != "" {
+		return color
 	}
-	return rgb(value) != nil
+	if shades := CustomAccent(value); shades != nil {
+		return shades.Light
+	}
+	return presets["mint"]
+}
+
+func FaviconURL(b Choice, accent string) string {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="` + AccentColor(accent) + `"/><path transform="translate(8 8) scale(1.5)" fill="white" fill-rule="evenodd" d="` + b.TabIcon().Path + `"/></svg>`
+	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svg))
 }
 
 // Keep the selected RGB value when legible. Otherwise mix towards

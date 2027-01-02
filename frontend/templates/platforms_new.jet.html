@@ -281,16 +281,30 @@
     try{
       const result=await window.panel.request(form.action,{method:'POST',body,redirect:'error',headers:{'X-DeployCP-Async':'platform'}});
       if(typeof result.redirect==='string'&&result.redirect.startsWith('/platforms/')){
+        form.reset();
         location.assign(result.redirect);
         return;
       }
       throw new Error();
     }catch(err){
-      message.textContent=err.status===403?'Check your permissions and refresh the page before retrying.':
-        err.notice?err.message:'Could not confirm creation. Check Platforms before retrying.';
+      message.textContent=err.notice?err.message:'Could not confirm creation. Check Platforms before retrying.';
+      for(const field of [domain,root,user,pass]){
+        const issue=err.notice?.fields?.[field.name];
+        if(!issue)continue;
+        document.getElementById(field.id+'-error').textContent=issue;
+        field.setAttribute('aria-invalid','true');
+        first ||= field;
+      }
+      const issues=err.notice?.fields;
+      if(issues?.create_kind)get('tiles-error').textContent=issues.create_kind;
+      for(const select of form.querySelectorAll('.pc-runtime select:enabled')){
+        if(!issues?.[select.name])continue;
+        select.setAttribute('aria-invalid','true');
+        select.addEventListener('change',()=>select.removeAttribute('aria-invalid'),{once:true});
+      }
     }
     submitting(false);
-    message.focus();
+    (first||message).focus();
   });
 })();
 </script>

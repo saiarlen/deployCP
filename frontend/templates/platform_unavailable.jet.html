@@ -1,0 +1,7 @@
+<div class="manage-panel" data-panel="{{ unavailableTab }}">
+  <div class="surface" role="alert">
+    <h3>Platform data unavailable</h3>
+    <p>Refresh this page to reload the data before making changes.</p>
+    {{ if isset(LoadReference) && LoadReference!="" }}<small>Reference {{ LoadReference }}</small>{{ end }}
+  </div>
+</div>

@@ -29,16 +29,35 @@ function show(tab:string){
  for(const item of tabs)item.panel.classList.toggle('settings-panel-active',item.key===tab)
  window.dispatchEvent(new Event('dc-page'))
 }
-function navigate(key:string){
- if(key===current.value)return
- dismiss()
+// Only these tabs are complete in every Settings response. Host snapshots
+// and paginated activity still need a server request.
+const localTabs=['general','security','users']
+function navigate(key:string,anchor=''){
+ if(key===current.value&&!anchor)return
  const url=new URL('/settings',location.origin)
  url.searchParams.set('tab',key)
- // Host snapshots and paginated activity must be fetched from the server.
- if(['services','ports','firewall','events'].includes(key)){location.assign(url);return}
- history.pushState({},'',url)
+ url.hash=anchor
+ if(!localTabs.includes(key)){location.assign(url);return}
+ dismiss()
+ if(url.href!==location.href)history.pushState({},'',url)
  show(key)
 }
+// A search result for an already mounted panel should behave like its tab.
+document.addEventListener('click',event=>{
+ if(event.defaultPrevented||event.button||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return
+ const link=(event.target as Element).closest<HTMLAnchorElement>('a.shell-result')
+ if(!link||link.pathname!=='/settings'||link.origin!==location.origin)return
+ const url=new URL(link.href)
+ const key=settingsTab(url)
+ if(!localTabs.includes(key))return
+ event.preventDefault()
+ navigate(key,url.hash)
+ nextTick(()=>{
+   const target=document.getElementById(url.hash.slice(1))
+   if(target)target.scrollIntoView({block:'start'})
+   else window.scrollTo(0,0)
+ })
+})
 function section(key:string){
  dismiss()
  pane.value=key
@@ -178,7 +197,7 @@ onMounted(async()=>{
     <TabsContent v-for="item in sections" :key="item.key" :value="item.key" :hidden="pane!==item.key" force-mount><div v-pane="item.panel"/></TabsContent>
    </TabsRoot>
   </Teleport>
-  <Teleport to="#dc-appearance"><Appearance/><Branding :data="data"/></Teleport>
+  <Teleport to="#dc-appearance"><Appearance panel/><Branding :data="data"/></Teleport>
   <PlatformFields settings/>
   <PlatformDialogs/>
   <SettingsFilters/>

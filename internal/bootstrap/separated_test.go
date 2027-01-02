@@ -18,6 +18,7 @@ func TestSeparatedOperationGuard(t *testing.T) {
 		{"GET", "/settings", 204},
 		{"POST", "/settings/general", 204},
 		{"POST", "/settings/branding", 204},
+		{"POST", "/settings/accent", 204},
 		{"POST", "/settings", 501},
 		{"POST", "/settings/services/expand", 204},
 		{"POST", "/profile/password", 204},

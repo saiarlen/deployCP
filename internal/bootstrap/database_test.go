@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"deploycp/internal/config"
+	"deploycp/internal/jobs"
 	"deploycp/internal/models"
 )
 
@@ -222,6 +223,42 @@ func TestSiteIPAccessMigrationFromV131(t *testing.T) {
 		}
 	}
 	if err = db.Create(&models.IPBlock{WebsiteID: 8, IP: "2001:db8::/48", AllowOnly: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJobNoticesUpgrade(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "previous.sqlite")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err = applySchema(db, schemaMigrations[:9]); err != nil {
+		t.Fatal(err)
+	}
+	// The old ledger is current through siteIPAccess. Recreate the old job columns.
+	for _, column := range []string{"code", "reference"} {
+		if err = db.Exec("ALTER TABLE operation_jobs DROP COLUMN " + column).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = db.Exec("INSERT INTO operation_jobs(id,kind,state,detail) VALUES(10,'site.backup','failed','Check storage')").Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = applySchema(db, schemaMigrations); err != nil {
+			t.Fatal(err)
+		}
+		var old jobs.Record
+		if err = db.First(&old, 10).Error; err != nil || old.Detail != "Check storage" || old.Reference != "" || old.Code != "" {
+			t.Fatal(old, err)
+		}
+	}
+	if err = db.Create(&jobs.Record{Code: "TEST", Reference: "abc-123"}).Error; err != nil {
 		t.Fatal(err)
 	}
 }

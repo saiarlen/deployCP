@@ -20,6 +20,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/middleware"
 	"deploycp/internal/models"
 	"deploycp/internal/repositories"
@@ -134,6 +135,9 @@ func NewSettingsHandler(
 }
 
 func (h *SettingsHandler) Index(c *fiber.Ctx) error {
+	if c.Query("tab") == "events" && c.Query("download") == "1" {
+		return h.downloadActivity(c)
+	}
 	items, err := h.service.Combined()
 	if err != nil {
 		h.base.Sessions.Failure(c, err)
@@ -219,9 +223,9 @@ func (h *SettingsHandler) Index(c *fiber.Ctx) error {
 	if filter.Actor != "" {
 		params.Set("actor", filter.Actor)
 	}
-	if date, err := time.ParseInLocation("2006-01-02", c.Query("date"), utils.PanelLocation()); err == nil {
-		filter.Start = date
-		filter.End = date.AddDate(0, 0, 1)
+	if start, end, err := logPeriod(time.Now(), "custom", c.Query("date"), c.Query("date")); err == nil {
+		filter.Start = time.Unix(start, 0)
+		filter.End = time.Unix(end, 0)
 		params.Set("date", c.Query("date"))
 	}
 	suffix := ""
@@ -552,7 +556,7 @@ func (h *SettingsHandler) UpdateGeneral(c *fiber.Ctx) error {
 		if err := h.service.ManagedGeneral(c.Context(), domain, address, tz, actor, ip); err != nil {
 			h.base.Sessions.Failure(c, err)
 		} else if tz != nil && h.service.ZoneWarning() != "" {
-			h.base.Sessions.SetFlash(c, h.service.ZoneWarning())
+			h.base.Sessions.Warning(c, h.service.ZoneWarning())
 		} else {
 			h.base.Sessions.Success(c, msg)
 		}
@@ -607,11 +611,14 @@ func (h *SettingsHandler) PanelLog(c *fiber.Ctx) error {
 	name := strings.TrimSpace(c.Params("name"))
 	label, path, ok := h.panelLogTarget(name)
 	if !ok {
-		return c.Status(fiber.StatusNotFound).SendString("panel log not found")
+		return fiber.NewError(404, "panel log not found")
 	}
 	lines, _ := strconv.Atoi(c.Query("lines", "300"))
 	if lines <= 0 || lines > 5000 {
 		lines = 300
+	}
+	if c.Query("download") == "1" {
+		return panelLogDownload(c, name, path)
 	}
 	content, err := tailPanelLog(path, lines)
 	if err != nil {
@@ -813,13 +820,13 @@ func (h *SettingsHandler) RuntimeVersionAdd(c *fiber.Ctx) error {
 	if err != nil {
 		return h.runtimeActionError(c, err, result)
 	}
-	return h.runtimeActionSuccess(c, "version added", result)
+	return h.runtimeActionSuccess(c, fmt.Sprintf("%s %s installed", runtime, version), result)
 }
 
 func (h *SettingsHandler) installVersion(ctx context.Context, runtime, version string, actor *uint, ip string, lock *os.File) (services.RuntimeActionResult, error) {
 	var result services.RuntimeActionResult
 	if h.base.Config.App.Separated && runtime == "php" && !slices.Contains(h.service.AvailableRuntimeVersions(runtime), version) {
-		return result, fmt.Errorf("version is unavailable or already installed. Refresh the repository and select an available version")
+		return result, feedback.Field("version", "version is unavailable or already installed. Refresh the repository and select an available version")
 	}
 	if h.runtimeService != nil {
 		jobs.Stage(ctx, "install")
@@ -831,9 +838,17 @@ func (h *SettingsHandler) installVersion(ctx context.Context, runtime, version s
 	}
 	jobs.Stage(ctx, "catalog")
 	if err := h.service.AddRuntimeVersion(runtime, version, actor, ip); err != nil {
+		if h.runtimeService != nil && h.base.Config.App.Separated {
+			if _, ok := feedback.Known(err); !ok {
+				return result, feedback.Failure("RUNTIME_CATALOG", "The installer finished but the catalog update failed.", "Check installed versions before retrying.")
+			}
+		}
 		return result, err
 	}
-	return result, h.service.SyncInstalledRuntimeCatalogs()
+	if err := h.service.SyncInstalledRuntimeCatalogs(); err != nil {
+		return result, feedback.Failure("RUNTIME_CATALOG", "Installation finished but the catalog could not refresh.", "Check installed versions before retrying.")
+	}
+	return result, nil
 }
 
 func (h *SettingsHandler) RuntimeVersionRemove(c *fiber.Ctx) error {
@@ -843,7 +858,7 @@ func (h *SettingsHandler) RuntimeVersionRemove(c *fiber.Ctx) error {
 		return h.runtimeActionError(c, fmt.Errorf("cannot remove %s while it is the current system default for %s", version, runtime), services.RuntimeActionResult{})
 	}
 	if h.service.ProtectedRuntimeVersion(runtime, version) && h.service.VerifyInstalledRuntimeVersion(runtime, version) {
-		return h.runtimeActionError(c, fmt.Errorf("%s is a protected host-imported runtime and cannot be removed", version), services.RuntimeActionResult{})
+		return h.runtimeActionError(c, services.ErrProtectedRuntime, services.RuntimeActionResult{})
 	}
 	usageCount, usageNames, usageErr := h.runtimeVersionUsage(runtime, version)
 	if usageErr != nil {
@@ -863,7 +878,7 @@ func (h *SettingsHandler) RuntimeVersionRemove(c *fiber.Ctx) error {
 				msg += ")"
 			}
 		}
-		return h.runtimeActionError(c, fmt.Errorf("%s", msg), services.RuntimeActionResult{})
+		return h.runtimeActionError(c, feedback.Failure("RESOURCE_IN_USE", msg, "Switch the listed platforms to another version first."), services.RuntimeActionResult{})
 	}
 	var runtimeResult services.RuntimeActionResult
 	if h.runtimeService != nil {
@@ -875,17 +890,25 @@ func (h *SettingsHandler) RuntimeVersionRemove(c *fiber.Ctx) error {
 		}
 	}
 	if err := h.service.RemoveRuntimeVersion(runtime, version, currentUserID(c), c.IP()); err != nil {
+		if h.runtimeService != nil && h.base.Config.App.Separated {
+			if _, ok := feedback.Known(err); !ok {
+				err = feedback.Failure("RUNTIME_CATALOG", "The removal command finished but the catalog update failed.", "Check installed versions before retrying.")
+			}
+		}
 		return h.runtimeActionError(c, err, runtimeResult)
 	}
-	_ = h.service.SyncInstalledRuntimeCatalogs()
-	return h.runtimeActionSuccess(c, "version removed", runtimeResult)
+	message := fmt.Sprintf("%s %s removed", runtime, version)
+	if err := h.service.SyncInstalledRuntimeCatalogs(); err != nil {
+		return h.catalogWarning(c, message, runtimeResult)
+	}
+	return h.runtimeActionSuccess(c, message, runtimeResult)
 }
 
 func (h *SettingsHandler) RuntimeVersionDefault(c *fiber.Ctx) error {
 	runtime := strings.ToLower(strings.TrimSpace(c.Params("runtime")))
 	version := strings.TrimSpace(c.FormValue("version"))
 	if runtime == "python" {
-		return h.runtimeActionError(c, fmt.Errorf("changing the system-wide Python default is disabled because it can break Linux OS and desktop dependencies"), services.RuntimeActionResult{})
+		return h.runtimeActionError(c, feedback.Failure("PYTHON_DEFAULT", "Changing the system-wide Python default is disabled.", "Linux services may depend on it. Choose the version on the platform instead."), services.RuntimeActionResult{})
 	}
 	if version == "" {
 		return h.runtimeActionError(c, fmt.Errorf("version is required"), services.RuntimeActionResult{})
@@ -893,7 +916,7 @@ func (h *SettingsHandler) RuntimeVersionDefault(c *fiber.Ctx) error {
 	card := h.runtimeCard(runtime, services.RuntimeCatalog{Entries: h.service.RuntimeVersionStates(runtime)})
 	ready := (version == "system" && card.CanRestore) || slices.Contains(card.DefaultChoices, version)
 	if !ready {
-		return h.runtimeActionError(c, fmt.Errorf("selected %s runtime %s is not ready; repair or reinstall it first", runtime, version), services.RuntimeActionResult{})
+		return h.runtimeActionError(c, feedback.Field("version", "The selected runtime is not ready. Repair or reinstall it first."), services.RuntimeActionResult{})
 	}
 	if h.runtimeService == nil {
 		return h.runtimeActionError(c, fmt.Errorf("runtime service not available"), services.RuntimeActionResult{})
@@ -915,8 +938,19 @@ func (h *SettingsHandler) RuntimePHPRepositoryRefresh(c *fiber.Ctx) error {
 	if err != nil {
 		return h.runtimeActionError(c, err, result)
 	}
-	_ = h.service.SyncInstalledRuntimeCatalogs()
+	if err := h.service.SyncInstalledRuntimeCatalogs(); err != nil {
+		return h.catalogWarning(c, "PHP repository refreshed", result)
+	}
 	return h.runtimeActionSuccess(c, "Runtime catalogs refreshed", result)
+}
+
+func (h *SettingsHandler) catalogWarning(c *fiber.Ctx, message string, result services.RuntimeActionResult) error {
+	message += ". The installed version list could not refresh. Check Services before retrying."
+	h.base.Sessions.Warning(c, message)
+	if h.runtimeAsync(c) {
+		return c.JSON(fiber.Map{"ok": true, "warning": true, "message": message, "stdout": result.Stdout, "stderr": result.Stderr, "redirect": "/settings?tab=services"})
+	}
+	return c.Redirect("/settings?tab=services")
 }
 
 func (h *SettingsHandler) runtimeActionError(c *fiber.Ctx, err error, result services.RuntimeActionResult) error {
@@ -991,7 +1025,7 @@ func (h *SettingsHandler) FirewallCreate(c *fiber.Ctx) error {
 			h.base.Sessions.Failure(c, err)
 		} else {
 			h.audit.Record(currentUserID(c), "firewall_rule.adopt", "firewall_rule", fmt.Sprint(rule.ID), c.IP(), rule)
-			h.base.Sessions.Success(c, "Firewall rule adopted")
+			h.base.Sessions.Success(c, fmt.Sprintf("Firewall rule adopted for %v/%s", rule.Port, rule.Protocol))
 		}
 		return c.Redirect("/settings?tab=firewall")
 	}
@@ -1000,7 +1034,7 @@ func (h *SettingsHandler) FirewallCreate(c *fiber.Ctx) error {
 		return c.Redirect("/settings?tab=firewall")
 	}
 	h.audit.Record(currentUserID(c), "firewall_rule.create", "firewall_rule", fmt.Sprintf("%d", rule.ID), c.IP(), rule)
-	h.base.Sessions.Success(c, "firewall rule added")
+	h.base.Sessions.Success(c, fmt.Sprintf("Firewall rule added for %v/%s", rule.Port, rule.Protocol))
 	return c.Redirect("/settings?tab=firewall")
 }
 
@@ -1036,7 +1070,7 @@ func (h *SettingsHandler) FirewallUpdate(c *fiber.Ctx) error {
 		return c.Redirect("/settings?tab=firewall")
 	}
 	h.audit.Record(currentUserID(c), "firewall_rule.update", "firewall_rule", fmt.Sprintf("%d", rule.ID), c.IP(), rule)
-	h.base.Sessions.Success(c, "firewall rule updated")
+	h.base.Sessions.Success(c, fmt.Sprintf("Firewall rule updated for %v/%s", rule.Port, rule.Protocol))
 	return c.Redirect("/settings?tab=firewall")
 }
 
@@ -1056,7 +1090,7 @@ func (h *SettingsHandler) FirewallDelete(c *fiber.Ctx) error {
 		return c.Redirect("/settings?tab=firewall")
 	}
 	h.audit.Record(currentUserID(c), "firewall_rule.delete", "firewall_rule", fmt.Sprintf("%d", id), c.IP(), nil)
-	h.base.Sessions.Success(c, "firewall rule deleted")
+	h.base.Sessions.Success(c, fmt.Sprintf("Firewall rule deleted for %v/%s", existing.Port, existing.Protocol))
 	return c.Redirect("/settings?tab=firewall")
 }
 
@@ -1086,7 +1120,7 @@ func (h *SettingsHandler) saveFirewallRule(c *fiber.Ctx, before, after *models.P
 		}
 	}
 	if managed && ((before != nil && services.ImportedFirewallRule(*before)) || (after != nil && services.ImportedFirewallRule(*after))) {
-		return fmt.Errorf("imported firewall rules are read-only")
+		return feedback.Failure("FIREWALL_READ_ONLY", "Imported firewall rules are read-only.", "Review the rule in Firewall before adopting it.")
 	}
 	actor, ip := currentUserID(c), c.IP()
 	apply := func(ctx context.Context, from, to *models.PanelFirewallRule) error {
@@ -1112,7 +1146,7 @@ func (h *SettingsHandler) saveFirewallRule(c *fiber.Ctx, before, after *models.P
 	}
 	if err != nil && managed {
 		if undo := apply(context.Background(), after, before); undo != nil {
-			return fmt.Errorf("could not save or restore the firewall rule. Check UFW before retrying: %w", undo)
+			return feedback.Failure("FIREWALL_RECOVERY", "Could not save or restore the firewall rule.", "Check the active UFW rules and SSH access before retrying.")
 		}
 	}
 	return err

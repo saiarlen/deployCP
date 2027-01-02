@@ -14,6 +14,7 @@ import (
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 
+	"deploycp/internal/feedback"
 	"deploycp/internal/models"
 	"deploycp/internal/utils"
 )
@@ -124,7 +125,7 @@ func (s *AuthService) ConfirmFactor(uid uint, current, ticket, code, ip string) 
 	var enrollment pendingFactor
 	now := time.Now()
 	if err != nil || json.Unmarshal([]byte(raw), &enrollment) != nil || enrollment.UID != uid || enrollment.Session != current || enrollment.Deadline <= now.Unix() {
-		return nil, errors.New("Enrollment expired. Start again from your profile.")
+		return nil, feedback.Failure("ENROLLMENT_EXPIRED", "Enrollment expired.", "Start again from your profile.")
 	}
 	counter := matchingCounter(enrollment.Secret, strings.TrimSpace(code), now)
 	if counter == 0 {
@@ -146,7 +147,7 @@ func (s *AuthService) ConfirmFactor(uid uint, current, ticket, code, ip string) 
 	}
 	factor := &models.TwoFactor{UserID: uid, EncryptedSecret: encrypted, LastCounter: counter, RecoveryHashes: strings.Join(hashes, ",")}
 	if err := s.users.SetFactor(factor, current, true); err != nil {
-		return nil, errors.New("Could not activate two-factor authentication. Check your profile.")
+		return nil, feedback.Failure("ENROLLMENT_FAILED", "Could not activate two-factor authentication.", "Check your profile.")
 	}
 	s.audit.Record(&uid, "auth.factor.enabled", "user", "self", ip, nil)
 	return codes, nil
@@ -189,7 +190,7 @@ func (s *AuthService) DisableFactor(uid uint, current, password, code, ip string
 		return errVerification
 	}
 	if err := s.users.SetFactor(f, current, false); err != nil {
-		return errors.New("Could not disable two-factor authentication. Try again.")
+		return feedback.Failure("FACTOR_DISABLE", "Could not disable two-factor authentication.", "Try again.")
 	}
 	s.audit.Record(&uid, "auth.factor.disabled", "user", "self", ip, nil)
 	return nil

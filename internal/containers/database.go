@@ -35,6 +35,7 @@ type Database struct {
 
 var dbIdentifier = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,62}$")
 
+func (r Request) TransferPipe() bool { return r.DatabasePipe() || r.Action == "logs" && r.Download }
 func (r Request) DatabasePipe() bool {
 	return r.Action == "database" && (r.DB.Mode == "import" || r.DB.Mode == "query" || r.DB.Mode == "export")
 }

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"deploycp/internal/feedback"
 	"deploycp/internal/jobs"
 	"deploycp/internal/webpolicy"
 	"encoding/json"
@@ -33,11 +34,14 @@ func (s *WebsiteService) runProvision(ctx context.Context, in WebsiteInput, user
 		return nil, "", err
 	}
 	if err := s.ensureDomainsAvailable(in.Domains, 0); err != nil {
+		if strings.HasSuffix(err.Error(), " is already used by another platform") {
+			return nil, "", feedback.Field("application_domain", "This domain is already assigned to another platform.")
+		}
 		return nil, "", err
 	}
 	ref := hostops.SiteRef{Domain: in.Domains[0]}
 	if in.RootPath != ref.Home()+"/htdocs" {
-		return nil, "", fmt.Errorf("use the default platform root")
+		return nil, "", feedback.Field("root_path", "use the default platform root")
 	}
 	kind := in.Type
 	if in.ShellRuntime != "" {
@@ -75,7 +79,7 @@ func (s *WebsiteService) runProvision(ctx context.Context, in WebsiteInput, user
 		}
 		out, err := hostops.Call(ctx, hostops.Request{Operation: "site-create", Site: op}, nil)
 		if err != nil {
-			return fmt.Errorf("could not provision platform, check domain, user, password (12+ characters) and installed stack: %w", err)
+			return feedback.Failure("PROVISION_FAILED", "The platform could not be created.", "Check the domain, site account, password requirements and installed runtime before retrying.")
 		}
 		var ids struct{ UID, GID int }
 		if err = json.Unmarshal([]byte(out), &ids); err != nil {
@@ -86,6 +90,12 @@ func (s *WebsiteService) runProvision(ctx context.Context, in WebsiteInput, user
 		return nil
 	})
 	if err != nil {
+		switch err.Error() {
+		case "UNIQUE constraint failed: site_users.username":
+			return nil, "", feedback.Field("site_username", "This site username already exists. Choose another username.")
+		case "UNIQUE constraint failed: website_domains.domain":
+			return nil, "", feedback.Field("application_domain", "This domain is already assigned to another platform.")
+		}
 		return nil, "", err
 	}
 	s.audit.Record(actor, "website.create", "website", fmt.Sprint(site.ID), ip, ref)
@@ -154,7 +164,11 @@ func runtimeSubdir(root, work string) (string, error) {
 func applyManagedRuntime(ctx context.Context, operation string, op *hostops.Runtime) error {
 	message, err := hostops.Call(ctx, hostops.Request{Operation: operation, Runtime: op}, nil)
 	if err != nil && message != "" {
-		return fmt.Errorf("%s", message)
+		n := feedback.Public(fmt.Errorf("%s", message))
+		if n.Code == "CHECK_INPUT" {
+			n.Code = "RUNTIME_CONFIG"
+		}
+		return n
 	}
 	return err
 }
@@ -222,7 +236,7 @@ func prepareManagedRuntime(ctx context.Context, app *models.GoApp, op *hostops.R
 		if manager == "" {
 			manager = app.Runtime
 		}
-		return fmt.Errorf("could not prepare %s. Check the entry point, manager settings and availability of Python venv or npm: %w", manager, err)
+		return feedback.Failure("RUNTIME_PREPARE", fmt.Sprintf("Could not prepare %s.", manager), "Check the entry point, manager settings and availability of Python venv or npm.").WithAction("runtime-logs")
 	}
 	op.Requirements = digest
 	if manager != "" {

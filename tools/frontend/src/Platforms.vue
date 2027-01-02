@@ -3,6 +3,7 @@ import {timeZone} from './timezone'
 import {computed,ref,onMounted,onUnmounted,watch} from 'vue'
 import {DropdownMenuRoot,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuPortal,DropdownMenuItem} from 'reka-ui'
 import PanelSelect from './PanelSelect.vue'
+import {rememberList} from './listNavigation'
 import {runtimeNames as types,admin,sslNames,sslIssues,directory,directoryState,type Item} from './client'
 
 type Platform=Item & {id:number,created:number,proxy?:boolean,runtime_setup?:boolean,expiry_days?:number}
@@ -81,6 +82,7 @@ function shortcuts(r:Row){
  links.push(['Logs','file-text','logs'])
  return links
 }
+rememberList()
 onMounted(()=>{
  window.addEventListener('popstate',restore)
  window.addEventListener('scroll',closeDetachedMenu)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 )
@@ -79,7 +80,7 @@ func (s *WebsiteService) ForwardOptions(ctx context.Context, site *models.Websit
 	q.Login = hostops.Login{User: user.Username, UID: *user.UID, GID: *user.GID}
 	data, e := hostops.Call(ctx, hostops.Request{Operation: "ssh-forward-list", Forward: &q}, nil)
 	if e != nil || json.Unmarshal([]byte(data), &q.Targets) != nil {
-		return q, nil, errors.New("could not verify SSH permissions")
+		return q, nil, feedback.Failure("SSH_PERMISSIONS", "could not verify SSH permissions", "")
 	}
 	var relays []hostops.RelayRecord
 	if site.Type == "docker" {
@@ -128,7 +129,7 @@ func (s *WebsiteService) SaveForwarding(ctx context.Context, q hostops.ForwardRe
 	}
 	s.audit.Record(actor, "ssh-forward-set", "website", fmt.Sprint(q.ID), ip, map[string]any{"username": q.User, "ports": ports, "success": err == nil})
 	if err != nil {
-		return errors.New("could not apply SSH forwarding. Verify the site, selected services and SSH configuration")
+		return feedback.Failure("SSH_FORWARDING", "could not apply SSH forwarding.", "Verify the site, selected services and SSH configuration")
 	}
 	return nil
 }

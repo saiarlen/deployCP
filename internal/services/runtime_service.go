@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"deploycp/internal/feedback"
 	"deploycp/internal/jobs"
 	"fmt"
 	"os"
@@ -81,7 +82,7 @@ func (s *RuntimeService) runInstallVersion(ctx context.Context, runtime, version
 		}
 		req := hostops.Request{Operation: "runtime-install", Package: &hostops.Package{Kind: runtime, Version: version}}
 		if _, err := hostops.Call(ctx, req, held[0]); err != nil {
-			return RuntimeActionResult{}, fmt.Errorf("installation failed. Check download access or cached archives, repository packages, pending system updates and version ownership: %w", err)
+			return RuntimeActionResult{}, feedback.Failure("RUNTIME_INSTALL", fmt.Sprintf("Could not install %s %s.", runtime, version), "Check download access or cached archives, repository packages, pending system updates and version ownership.")
 		}
 		s.audit.Record(actor, "runtime-install", "runtime_version", runtime+":"+version, ip, nil)
 		return RuntimeActionResult{Stdout: "Managed runtime " + version + " updated"}, nil
@@ -152,7 +153,7 @@ func (s *RuntimeService) runRemoveVersion(ctx context.Context, runtime, version 
 		}
 		req := hostops.Request{Operation: "runtime-remove", Package: &hostops.Package{Kind: runtime, Version: version}}
 		if _, err := hostops.Call(ctx, req, held[0]); err != nil {
-			return RuntimeActionResult{}, fmt.Errorf("runtime operation refused. Check package availability, active platforms and version ownership: %w", err)
+			return RuntimeActionResult{}, feedback.Failure("RUNTIME_REMOVE", fmt.Sprintf("Could not remove %s %s.", runtime, version), "Check package availability, active platforms and version ownership.")
 		}
 		s.audit.Record(actor, "runtime-remove", "runtime_version", runtime+":"+version, ip, nil)
 		return RuntimeActionResult{Stdout: "Managed runtime " + version + " updated"}, nil
@@ -348,9 +349,9 @@ func (s *RuntimeService) runtimeHostChange(ctx context.Context, p hostops.Packag
 	}
 	if _, err := hostops.Call(ctx, hostops.Request{Operation: op, Package: &p}, held[0]); err != nil {
 		if op == "runtime-refresh" {
-			return RuntimeActionResult{}, fmt.Errorf("Some catalogs could not refresh. Check the package repositories and upstream connections. Previously verified versions remain available.")
+			return RuntimeActionResult{}, feedback.Failure("RUNTIME_CATALOG", "Some catalogs could not refresh.", "Check the package repositories and upstream connections. Previously verified versions remain available.")
 		}
-		return RuntimeActionResult{}, fmt.Errorf("runtime change refused. Check the managed version, existing command and configured package repositories: %w", err)
+		return RuntimeActionResult{}, feedback.Failure("RUNTIME_CHANGE", "Runtime change refused.", "Check the managed version, existing command and configured package repositories.")
 	}
 	s.audit.Record(actor, op, "runtime_version", p.Kind+":"+p.Version, ip, nil)
 	return RuntimeActionResult{}, nil

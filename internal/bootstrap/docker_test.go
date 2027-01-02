@@ -118,6 +118,23 @@ func TestDockerAccessAndHistory(t *testing.T) {
 	request(manager, "POST", "/platforms", "create_kind=docker", 403)
 	request(viewer, "GET", "/websites/2/docker?view=history", "", 403)
 	request(viewer, "GET", "/websites/1/docker?view=logs", "", 403)
+	request(viewer, "GET", "/websites/1/docker?view=logs&download=1&deployment=1&period=today", "", 403)
+	request(viewer, "GET", "/websites/2/manage/log-content?file=access.log&download=1&period=today", "", 403)
+	request(viewer, "GET", "/settings?tab=events&download=1&period=all", "", 403)
+	request(viewer, "GET", "/settings/panel-logs/app-access?download=1&period=today", "", 403)
+	request(viewer, "GET", "/websites/1/docker?view=logs&download=1&all=1", "", 403)
+	request(viewer, "GET", "/websites/2/docker?view=logs&download=1&service=web", "", 403)
+	request(manager, "GET", "/websites/1/docker?view=changes&release=1827791095001", "", 403)
+	request(viewer, "GET", "/websites/1/docker?view=changes&release=1827791095001", "", 403)
+	request(manager, "POST", "/websites/1/docker", "action=validate&MergeEnv=on&revision=1827791095001", 403)
+	for _, query := range []string{"all=1&service=web", "deployment=1&all=1", "deployment=1&service=web", "service=web&lines=20000", "all=1&release=stale", "service=web&period=custom&from=2026-01-04&to=2026-01-03", "service=--all", "period=today"} {
+		request(admin, "GET", "/websites/1/docker?view=logs&download=1&"+query, "", 400)
+	}
+	for _, field := range []string{"LogSize=", "LogSize=0", "LogSize=51", "LogFiles=", "LogFiles=0", "LogFiles=11", "LogFiles=invalid", "LogFiles=3&LogFiles=7"} {
+		if data := request(admin, "POST", "/websites/1/docker", "action=validate&"+field, 422); !strings.Contains(data, "log files per container") {
+			t.Fatal(data)
+		}
+	}
 	request(viewer, "GET", "/websites/1/docker?view=sources", "", 403)
 	request(manager, "GET", "/websites/1/docker?view=sources", "", 403)
 	request(admin, "GET", "/websites/3/docker?view=sources", "", 404)

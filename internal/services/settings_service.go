@@ -18,6 +18,7 @@ import (
 
 	"deploycp/internal/branding"
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/repositories"
@@ -128,7 +129,7 @@ func (s *SettingsService) Update(key, value string, actor *uint, ip string) erro
 	if key == "panel_timezone" && s.cfg.App.Separated {
 		return s.ManagedGeneral(context.Background(), nil, nil, &value, actor, ip)
 	}
-	if key == brandingKey {
+	if key == brandingKey || key == "panel_accent" {
 		return errors.New("use the panel branding form")
 	}
 	cleanValue := value
@@ -190,6 +191,9 @@ func (s *SettingsService) UserTheme(userID uint) string {
 }
 
 func (s *SettingsService) SetAccent(uid uint, accent string) error {
+	if accent == "default" {
+		return s.userRepo.ClearAccent(uid)
+	}
 	if branding.ValidAccent(accent) {
 		return s.userRepo.Set(uid, "ui_accent", accent)
 	}
@@ -475,7 +479,7 @@ func (s *SettingsService) AddRuntimeVersion(runtime, version string, actor *uint
 		return s.saveRuntimeVersions(runtime, versions, actor, ip)
 	}
 	if s.cfg.App.Separated {
-		return fmt.Errorf("the installed %s command did not pass verification", v)
+		return feedback.Failure("RUNTIME_VERIFY", "The installed runtime did not pass verification.", "Check the installed command and version before using it on a platform.")
 	}
 	if available := s.AvailableRuntimeVersions(runtime); len(available) > 0 && !containsRuntimeVersion(available, v) {
 		return fmt.Errorf("%s is not available from the managed runtime catalog", v)
@@ -490,13 +494,15 @@ func (s *SettingsService) AddRuntimeVersion(runtime, version string, actor *uint
 	return s.saveRuntimeVersions(runtime, versions, actor, ip)
 }
 
+var ErrProtectedRuntime = feedback.Failure("RUNTIME_PROTECTED", "This runtime was imported from the host and cannot be removed.", "Choose another installed runtime for your platform.")
+
 func (s *SettingsService) RemoveRuntimeVersion(runtime, version string, actor *uint, ip string) error {
 	v := strings.TrimSpace(version)
 	if v == "" {
 		return fmt.Errorf("version is required")
 	}
 	if s.ProtectedRuntimeVersion(runtime, v) && s.VerifyInstalledRuntimeVersion(runtime, v) {
-		return fmt.Errorf("%s is a protected host-imported runtime and cannot be removed", v)
+		return ErrProtectedRuntime
 	}
 	versions := s.RuntimeVersions(runtime)
 	filtered := make([]string, 0, len(versions))

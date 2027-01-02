@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,watchEffect} from 'vue'
 import {RadioGroupRoot,RadioGroupItem} from 'reka-ui'
-import {config} from './client'
+import {config,dark,isHex,panelAccent,panelColor,personalAccent,saving} from './client'
 
 const {data}=defineProps<{data:DOMStringMap}>()
 const icons=JSON.parse(data.icons||'[]') as {ID:string;Label:string;Path:string}[]
@@ -10,8 +10,15 @@ const logo=ref(config.logoId||'bolt')
 const separateIcon=ref(config.favicon||'')
 const follow=ref(!separateIcon.value)
 const favicon=computed(()=>follow.value?'':separateIcon.value||logo.value)
+const edited=computed(()=>name.value!==(config.logoName||'')||logo.value!==(config.logoId||'bolt')||favicon.value!==(config.favicon||''))
 const mark=computed(()=>icons.find(i=>i.ID===logo.value))
 const tabIcon=computed(()=>icons.find(i=>i.ID===favicon.value)||mark.value)
+// The logo previews the shared color even when this admin uses a personal one.
+const previewColor=computed(()=>{
+ if(!personalAccent.value)return 'var(--accent)'
+ if(!isHex(panelAccent.value))return 'var(--'+panelAccent.value+')'
+ return dark.value?'var(--custom-dark)':'var(--custom-light)'
+})
 const groups=computed(()=>follow.value?['Logo icon']:['Logo icon','Favicon'])
 const field=ref<HTMLInputElement>()
 // Match the server's printable Unicode code points. HTML maxlength counts UTF-16 units.
@@ -34,7 +41,7 @@ function reset(){
 
 <template>
  <section id="panel-branding" class="dc">
-  <form class="card formcard" action="/settings/branding" method="post">
+  <form class="card formcard" action="/settings/branding" method="post" :data-unsaved="edited?'':undefined">
    <input type="hidden" name="_csrf" :value="config.token">
    <input type="hidden" name="logo" :value="logo">
    <input type="hidden" name="favicon" :value="favicon">
@@ -44,13 +51,13 @@ function reset(){
     <div class="brand-preview" aria-label="Branding preview">
      <div class="brand-tab">
       <svg width="16" height="16" viewBox="0 0 64 64" aria-hidden="true">
-       <rect width="64" height="64" rx="16" fill="#0b72ff"/>
+       <rect width="64" height="64" rx="16" :fill="panelColor"/>
        <path transform="translate(8 8) scale(1.5)" fill="white" fill-rule="evenodd" :d="tabIcon?.Path"/>
       </svg>
       <span>Settings - {{config.name}}</span>
      </div>
-     <div class="brand-wordmark">
-      <svg width="26" height="28" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" :d="mark?.Path"/></svg>
+     <div class="brand-wordmark" :style="personalAccent?data.panelVars:undefined">
+      <svg :style="{color:previewColor}" width="26" height="28" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" :d="mark?.Path"/></svg>
       <span>{{name.trim()||config.name}}</span>
      </div>
     </div>
@@ -77,7 +84,7 @@ function reset(){
     </div>
     <div class="row brand-actions">
      <button type="button" class="plain" @click="reset">Restore defaults</button>
-     <button class="btn btn-primary" type="submit">Save branding</button>
+     <button class="primary" type="submit" :disabled="saving">Save branding</button>
     </div>
    </div>
   </form>
@@ -92,7 +99,7 @@ function reset(){
 .brand-tab,.brand-wordmark{display:flex;gap:8px;align-items:center;background:var(--surface)}
 .brand-tab{margin:10px 12px 0;width:70%;padding:8px 10px;border-radius:8px 8px 0 0;color:var(--sub);font-size:12px}
 .brand-wordmark{padding:18px;font-size:21px;font-weight:680;letter-spacing:-.05em}
-.brand-wordmark svg{color:var(--accent)}
+.brand-wordmark svg,.brand-tab svg{flex:none}
 .brand-preview span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fields{container-type:inline-size}
 .brand-icons{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:8px}
@@ -103,5 +110,6 @@ function reset(){
 .fields label.brand-follow{display:flex;align-items:center;margin-top:14px;cursor:pointer}
 .brand-follow input{width:16px;height:16px;accent-color:var(--accent);padding:0;margin:0}
 .brand-actions{flex-wrap:wrap;justify-content:space-between}
+.brand-actions .primary:hover:not(:disabled){background:var(--accent-hover);color:var(--on);filter:none}
 .brand-actions .plain{padding-inline:0;color:var(--sub)}
 </style>

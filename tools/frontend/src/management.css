@@ -196,3 +196,11 @@ body[data-page=platforms_show] .manage-panel :is(a,button,input,select,textarea,
 .pm-alert input{margin-top:8px}
 :is(.pm-field,.pm-dialog,.pm-subnav,.pm-more):focus-visible,.pm-field button:focus-visible,.pm-subnav button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 @media(prefers-reduced-motion:reduce){.pm-switch span{transition:none}}
+
+/* Wide tools can use the workspace edges without stretching every form. */
+@media(min-width:1716px){
+ body[data-page=platforms_show] .app-main{padding-right:0}
+ .manage-shell :is(.pm-heading,.pm-nav,.manage-panel:not([data-panel="file-manager"],[data-panel="logs"],[data-panel="databases"])){
+  max-width:1540px;margin-inline:auto
+ }
+}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/services"
 	"github.com/gofiber/fiber/v2"
@@ -98,7 +99,7 @@ func panelAccessRequest(c *fiber.Ctx, old hostops.PanelIPStatus, domain string) 
 	alternate := c.Protocol() == "https" && domain != "" && strings.EqualFold(host, domain) ||
 		c.Protocol() == "http" && net.ParseIP(c.IP()).IsLoopback() && (host == "127.0.0.1" || host == "localhost" || host == "::1")
 	if old.IP != "" && !alternate && (old.IP != a.IP || old.Port != a.Port || !a.Allows(c.IP())) {
-		return r, errors.New("Open Settings through your panel domain or SSH tunnel before removing your current access.")
+		return r, feedback.Failure("PANEL_ACCESS", "Open Settings through your panel domain or SSH tunnel before removing your current access.", "")
 	}
 	return r, nil
 }

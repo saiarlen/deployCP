@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"deploycp/internal/feedback"
 	"errors"
 	"strings"
 
@@ -21,6 +22,9 @@ func AuthRequired(sm *SessionManager) fiber.Handler {
 		}
 		if uid == 0 || c.Locals("auth_user") == nil {
 			_ = sm.Clear(c)
+			if expectsJSON(c) {
+				return c.Status(401).JSON(ErrorResponse(c, feedback.HTTP(401)))
+			}
 			return c.Redirect("/login")
 		}
 		c.Locals("auth_user_id", uid)

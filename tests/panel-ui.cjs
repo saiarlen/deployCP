@@ -46,11 +46,16 @@ const failures=[]
     if(name==='/updates/status')return r.fulfill({json:{state:'failed',display_version:'v1.4.0',message:'Fixture update paused',log:'Diagnostic output'}})
     if(name==='/settings/jobs')return r.fulfill({json:['site.backup','runtime.install','site.restore','git.deploy'].map((kind,i)=>({kind,id:i,resource_id:i===1?undefined:i+1,state:i===2?'failed':'complete',updated_at:new Date(Date.now()-i*13e5).toISOString()}))})
     if(name==='/platforms/directory')return r.fulfill({json:[{id:1,name:'studio.test',kind:'php',link:'/site',enabled:true,domains:[{name:'shop.example.test'}]}]})
-    if(name==='/profile/theme'){
+    if(name==='/profile/theme'||name==='/settings/accent'){
      assert.equal(r.request().method(),'POST')
      assert(r.request().headers()['x-csrf-token'])
-     const color=new URLSearchParams(r.request().postData()).get('accent')
-     if(color==='#2857dd')return r.fulfill({json:{ok:true,shades:{light:color,dark:'#89a3ec'}}})
+     const accent=new URLSearchParams(r.request().postData()).get('accent')
+     if(accent){
+      const color=({mint:'#08765b',blue:'#2857dd',violet:'#7243c4',rose:'#bf3560',amber:'#995504'})[accent]||accent
+      const favicon='data:image/svg+xml;base64,'+Buffer.from('<svg><rect fill="'+color+'"/></svg>').toString('base64')
+      const shades=accent.startsWith('#')?{light:color,dark:'#89a3ec'}:null
+      return r.fulfill({json:{ok:true,accent,color,shades,favicon}})
+     }
      return r.fulfill({json:{ok:true}})
     }
     if(name.endsWith('/log-files'))return r.fulfill({json:{files:[]}})
@@ -392,6 +397,8 @@ const failures=[]
       assert.equal(await group.getByRole('radio').count(),12)
       assert.equal(await branding.locator('input[type=file]').count(),0)
       const name=branding.getByLabel('Logo name')
+      await name.fill('W'.repeat(32))
+      assert.equal(await branding.locator('.brand-wordmark svg').evaluate(el=>el.getBoundingClientRect().width),26)
       await name.fill('🌍'.repeat(32))
       assert.equal(await name.inputValue(),'🌍'.repeat(32))
       assert(await name.evaluate(el=>el.checkValidity()))
@@ -433,14 +440,46 @@ const failures=[]
       await hex.press('Enter')
       await p.waitForFunction(()=>document.body.dataset.accent==='#2857dd')
       assert.equal(await p.evaluate(()=>getComputedStyle(document.body).getPropertyValue('--accent').trim()),'#2857dd')
-      assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('deploycp.loginAccent')).color),'#2857dd')
-      await p.route('**/profile/theme',r=>r.fulfill({status:400,json:{error:'Save failed'}}),{times:1})
+      const checkColor=async color=>{
+        assert.equal(await hex.inputValue(),color)
+        assert.equal(await p.getByLabel('Choose custom accent').inputValue(),color)
+        assert(await apply.isDisabled())
+        assert.equal(await p.locator('.brand-tab rect').getAttribute('fill'),color)
+        const tabs=await p.locator('link[rel~="icon"],link[rel="apple-touch-icon"]').evaluateAll(links=>links.map(link=>atob(link.href.split(',')[1])))
+        assert.equal(tabs.length,3)
+        for(const svg of tabs)assert(svg.includes('fill="'+color+'"'))
+      }
+      await checkColor('#2857dd')
+      await p.route('**/settings/accent',r=>r.fulfill({status:400,json:{error:'Save failed'}}),{times:1})
       await hex.fill('ffffff')
+      assert.equal(await p.locator('.pref-saved').innerText(),'')
+      assert.match(await p.locator('#accent-hint').innerText(),/Apply/)
       await apply.click()
       await p.locator('.pref-saved').getByText('Could not save').waitFor()
       assert.equal(await p.locator('body').getAttribute('data-accent'),'#2857dd')
-      await p.getByRole('radio',{name:'violet',exact:true}).click()
-      await p.waitForFunction(()=>document.body.dataset.accent==='violet'&&localStorage.getItem('deploycp.loginAccent')==='violet')
+      let release
+      const hold=new Promise(resolve=>release=resolve)
+      await p.route('**/settings/accent',async r=>{await hold;await r.fallback()},{times:1})
+      const submit=branding.getByRole('button',{name:'Save branding'})
+      try{
+       await p.getByRole('radio',{name:'violet',exact:true}).click()
+       await p.locator('.pref-saved').getByText('Saving…').waitFor()
+       assert(await submit.isDisabled())
+      }finally{release()}
+      await p.waitForFunction(()=>document.body.dataset.accent==='violet')
+      assert(await submit.isEnabled())
+      assert.equal(await p.evaluate(()=>getComputedStyle(document.body).getPropertyValue('--accent').trim()),'#7243c4')
+      await checkColor('#7243c4')
+      // A draft matching the other theme's preset becomes redundant on switch.
+      await hex.fill('#ad93ff')
+      assert(await apply.isEnabled())
+      await p.getByRole('radio',{name:'dark',exact:true}).click()
+      await p.locator('.pref-saved').getByText('Saved',{exact:true}).waitFor()
+      assert(await apply.isDisabled())
+      await p.getByRole('radio',{name:'light',exact:true}).click()
+      await p.locator('.pref-saved').getByText('Saved',{exact:true}).waitFor()
+      await checkColor('#7243c4')
+      await p.evaluate(()=>scrollTo(0,0))
     }
     for(let i=0;i<2;i++){
       if(i&&['login','setup'].includes(view))continue
@@ -450,6 +489,22 @@ const failures=[]
         await p.getByRole('menuitemradio',{name:mode}).click()
         await p.getByRole('menuitemradio').first().waitFor({state:'hidden'})
         assert.equal(await p.locator('body').evaluate(el=>el.classList.contains('light-theme')),mode==='Light')
+      }
+      if(view==='general'||view==='login'){
+        const button=p.locator(view==='general'?'.brand-actions button[type=submit]':'#login-submit-btn')
+        await button.hover()
+        await p.waitForFunction(selector=>{
+          const target=document.querySelector(selector)
+          const probe=document.createElement('span')
+          probe.style.cssText='background:var(--accent-hover);color:var(--on)'
+          document.body.append(probe)
+          const actual=getComputedStyle(target), expected=getComputedStyle(probe)
+          const ok=actual.backgroundColor===expected.backgroundColor&&actual.color===expected.color
+          probe.remove()
+          return ok
+        },view==='general'?'.brand-actions button[type=submit]':'#login-submit-btn')
+        await p.mouse.move(2,2)
+        await p.evaluate(()=>scrollTo(0,0))
       }
       if(view==='dashboard')await p.getByRole('button',{name:'1h',exact:true}).click()
       await p.mouse.move(2,2)
@@ -673,6 +728,8 @@ const failures=[]
    }
    await shell(p,width)
    await updates(p,width)
+   await feedbackReview(p,width)
+   await navigationReview(p)
    await dockerWorkspace(p,width)
    await refreshLayout(p,width)
    await p.close()
@@ -680,6 +737,154 @@ const failures=[]
   assert.deepEqual(failures,[])
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})
+
+async function feedbackReview(p,width){
+ await p.goto('http://deploycp.invalid/general')
+ await p.locator('.finder').waitFor()
+ const codes=await p.evaluate(()=>{
+   const out=[401,403,409,413,429,503,504].map(status=>window.panel.responseError(new Response(null,{status})).notice.code)
+   const raw=window.panel.responseError(new Response(null,{status:500}),{error:'sensitive diagnostic'})
+   if(raw.message.includes('sensitive'))throw Error('Reflected diagnostic')
+   const response=new Response(null,{status:422})
+   for(const body of [{error:'token=sensitive'},{notice:{kind:'success',title:'sensitive'}}]){
+     const failure=window.panel.responseError(response,body)
+     if(failure.notice.kind!=='error'||failure.message.includes('sensitive'))throw Error('Invalid failure fallback')
+   }
+   const partial=window.panel.responseError(response,{notice:{kind:'warning',title:'Partial result',resource:'#17'}})
+   if(partial.notice.kind!=='warning'||!partial.message.includes('#17'))throw Error('Partial result lost')
+   return out
+ })
+ assert.deepEqual(codes,['SIGN_IN','ACCESS_DENIED','CONFLICT','UPLOAD_LIMIT','RATE_LIMIT','UNAVAILABLE','TIMEOUT'])
+ await p.route('**/feedback-fixture',route=>route.fulfill({json:{ok:false}}),{times:1})
+ assert.equal(await p.evaluate(()=>window.panel.request('/feedback-fixture').then(()=>true,()=>false)),false)
+ assert.match(await p.evaluate(()=>window.panel.jobStatus(17,'docker.restore').then(()=>'',e=>e.message)),/job #17/i)
+ const items=p.locator('#dc-feedback .notice')
+ await p.evaluate(()=>{
+   const failure={kind:'error',title:'Image build failed.',hint:'Open Deployment logs to check the Dockerfile.',code:'DOCKER_BUILD',reference:'abc-123'}
+   window.panel.tell(failure)
+   window.panel.tell(failure)
+   window.panel.tell({kind:'warning',title:'Could not refresh the application list.'})
+   window.panel.tell({kind:'success',title:'Copied'})
+ })
+ await items.nth(2).waitFor()
+ assert.equal(await items.count(),3)
+ assert.match(await items.first().innerText(),/DOCKER_BUILD.*abc-123/)
+ await p.evaluate(()=>window.panel.tell({kind:'info',title:'Checking service status.'}))
+ assert.equal(await items.count(),3)
+ assert.equal(await items.filter({hasText:'Copied'}).count(),0)
+ await p.screenshot({path:path.join(fixtures,'feedback'+width+'.png')})
+ assert((await items.first().boundingBox()).y>0)
+ await p.getByRole('button',{name:'Dismiss notification'}).last().click()
+ assert.equal(await items.count(),2)
+ // Reka pauses expiry while the pointer or keyboard focus is in the notification region.
+ await p.mouse.move(2,2)
+ await p.getByLabel('Logo name').focus()
+ await p.evaluate(()=>window.panel.tell({kind:'success',title:'Settings saved.'}))
+ await items.filter({hasText:'Settings saved.'}).waitFor()
+ await items.filter({hasText:'Settings saved.'}).waitFor({state:'hidden',timeout:6000})
+ assert.equal(await items.count(),2)
+ await p.evaluate(()=>window.panel.tell({kind:'error',title:'Another operation is running.',code:'BUSY',action:'jobs'}))
+ await items.getByRole('button',{name:'Recent jobs'}).click()
+ await p.getByRole('dialog',{name:'Recent jobs'}).waitFor()
+ await p.keyboard.press('Escape')
+ console.log('Verified feedback',width)
+}
+
+async function navigationReview(p){
+ const origin='http://deploycp.invalid'
+ const finder=p.locator('.shell-dialog-head input')
+ const search=async term=>{
+  await p.locator('.finder').waitFor()
+  await p.keyboard.press('Control+k')
+  await finder.fill(term)
+ }
+ await p.goto(origin+'/platforms?q=docker')
+ const link=p.getByRole('link',{name:'docker.test',exact:true}).first()
+ const detail=new URL(await link.getAttribute('href'),origin).href
+ await p.route(detail,r=>r.fulfill({path:path.join(fixtures,'docker.html')}),{times:2})
+ await link.click()
+ const back=p.locator('.shell-back')
+ await back.waitFor()
+ await p.reload()
+ assert.equal(await back.getAttribute('href'),'/platforms?q=docker')
+ assert(await back.locator('svg').isVisible())
+ await back.click()
+ assert.equal(await p.locator('#dc-find').inputValue(),'docker')
+ await search('certificates')
+ await p.locator('.shell-result[href="'+new URL(detail).pathname+'#ssl"]').waitFor()
+ await p.keyboard.press('Escape')
+ await p.goto(origin+'/site-limited#operations')
+ await search('backups')
+ assert.equal(await p.locator('.shell-result[href="#backups"]').count(),0)
+ await finder.fill('file manager')
+ await p.locator('.shell-result[href="#file-manager"]').waitFor()
+ await p.keyboard.press('Enter')
+ await p.locator('.manage-panel-active[data-panel="file-manager"]').waitFor()
+ assert.equal(new URL(p.url()).hash,'#file-manager')
+ await p.route('**/log-files',r=>r.fulfill({json:{files:[{name:'access.log',type:'access'},{name:'runtime-journal.log',type:'journal'}]}}),{times:1})
+ await p.route('**/log-content?*',r=>r.fulfill({json:{content:'Example log'}}),{times:1})
+ await p.goto(origin+'/node#runtime')
+ await search('runtime logs')
+ await p.locator('.shell-result[href="#runtime-logs"]').waitFor()
+ await p.keyboard.press('Enter')
+ await p.waitForFunction(()=>document.getElementById('log-file').value==='runtime-journal.log')
+ assert.equal(await p.locator('.shell-site').innerText(),await p.locator('.pm-title h1').innerText())
+ const cancelLeave=()=>p.waitForEvent('dialog').then(async d=>{await d.dismiss();return d.type()})
+ // Cancelling navigation must restore the action, including its original label.
+ await p.getByRole('tab',{name:'Security',exact:true}).click()
+ if(p.viewportSize().width===1280){
+  const site=p.locator('.shell-site')
+  const name=await site.innerText()
+  await site.evaluate(el=>el.textContent='long-name-'.repeat(12))
+  assert(await p.locator('.shell-section').evaluate(el=>el.clientWidth>=el.scrollWidth&&el.clientWidth>0))
+  assert(await p.evaluate(()=>document.documentElement.scrollWidth===innerWidth))
+  await site.evaluate((el,text)=>el.textContent=text,name)
+ }
+ const addresses=p.locator('#site-ip-access textarea')
+ const initial=await addresses.inputValue()
+ await addresses.fill('192.0.2.33')
+ await p.getByRole('tab',{name:'Runtime',exact:true}).click()
+ const start=p.locator('form[action$="/actions/start"] [type=submit]').first()
+ const cancelled=cancelLeave()
+ await start.click({noWaitAfter:true})
+ assert.equal(await cancelled,'beforeunload')
+ await p.waitForFunction(()=>!document.querySelector('form[action$="/actions/start"]').dataset.busy)
+ assert(await start.isEnabled())
+ assert.equal((await start.innerText()).trim(),'Start')
+ await p.getByRole('tab',{name:'Security',exact:true}).click()
+ assert.equal(await addresses.inputValue(),'192.0.2.33')
+ await addresses.fill(initial)
+ await p.goto(origin+'/general')
+ const logo=p.getByLabel('Logo name')
+ const original=await logo.inputValue()
+ await logo.fill('Edited logo')
+ await p.getByRole('tab',{name:'Security',exact:true}).click()
+ await search('panel branding')
+ await p.locator('.shell-result[href="/settings?tab=general#panel-branding"]').waitFor()
+ await p.keyboard.press('Enter')
+ await logo.waitFor()
+ assert.equal(new URL(p.url()).hash,'#panel-branding')
+ assert.equal(await logo.inputValue(),'Edited logo')
+ await p.goBack()
+ await p.getByRole('tab',{name:'Security',selected:true,exact:true}).waitFor()
+ await p.goForward()
+ await logo.waitFor()
+ const warning=cancelLeave()
+ await p.getByRole('tab',{name:'Services',exact:true}).click({noWaitAfter:true})
+ assert.equal(await warning,'beforeunload')
+ assert.equal(await logo.inputValue(),'Edited logo')
+ const canLeave=()=>p.evaluate(()=>dispatchEvent(new Event('beforeunload',{cancelable:true})))
+ await logo.fill(original)
+ assert(await canLeave())
+ const save=p.getByRole('button',{name:'Save branding'})
+ await logo.fill('x'.repeat(33))
+ await save.click()
+ assert(!await canLeave())
+ await logo.fill('Valid name')
+ await p.route('**/settings/branding',r=>r.fulfill({contentType:'text/html',body:'Saved'}),{times:1})
+ await save.click()
+ await p.waitForURL('**/settings/branding')
+}
 
 async function platformNavigation(p,width){
  const site='http://deploycp.invalid/site'
@@ -926,6 +1131,37 @@ async function dockerWorkspace(p,width){
  assert.match(await app.locator('.dk-range').innerText(),/Could not load history/)
  await p.unroute('**/docker?view=history')
 
+ const project=app.getByRole('combobox',{name:'Application'})
+ await project.click()
+ await p.getByRole('option',{name:'cache.test'}).click()
+ await p.reload()
+ assert.match(await project.innerText(),/cache.test/)
+ await p.goBack()
+ await app.getByRole('tab',{name:'Containers',selected:true}).waitFor()
+ await p.goForward()
+ assert.match(await project.innerText(),/cache.test/)
+ await p.goto(url+'?app=999#resources')
+ await app.getByText(/Application unavailable/).waitFor()
+ assert.equal(await app.locator('canvas').count(),0)
+
+ if(width===390){
+  await p.setViewportSize({width,height:450})
+  await p.route('**/platforms/new?type=docker',r=>r.fulfill({path:path.join(fixtures,'create.html')}),{times:1})
+  await p.goto(url+'?app=2#containers')
+  await app.locator('.dk-service').nth(2).waitFor()
+  await p.evaluate(()=>scrollTo(0,360))
+  const y=await p.evaluate(()=>scrollY)
+  assert(y>0)
+  await app.getByText('New Docker app').evaluate(link=>link.click())
+  await p.locator('.shell-back').waitFor()
+  const cancel=p.locator('.pc-actions a')
+  assert.equal(await cancel.getAttribute('href'),'/docker?app=2#containers')
+  await cancel.click()
+  await app.locator('.dk-service').nth(2).waitFor()
+  await p.waitForFunction(expected=>scrollY===expected,y)
+  await p.setViewportSize({width,height:900})
+ }
+
  // Advance through the freshness window without waiting three minutes.
  await p.clock.install()
  await p.goto(url+'?expiry=1')
@@ -970,6 +1206,10 @@ async function updates(p,width){
  await p.route(route,async r=>{
   const req=r.request(),u=new URL(req.url())
   if(req.method()==='POST')posts.push(req)
+  if(u.pathname==='/updates/status' && u.searchParams.get('download')==='1'){
+   assert.equal(u.searchParams.get('period'),'today')
+   return r.fulfill({contentType:'application/gzip',headers:{'Content-Disposition':'attachment; filename="self-update.log.gz"'},body:require('node:zlib').gzipSync('fixture')})
+  }
   if(u.pathname==='/updates/check'){
    checks++
    if(checks===1)return r.fulfill({status:400,json:{error:'Check failed'}})
@@ -1041,6 +1281,10 @@ async function updates(p,width){
  assert.equal(await area.getByRole('progressbar').count(),0)
  await area.getByRole('button',{name:'Installation log'}).click()
  await area.getByText('Completed',{exact:true}).waitFor()
+ const form=area.locator('#update-export')
+ await form.screenshot({path:path.join(fixtures,'update-export'+width+'.png')})
+ const [download]=await Promise.all([p.waitForEvent('download'),form.locator('[type=submit]').click()])
+ assert.equal(download.suggestedFilename(),'self-update.log.gz')
  const log=area.getByRole('button',{name:'Installation log'})
  await log.click()
  assert.equal(await log.getAttribute('aria-expanded'),'false')
@@ -1050,6 +1294,7 @@ async function updates(p,width){
  const advice=area.getByText(/Review the host health checks/)
  await advice.waitFor()
  assert.equal(await log.getAttribute('aria-expanded'),'true')
+ await form.waitFor()
  await log.click()
  const compact=p.waitForResponse(r=>r.url().endsWith('/updates/status?compact=1'))
  await refresh()

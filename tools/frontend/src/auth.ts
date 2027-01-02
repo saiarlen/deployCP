@@ -16,7 +16,7 @@ function tell(n:Notice){
   title.textContent=n.title
   message.append(title)
   if(n.hint)message.append(Object.assign(document.createElement('p'),{textContent:n.hint}))
-  if(n.reference)message.append(Object.assign(document.createElement('small'),{textContent:(n.code||'')+' · Reference '+n.reference}))
+  if(n.reference||n.code&&n.code!=='CHECK_INPUT')message.append(Object.assign(document.createElement('small'),{textContent:[n.code,n.reference&&'Reference '+n.reference].filter(Boolean).join(' · ')}))
   const close=document.createElement('button')
   close.type='button'
   close.className='plain'

@@ -100,3 +100,24 @@
  #log-expand{order:3;margin-left:auto}
  .log-toggle:not(.log-follow){flex-basis:38%}
 }
+
+.log-export:not([hidden]){
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;
+  border-bottom:1px solid var(--line);background:var(--inset);font-size:13px
+}
+.log-export .log-period{width:150px;min-width:0}
+.log-export label:not([hidden]){display:inline-flex;align-items:center;gap:6px}
+.log-export :is(.field,.btn,.panel-select){font-size:13px;min-height:34px;padding:6px 10px}
+.log-export [type=date]{width:142px}
+.log-export [role=status]{font-size:12px;color:var(--muted);margin-left:auto}
+.log-export [aria-busy=true]{opacity:.65;cursor:progress}
+#panel-events .log-export{border:1px solid var(--line);border-radius:8px;margin:12px 0}
+@container (max-width:600px){
+  .log-export:not([hidden]){gap:6px;padding:8px}
+  .log-export .log-period{flex:1 1 110px}
+  .log-export [role=status]{margin:0;font-size:11px}
+  .log-export label:not([hidden]){order:1;flex:1 0 120px;display:grid;gap:2px}
+  .log-export [type=date]{min-width:0;width:100%}
+  .log-export [type=submit]{padding-inline:7px}
+  #log-controls:has(.log-export:not([hidden])){min-height:445px}
+}

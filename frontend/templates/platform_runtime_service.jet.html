@@ -22,7 +22,7 @@
       <form action="/apps/{{ rt.ID }}/actions/stop" method="post" data-confirm-message="Stop this service now? The application will be unavailable until the service starts again." data-runtime-loading><input type="hidden" name="_csrf" value="{{ CSRFToken }}"><button class="btn btn-danger" type="submit" data-loading-label="Stopping…"><i data-lucide="square"></i>Stop</button></form>
     </div>
     {{ end }}
-    <a href="#logs" class="btn"><i data-lucide="file-text"></i>View logs</a>
+    <a href="#runtime-logs" class="btn"><i data-lucide="file-text"></i>View logs</a>
     <button class="pm-link" type="button" data-rt-refresh>Refresh status</button>
   </div>
   <div class="pg-actions rt-boot">

@@ -12,7 +12,8 @@ type Status={
 const {data}=defineProps<{data:DOMStringMap}>()
 const status=shallowRef<Status>()
 const headingEl=ref<HTMLElement>(),hint=ref('')
-const job=ref(''),confirming=ref(false),expanded=ref(false),terminal=ref<HTMLElement>()
+let focusLog=location.hash==='#installation-log'
+const job=ref(''),confirming=ref(false),expanded=ref(focusLog),terminal=ref<HTMLElement>()
 const offline=ref(false),problem=ref(''),starting=ref(false),now=ref(Date.now())
 const installed=computed(()=>status.value?.display_version||data.installed)
 const active=computed(()=>status.value?.state==='running'||(status.value?.state==='queued'&&!status.value.queue_expired))
@@ -119,6 +120,10 @@ function setStatus(next:Status,withLog:boolean){
  if(changed&&failed.value)expanded.value=true
  if(changed&&active.value)problem.value=''
  if(changed&&wasActive&&next.state==='success')tell({kind:'success',title:'Update completed.'})
+ if(withLog&&focusLog){
+   focusLog=false
+   nextTick(()=>document.getElementById('installation-log')?.scrollIntoView({block:'center'}))
+ }
  if(withLog&&follow)nextTick(()=>{if(terminal.value)terminal.value.scrollTop=terminal.value.scrollHeight})
 }
 async function refresh(action:'status'|'check'|'install'='status'){
@@ -135,7 +140,8 @@ async function refresh(action:'status'|'check'|'install'='status'){
      starting.value=true
      nextTick(()=>headingEl.value?.focus({preventScroll:true}))
      startTime=Date.now()
-     await request('/updates/install',{method:'POST',body:new URLSearchParams({target:status.value!.latest_version}),signal:AbortSignal.timeout(60000)})
+     const result=await request<{ok:boolean}>('/updates/install',{method:'POST',body:new URLSearchParams({target:status.value!.latest_version}),signal:AbortSignal.timeout(60000)})
+     if(result?.ok!==true)throw Error('Update status unconfirmed')
    }else{
      const check=action==='check'
      const next=await request<Status>('/updates/'+action+(withLog?'':'?compact=1'),check?{method:'POST',signal:AbortSignal.timeout(60000)}:{})
@@ -172,7 +178,20 @@ async function refresh(action:'status'|'check'|'install'='status'){
    schedule(offline.value?Math.min(15000,3000*failures):retryLog?0:starting.value?1500:working.value?4000:60000)
  }
 }
+// Keep the shared server-rendered controls and their selected dates on reopen.
+const exportForm=document.getElementById('update-export')
+function mountExport(el:unknown){
+ if(el instanceof HTMLElement && exportForm){
+   el.append(exportForm)
+   exportForm.hidden=false
+ }
+}
+function openLogLink(){
+ focusLog=location.hash==='#installation-log'
+ if(focusLog)logs(true)
+}
 function logs(open:boolean){
+ if(!open&&location.hash==='#installation-log')history.replaceState(history.state,'',location.pathname+location.search)
  expanded.value=open
  if(open)refresh()
 }
@@ -200,12 +219,14 @@ function restored(e:PageTransitionEvent){
 onMounted(()=>{
  document.addEventListener('visibilitychange',visibility)
  window.addEventListener('pageshow',restored)
+ window.addEventListener('hashchange',openLogLink)
  refresh()
 })
 onUnmounted(()=>{
  clearTimeout(timer)
  document.removeEventListener('visibilitychange',visibility)
  window.removeEventListener('pageshow',restored)
+ window.removeEventListener('hashchange',openLogLink)
 })
 </script>
 
@@ -291,21 +312,28 @@ onUnmounted(()=>{
      <p v-if="status.started_at&&expanded">{{status.queue_expired?'Queued':'Started'}} <time :datetime="status.started_at">{{timestamp(status.started_at)}}</time></p>
     </div>
     <CollapsibleRoot :open="expanded" @update:open="logs">
-     <div class="up-row up-log-head">
+     <div class="up-row up-log-head" id="installation-log">
       <CollapsibleTrigger><Icon :name="expanded?'chevron-down':'chevron-right'"/>Installation log</CollapsibleTrigger>
       <button v-if="expanded&&status.log" class="btn btn-ghost" @click="copy"><Icon name="copy"/>Copy log</button>
      </div>
      <CollapsibleContent>
+      <div v-if="status.log" class="up-download">
+       <p>Only the latest installation log is retained.</p>
+       <div :ref="mountExport"></div>
+      </div>
       <pre ref="terminal" tabindex="0" aria-label="Installation log">{{status.log||(job?'Loading log…':'No log output available.')}}</pre>
      </CollapsibleContent>
     </CollapsibleRoot>
    </section>
+   <p v-else-if="status&&expanded" role="status">No installation log is available.</p>
   </div>
  </TooltipProvider>
 </template>
 
 <style>
 .up{container:up / inline-size;display:grid;gap:18px;font-size:13px;line-height:1.55}
+.up-download{margin:8px 0}
+.up-download .log-export{margin-top:8px;border:1px solid var(--line);border-radius:8px}
 .up-card{min-width:0;border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow-wrap:anywhere}
 .up-row,.up-heading,.up-overview,.up-release,.up-versions,.up-work ol,.up-work li,.up-result h3,.up-log-head button,.up-notes{display:flex;align-items:center;gap:9px}
 .up-row,.up-overview,.up-release,.up-work ol{justify-content:space-between;flex-wrap:wrap}

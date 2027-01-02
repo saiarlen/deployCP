@@ -372,6 +372,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const destinations=new Map();
   // Old bookmarks and pre-upgrade domain actions use #domains.
   if(one('[data-panel=ssl]'))destinations.set('domains','ssl');
+  if(one('[data-panel=runtime] a[href="#runtime-logs"]')&&one('#log-file'))destinations.set('runtime-logs','logs');
   // The server renders only the sections available to this platform and user.
   // Keep the same tablist, focus and history on desktop and touch screens.
   const strip=one('#manage-tabs');
@@ -510,24 +511,44 @@ document.addEventListener('DOMContentLoaded',()=>{
     };
     host.addEventListener('input',sync);sync();
   }
+  // A draft in another tab can cancel a native form navigation after submit.
+  // Also restore a page that the browser brings back from its history cache.
+  function onNavigationCancelled(restore){
+    const controller=new AbortController();
+    const options={signal:controller.signal};
+    function reset(){controller.abort();restore()}
+    window.addEventListener('pageshow',reset,options);
+    if(window.navigation)window.navigation.addEventListener('navigateerror',reset,options);
+    else window.addEventListener('beforeunload',event=>{
+      if(event.defaultPrevented)setTimeout(reset,0);
+    },options);
+  }
   // Run after document-level confirmations, regardless of mount order.
   window.addEventListener('submit',event=>{
     const form=event.target;
     if(event.defaultPrevented||!form.matches('form[data-runtime-loading]'))return;
     const button=event.submitter||one('[type=submit]',form);
     if(!button)return;
+    const contents=Array.from(button.childNodes);
+    const controls=Array.from(form.elements).filter(control=>control.type==='submit'&&!control.disabled);
     if(form.closest('.pm-runtime')){
       form.dataset.busy='true';
       const toggle=form.previousElementSibling?.querySelector('[role=switch]');
-      if(toggle)toggle.disabled=true;
+      if(toggle&&!toggle.disabled)controls.push(toggle);
     }
-    if(button.name){
-      const field=document.createElement('input');
+    const field=button.name?document.createElement('input'):null;
+    if(field){
       Object.assign(field,{type:'hidden',name:button.name,value:button.value});
       form.append(field);
     }
     button.textContent=button.dataset.loadingLabel||form.dataset.loadingLabel||'Working…';
-    for(const control of form.elements)if(control.type==='submit')control.disabled=true;
+    for(const control of controls)control.disabled=true;
+    onNavigationCancelled(()=>{
+      delete form.dataset.busy;
+      field?.remove();
+      button.replaceChildren(...contents);
+      for(const control of controls)control.disabled=false;
+    });
   });
   const policy=one('#varnish-policy');
   if(policy){
@@ -901,30 +922,26 @@ document.addEventListener('DOMContentLoaded',()=>{
       status.classList.remove('is-error');
       status.textContent = 'Starting ' + label.toLowerCase() + '…';
       status.parentElement.scrollIntoView({block:'nearest'});
+      let jobID;
       try {
         const response = await fetch(form.action, {
           method: 'POST', body: body, credentials: 'same-origin',
           headers: {Prefer: 'respond-async', Accept: 'application/json'}
         });
-        if (response.status === 409) {
+        const payload = await response.json().catch(()=>null);
+        if (!response.ok && response.status < 500) {
           status.classList.add('is-error');
-          status.textContent = 'Another operation is running. Wait for it to finish and try again.';
+          status.textContent = window.panel.responseError(response,payload).message;
           return;
         }
-        const payload = await response.json();
-        if (response.status === 400 && payload.error) {
-          status.classList.add('is-error');
-          status.textContent = [payload.error,payload.notice?.hint].filter(Boolean).join(' ');
-          return;
-        }
-        if (response.status !== 202 || !payload.job) throw new Error();
+        if (!response.ok||response.redirected)throw window.panel.responseError(response,payload);
+        if (response.status !== 202 || !Number.isSafeInteger(payload?.job) || payload.job<1 || payload.ok===false) throw new Error();
+        jobID=payload.job;
         status.textContent = label + ' in progress. You can leave this page.';
         // Data recovery has its own 30-minute allowance after a job timeout.
         const until = Date.now() + (kind === 'site.restore' ? 96 : 66) * 60 * 1000;
         while (Date.now() < until) {
-          const history = await window.panel.request('/settings/jobs');
-          const job = history.find(row => row.id === payload.job && row.kind === kind);
-          if (!job) throw new Error();
+          const job = await window.panel.jobStatus(jobID,kind);
           if (['complete','failed','timeout','interrupted'].includes(job.state)) {
             status.classList.toggle('is-error', job.state !== 'complete');
             const dataRestore = kind === 'site.restore' && body.has('confirm_data');
@@ -933,7 +950,8 @@ document.addEventListener('DOMContentLoaded',()=>{
             } else {
               const stage = job.stage && job.stage !== 'recovering previous data' ? ' during ' + job.stage : '';
               status.textContent = label + ' ' + (job.state === 'timeout' ? 'timed out' : job.state) +
-                stage + '. ' + (job.detail || 'Check the result before retrying.');
+                stage + '. ' + (job.detail || 'Check the result before retrying.') +
+                ' Job #'+ job.id + (job.code?' · '+job.code:'') + (job.reference?' · Reference '+job.reference:'');
               if(dataRestore&&!/keep writes paused/i.test(status.textContent))
                 status.textContent += ' Keep writes paused until you verify recovery.';
             }
@@ -944,11 +962,11 @@ document.addEventListener('DOMContentLoaded',()=>{
           if (job.stage) status.textContent = label + ' in progress · ' + job.stage;
           await new Promise(resolve => setTimeout(resolve, document.hidden ? 8000 : 2000));
         }
-        throw new Error();
-      } catch (_) {
+        throw new Error('Job #'+jobID+' may still be running. Check Recent jobs.');
+      } catch (error) {
         status.classList.add('is-error');
-        status.textContent = label + ' status unavailable. ' +
-          (body.has('confirm_data') ? 'Keep writes paused. ' : '') + 'Check the latest result before retrying.';
+        status.textContent = label + ' status unavailable. ' + (error.notice||jobID?error.message+' ':'') +
+          (body.has('confirm_data') ? 'Keep writes paused. ' : '') + (jobID ? '' : 'Check the latest result before retrying.');
         result.hidden = false;
       } finally {
         section.removeAttribute('aria-busy');
@@ -1178,6 +1196,9 @@ document.addEventListener('DOMContentLoaded',()=>{
     }
     one('[data-rt-refresh]',runtimePanel)?.addEventListener('click',async()=>{
       if(one('[data-rt-dirty]',runtimePanel)&&!await window.panel.ask('Refreshing will discard unsaved runtime changes.',{title:'Refresh status?',cta:'Refresh'}))return;
+      const drafts=all('form[data-rt-dirty]',runtimePanel);
+      for(const form of drafts)form.removeAttribute('data-rt-dirty');
+      if(drafts.length)onNavigationCancelled(()=>drafts.forEach(form=>form.setAttribute('data-rt-dirty','')));
       location.reload();
     });
     runtimePanel.addEventListener('submit',e=>{

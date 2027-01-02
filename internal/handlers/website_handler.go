@@ -18,6 +18,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/jobs"
 	"deploycp/internal/middleware"
@@ -28,6 +29,8 @@ import (
 	"deploycp/internal/utils"
 	"deploycp/internal/validators"
 	"deploycp/internal/webpolicy"
+	"errors"
+	"gorm.io/gorm"
 )
 
 var sshHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
@@ -195,7 +198,9 @@ func (h *WebsiteHandler) Create(c *fiber.Ctx) error {
 	site, err := h.service.Create(c.Context(), websiteInput, currentUserID(c), c.IP())
 	if err != nil {
 		if createdSiteUserID != 0 {
-			_ = h.siteUserService.Delete(c.Context(), createdSiteUserID, currentUserID(c), c.IP())
+			if cleanup := h.siteUserService.Delete(c.Context(), createdSiteUserID, currentUserID(c), c.IP()); cleanup != nil {
+				err = accountCleanupFailure()
+			}
 		}
 		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/platforms/new")
@@ -222,10 +227,10 @@ func (h *WebsiteHandler) Show(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 	item, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
-	dbItems, _ := h.databases.ForWebsite(id)
-	sslItems, _ := h.sslRepo.List()
+	dbItems, dbItemsErr := h.databases.ForWebsite(id)
+	sslItems, sslItemsErr := h.sslRepo.List()
 
 	// Vhost config content
 	vhostContent := ""
@@ -239,8 +244,8 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		}
 	}
 
-	cronJobs, _ := h.cronJobs.ListByWebsite(id)
-	varnishCfg, _ := h.varnish.FindByWebsite(id)
+	cronJobs, cronJobsErr := h.cronJobs.ListByWebsite(id)
+	varnishCfg, varnishCfgErr := h.varnish.FindByWebsite(id)
 	ipBlocks, err := h.ipBlocks.ListByWebsite(id)
 	if err != nil {
 		return fiber.NewError(500, "Cannot load site IP rules")
@@ -255,10 +260,10 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 	if addr := net.ParseIP(c.IP()); addr != nil && addr.IsGlobalUnicast() && !panelIPMatchesList(addr.String(), strings.Join(webpolicy.CloudflareIPs(), "\n")) {
 		clientIP = addr.String()
 	}
-	botBlocks, _ := h.botBlocks.ListByWebsite(id)
-	basicAuth, _ := h.basicAuths.FindByWebsite(id)
-	cloudflareCfg, _ := h.cloudflareCfgs.FindByWebsite(id)
-	ftpUsers, _ := h.ftpUsers.ListByWebsite(id)
+	botBlocks, botBlocksErr := h.botBlocks.ListByWebsite(id)
+	basicAuth, basicAuthErr := h.basicAuths.FindByWebsite(id)
+	cloudflareCfg, cloudflareCfgErr := h.cloudflareCfgs.FindByWebsite(id)
+	ftpUsers, ftpUsersErr := h.ftpUsers.ListByWebsite(id)
 
 	// Collect all SSH users: primary (from Website.SiteUser) + additional (from SiteUser.WebsiteID)
 	var sshUsers []models.SiteUser
@@ -267,7 +272,7 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		sshUsers = append(sshUsers, *item.SiteUser)
 		primarySSHUserID = item.SiteUser.ID
 	}
-	additionalSSH, _ := h.siteUsers.ListByWebsite(id)
+	additionalSSH, additionalSSHErr := h.siteUsers.ListByWebsite(id)
 	for _, u := range additionalSSH {
 		if u.ID != primarySSHUserID {
 			sshUsers = append(sshUsers, u)
@@ -280,13 +285,14 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 	nodeVersions := h.runtimeVersions("node")
 
 	scopedDB := websiteDBItems(item, dbItems)
-	redisItems, _ := h.databaseService.RedisForWebsite(id)
+	redisItems, redisItemsErr := h.databaseService.RedisForWebsite(id)
 	scopedRedis := websiteRedisItems(item, redisItems)
 
 	phpCfg := services.ParsePhpSettings(item.PhpSettings)
 
 	var linkedApp *models.GoApp
 	var linkedAppStatus *services.AppStatus
+	var runtimeErr error
 	linkedRuntimeVersion := ""
 	linkedAppWorkingDirectory := ""
 	var linkedRuntimeHealth services.RuntimeInspection
@@ -295,7 +301,7 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		linkedApp = websiteRuntimeApp(item)
 		if linkedApp != nil {
 			linkedAppWorkingDirectory = linkedRuntimeWorkingDirectoryDisplay(item, linkedApp.WorkingDirectory)
-			linkedAppStatus, _ = h.appService.Status(c.Context(), linkedApp.ID)
+			linkedAppStatus, runtimeErr = h.appService.Status(c.Context(), linkedApp.ID)
 			if linkedAppStatus != nil && linkedAppStatus.App != nil {
 				linkedRuntimeVersion = envVarValue(linkedAppStatus.App.EnvVars, "RUNTIME_VERSION")
 				if !h.base.Config.App.Separated {
@@ -394,6 +400,13 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 	cacheOn := h.base.Config.App.Separated && varnishCfg != nil && varnishCfg.Enabled
 	// Surface known blockers from the loaded records. Retirement still checks
 	// dependencies in its transaction and verifies the host before deletion.
+	optionalFailed := func(e error) bool { return e != nil && !errors.Is(e, gorm.ErrRecordNotFound) }
+	unavailable := map[string]bool{
+		"databases": dbItemsErr != nil || redisItemsErr != nil, "ssl": sslItemsErr != nil, "ssh": ftpUsersErr != nil || additionalSSHErr != nil,
+		"cron-jobs": cronJobsErr != nil, "varnish": optionalFailed(varnishCfgErr),
+		"security": botBlocksErr != nil || optionalFailed(basicAuthErr) || optionalFailed(cloudflareCfgErr),
+		"runtime":  runtimeErr != nil, "operations": opsView.Unavailable,
+	}
 	var blockers []struct{ Label, Tab string }
 	ownerUnavailable := false
 	if h.base.Config.App.Separated {
@@ -405,6 +418,9 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 			if when {
 				blockers = append(blockers, struct{ Label, Tab string }{label, tab})
 			}
+		}
+		for _, tab := range []string{"databases", "ssh", "cron-jobs", "varnish", "operations"} {
+			block(unavailable[tab], "Reload unavailable "+tab+" data", tab)
 		}
 		block(ownerUnavailable, "Review site owner", "ssh")
 		block(cacheOn, "Disable Varnish", "varnish")
@@ -421,8 +437,9 @@ func (h *WebsiteHandler) ShowByID(c *fiber.Ctx, id uint) error {
 		}), "Remove extra SSH accounts", "ssh")
 	}
 	return h.base.Render(c, "platforms_show", fiber.Map{
-		"Title":         item.Name,
-		"PlatformKind":  "website",
+		"Title":        item.Name,
+		"PlatformKind": "website",
+		"Unavailable":  unavailable, "LoadReference": middleware.Reference(c),
 		"PrimaryDomain": primaryDomain,
 		"DomainScheme":  domainSchemeFor(primaryDomain, scopedSSL),
 		"ServerAddress": serverAddress,
@@ -496,7 +513,7 @@ func (h *WebsiteHandler) Update(c *fiber.Ctx) error {
 	}
 	current, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	destination := platformURL("website", id)
 	if submittedField(c, "maintenance_bypass_ips") || submittedField(c, "maintenance_message") {
@@ -580,7 +597,7 @@ func (h *WebsiteHandler) ManageOpsHealth(c *fiber.Ctx) error {
 		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
 	if h.ops == nil {
-		return c.Status(500).SendString("platform operations unavailable")
+		return fiber.ErrInternalServerError
 	}
 	check, err := h.ops.CheckHealth(c.Context(), id, currentUserID(c), c.IP())
 	if err != nil {
@@ -749,7 +766,7 @@ func (h *WebsiteHandler) ManageOpsRestore(c *fiber.Ctx) error {
 	switch scope {
 	case "data", "full":
 		if !h.base.Config.App.Separated || c.FormValue("confirm_data") != "replace" {
-			return c.Status(400).SendString("Confirm replacement of platform data before restoring")
+			return fiber.NewError(400, "Confirm replacement of platform data before restoring")
 		}
 		restore = func(ctx context.Context, siteID, backupID uint, actor *uint, ip string) error {
 			return h.ops.RestoreData(ctx, siteID, backupID, actor, ip, scope)
@@ -758,7 +775,7 @@ func (h *WebsiteHandler) ManageOpsRestore(c *fiber.Ctx) error {
 		restore = h.ops.RestoreFiles
 	case "":
 	default:
-		return c.Status(400).SendString("Unknown restore scope")
+		return fiber.NewError(400, "Unknown restore scope")
 	}
 	if prefersJob(c) {
 		return submitJob(c, "site.restore", func(ctx context.Context, t backgroundTask) error {
@@ -817,7 +834,7 @@ func (h *WebsiteHandler) ManageCreateDatabase(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	host, port, err := managedDatabaseTarget(strings.TrimSpace(c.FormValue("engine")))
 	if err != nil {
@@ -885,6 +902,18 @@ func (h *WebsiteHandler) createDatabaseFromScopedForm(c *fiber.Ctx, fallbackLabe
 	return h.databaseService.CreateDatabase(in, currentUserID(c), c.IP())
 }
 
+func accountCleanupFailure() feedback.Notice {
+	return feedback.Failure("ACCOUNT_CLEANUP", "Platform creation failed and account cleanup was incomplete.", "Check the site account before reusing this username.")
+}
+
+func (h *WebsiteHandler) refreshed(c *fiber.Ctx, id uint, title string) {
+	if err := h.service.RefreshConfig(c.Context(), id); err != nil {
+		h.base.Sessions.Warning(c, title+". The site configuration could not refresh. Check the active configuration before retrying.")
+		return
+	}
+	h.base.Sessions.Success(c, title)
+}
+
 func (h *WebsiteHandler) ManageCreateSiteUser(c *fiber.Ctx) error {
 	if h.base.Config.App.Separated {
 		return h.base.manageSSH(c, h.service, h.siteUserService, h.appService, "website", "ssh-create")
@@ -895,7 +924,7 @@ func (h *WebsiteHandler) ManageCreateSiteUser(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	root := strings.TrimSpace(site.RootPath)
 	if root == "" {
@@ -915,11 +944,14 @@ func (h *WebsiteHandler) ManageCreateSiteUser(c *fiber.Ctx) error {
 		return c.Redirect(platformURLWithTab("website", id, "ssh"))
 	}
 	_ = item
-	_ = h.service.RefreshConfig(c.Context(), id)
+	refreshErr := h.service.RefreshConfig(c.Context(), id)
 	if strings.TrimSpace(c.FormValue("password")) == "" {
 		h.base.Sessions.Credential(c, "SSH user created", generatedPassword)
 	} else {
 		h.base.Sessions.Success(c, "SSH user created")
+	}
+	if refreshErr != nil {
+		h.base.Sessions.Warning(c, "SSH user created. Check the active site configuration because refresh failed.")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssh"))
 }
@@ -931,7 +963,7 @@ func (h *WebsiteHandler) ManageResetSiteUserPassword(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	if site.SiteUserID == nil {
 		h.base.Sessions.SetFlash(c, "No site user to update")
@@ -989,7 +1021,7 @@ func (h *WebsiteHandler) ManageResetFTPPassword(c *fiber.Ctx) error {
 	if h.base.Config.App.Separated {
 		item, err := h.ftpUsers.Find(fid)
 		if err != nil || item.WebsiteID != id {
-			return c.Status(404).SendString("FTP user not found")
+			return fiber.NewError(404, "FTP user not found")
 		}
 	}
 
@@ -1020,7 +1052,7 @@ func (h *WebsiteHandler) ManageDeleteSiteUser(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	if site.SiteUserID != nil && *site.SiteUserID == uid {
 		h.base.Sessions.SetFlash(c, "Cannot delete the primary SSH user")
@@ -1029,8 +1061,7 @@ func (h *WebsiteHandler) ManageDeleteSiteUser(c *fiber.Ctx) error {
 	if err := h.siteUserService.Delete(c.Context(), uid, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.Success(c, "SSH user deleted")
+		h.refreshed(c, id, "SSH user deleted")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssh"))
 }
@@ -1073,7 +1104,7 @@ func (h *WebsiteHandler) ManageAddDomain(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	newDomain := strings.TrimSpace(strings.ToLower(c.FormValue("domain")))
 	if newDomain == "" {
@@ -1114,7 +1145,7 @@ func (h *WebsiteHandler) ManageSSLLetsEncrypt(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	if len(site.Domains) == 0 {
 		h.base.Sessions.SetFlash(c, "no domains configured — add a domain first")
@@ -1126,8 +1157,7 @@ func (h *WebsiteHandler) ManageSSLLetsEncrypt(c *fiber.Ctx) error {
 			return c.Redirect(platformURLWithTab("website", id, "ssl"))
 		}
 	}
-	_ = h.service.RefreshConfig(c.Context(), id)
-	h.base.Sessions.Success(c, "Let's Encrypt certificate requested for all domains")
+	h.refreshed(c, id, "Let's Encrypt certificate requested for all domains")
 	return c.Redirect(platformURLWithTab("website", id, "ssl"))
 }
 
@@ -1145,7 +1175,7 @@ func friendlySSLIssueMessage(domain string, err error) string {
 		if raw == "" {
 			return base
 		}
-		return base + " " + raw
+		return base + " Check DNS, certificate limits and the ACME logs before retrying."
 	}
 }
 
@@ -1159,7 +1189,7 @@ func (h *WebsiteHandler) ManageSSLImport(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	domain := strings.TrimSpace(c.FormValue("domain"))
 	if domain == "" && len(site.Domains) > 0 {
@@ -1175,8 +1205,7 @@ func (h *WebsiteHandler) ManageSSLImport(c *fiber.Ctx) error {
 	if err := h.sslService.CreateImport(domain, privateKey, certificate, bundle, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.Success(c, "Certificate imported for "+domain)
+		h.refreshed(c, id, "Certificate imported for "+domain)
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssl"))
 }
@@ -1191,7 +1220,7 @@ func (h *WebsiteHandler) ManageSSLSelfSigned(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	domain := ""
 	if len(site.Domains) > 0 {
@@ -1203,8 +1232,7 @@ func (h *WebsiteHandler) ManageSSLSelfSigned(c *fiber.Ctx) error {
 	if err := h.sslService.CreateSelfSigned(domain, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.Success(c, "Self-signed certificate created for "+domain)
+		h.refreshed(c, id, "Self-signed certificate created for "+domain)
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssl"))
 }
@@ -1218,7 +1246,7 @@ func (h *WebsiteHandler) ManageCreateRedis(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	port, db, err := redisNumbers(c)
 	if err != nil {
@@ -1513,8 +1541,7 @@ func (h *WebsiteHandler) ManageDeleteSSL(c *fiber.Ctx) error {
 	if err := h.sslService.Delete(cert.ID, currentUserID(c), c.IP()); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.Success(c, "Certificate deleted")
+		h.refreshed(c, id, "Certificate deleted")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ssl"))
 }
@@ -1547,7 +1574,7 @@ func (h *WebsiteHandler) updateCron(c *fiber.Ctx, site *models.Website, old, job
 		}
 	}
 	if apply(old) != nil {
-		return fmt.Errorf("could not restore the previous cron job. Check the schedule on the server before retrying")
+		return feedback.Failure("CRON_ROLLBACK", "could not restore the previous cron job.", "Check the schedule on the server before retrying")
 	}
 	return err
 }
@@ -1566,7 +1593,7 @@ func (h *WebsiteHandler) ManageCreateCronJob(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	if !hostops.ValidCronSchedule(schedule) {
 		h.base.Sessions.SetFlash(c, "Invalid cron schedule. Use five numeric fields in range or a preset such as @daily.")
@@ -1604,7 +1631,9 @@ func (h *WebsiteHandler) ManageCreateCronJob(c *fiber.Ctx) error {
 			siteUser = site.SiteUser
 		}
 		if err := h.cronService.UpsertWebsiteJob(c.Context(), site, siteUser, job, currentUserID(c), c.IP()); err != nil {
-			_ = h.cronJobs.Delete(job.ID)
+			if cleanup := h.cronJobs.Delete(job.ID); cleanup != nil {
+				err = feedback.Failure("CRON_CLEANUP", "The job could not be applied and its saved record could not be removed.", "Review Cron Jobs and the server schedule before adding it again.")
+			}
 			h.base.Sessions.Failure(c, err)
 			return c.Redirect(platformURLWithTab("website", id, "cron-jobs"))
 		}
@@ -1667,7 +1696,7 @@ func (h *WebsiteHandler) ManageUpdateVarnish(c *fiber.Ctx) error {
 	}
 	site, findErr := h.service.Find(id)
 	if findErr != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	if h.base.Config.App.Separated {
 		if action := c.FormValue("cache_action"); action != "" {
@@ -1722,11 +1751,11 @@ func (h *WebsiteHandler) ManageIPAccess(c *fiber.Ctx) error {
 	if err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		msg := "Site IP access saved"
 		if c.FormValue("mode") == "allow" && !panelIPMatchesList(c.IP(), c.FormValue("addresses")) {
-			msg = "Site IP access saved. Your current panel IP is outside this allowlist."
+			h.base.Sessions.Warning(c, "Site IP access saved. Your current panel IP is outside this allowlist.")
+		} else {
+			h.base.Sessions.Success(c, "Site IP access saved")
 		}
-		h.base.Sessions.Success(c, msg)
 	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
@@ -1752,8 +1781,7 @@ func (h *WebsiteHandler) ManageAddIPBlock(c *fiber.Ctx) error {
 	if err := h.ipBlocks.Create(&models.IPBlock{WebsiteID: id, IP: ip}); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.Success(c, "IP blocked")
+		h.refreshed(c, id, "IP blocked")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
@@ -1772,8 +1800,11 @@ func (h *WebsiteHandler) ManageDeleteIPBlock(c *fiber.Ctx) error {
 		}
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
-	_ = h.ipBlocks.Delete(bid)
-	_ = h.service.RefreshConfig(c.Context(), id)
+	if err := h.ipBlocks.Delete(bid); err != nil {
+		h.base.Sessions.Failure(c, err)
+	} else {
+		h.refreshed(c, id, "IP restriction removed")
+	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
 
@@ -1800,8 +1831,7 @@ func (h *WebsiteHandler) ManageAddBotBlock(c *fiber.Ctx) error {
 	if err := h.botBlocks.Create(&models.BotBlock{WebsiteID: id, BotName: name}); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.Success(c, "Bot blocked")
+		h.refreshed(c, id, "Bot blocked")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
@@ -1820,8 +1850,11 @@ func (h *WebsiteHandler) ManageDeleteBotBlock(c *fiber.Ctx) error {
 		}
 		return c.Redirect(platformURLWithTab("website", id, "security"))
 	}
-	_ = h.botBlocks.Delete(bid)
-	_ = h.service.RefreshConfig(c.Context(), id)
+	if err := h.botBlocks.Delete(bid); err != nil {
+		h.base.Sessions.Failure(c, err)
+	} else {
+		h.refreshed(c, id, "Bot restriction removed")
+	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
 
@@ -1832,7 +1865,11 @@ func (h *WebsiteHandler) ManageUpdateBasicAuth(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(400, "Invalid resource ID. Refresh the platform list and select the resource again.")
 	}
-	existing, _ := h.basicAuths.FindByWebsite(id)
+	existing, lookupErr := h.basicAuths.FindByWebsite(id)
+	if lookupErr != nil && !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+		h.base.Sessions.Failure(c, feedback.Failure("BASIC_AUTH_READ", "Could not read the current Basic Auth settings.", "No changes were made. Refresh and try again."))
+		return c.Redirect(platformURLWithTab("website", id, "security"))
+	}
 	item := &models.BasicAuth{
 		WebsiteID:      id,
 		Enabled:        boolFromForm(c, "enabled"),
@@ -1864,8 +1901,7 @@ func (h *WebsiteHandler) ManageUpdateBasicAuth(c *fiber.Ctx) error {
 	if err := h.basicAuths.Upsert(item); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.Success(c, "Basic auth settings saved")
+		h.refreshed(c, id, "Basic auth settings saved")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
@@ -1892,8 +1928,7 @@ func (h *WebsiteHandler) ManageUpdateCloudflare(c *fiber.Ctx) error {
 	if err := h.cloudflareCfgs.Upsert(item); err != nil {
 		h.base.Sessions.Failure(c, err)
 	} else {
-		_ = h.service.RefreshConfig(c.Context(), id)
-		h.base.Sessions.Success(c, "Cloudflare settings saved")
+		h.refreshed(c, id, "Cloudflare settings saved")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "security"))
 }
@@ -1907,7 +1942,7 @@ func (h *WebsiteHandler) ManageCreateFTPUser(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	username := strings.TrimSpace(c.FormValue("username"))
 	if username == "" {
@@ -1964,19 +1999,21 @@ func (h *WebsiteHandler) ManageDeleteFTPUser(c *fiber.Ctx) error {
 	if h.base.Config.App.Separated {
 		item, err := h.ftpUsers.Find(fid)
 		if err != nil || item.WebsiteID != id {
-			return c.Status(404).SendString("FTP user not found")
+			return fiber.NewError(404, "FTP user not found")
 		}
 	}
 
 	if h.ftpService != nil {
-		if err := h.ftpService.DeleteByID(c.Context(), fid, currentUserID(c), c.IP()); err != nil {
-			h.base.Sessions.Failure(c, err)
-		}
+		err = h.ftpService.DeleteByID(c.Context(), fid, currentUserID(c), c.IP())
 	} else {
-		_ = h.ftpUsers.Delete(fid)
+		err = h.ftpUsers.Delete(fid)
 	}
-	if !h.base.Config.App.Separated {
-		_ = h.service.RefreshConfig(c.Context(), id)
+	if err != nil {
+		h.base.Sessions.Failure(c, err)
+	} else if !h.base.Config.App.Separated {
+		h.refreshed(c, id, "FTP user deleted")
+	} else {
+		h.base.Sessions.Success(c, "FTP user deleted")
 	}
 	return c.Redirect(platformURLWithTab("website", id, "ftp"))
 }
@@ -1988,7 +2025,7 @@ func (h *WebsiteHandler) ManageUpdatePlatformRuntime(c *fiber.Ctx) error {
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	runtimeName := lockedWebsiteRuntime(site)
 	if runtimeName == "" {
@@ -2038,10 +2075,11 @@ func (h *WebsiteHandler) ManageSaveVhost(c *fiber.Ctx) error {
 			c.Set("Cache-Control", "no-store")
 			view, err := h.service.VhostEditor(c.Context(), id, c.FormValue("vhost_action"), c.FormValue("draft"), c.FormValue("revision"), currentUserID(c), c.IP())
 			if err != nil {
-				return c.Status(422).JSON(fiber.Map{"error": err.Error()})
+				return c.Status(422).JSON(publicError(c, err))
 			}
 			if c.FormValue("vhost_action") == "save" {
 				h.base.Sessions.Success(c, "Nginx configuration saved and reloaded")
+				return c.JSON(fiber.Map{"ok": true})
 			}
 			return c.JSON(view)
 		}
@@ -2070,7 +2108,7 @@ func (h *WebsiteHandler) ManageSaveVhost(c *fiber.Ctx) error {
 		return c.Redirect(platformURLWithTab("website", id, "vhost"))
 	}
 	if err := utils.WriteFileAtomic(nginxCfg.ConfigPath, []byte(content), 0o644); err != nil {
-		h.base.Sessions.SetFlash(c, "Failed to save: "+err.Error())
+		h.base.Sessions.Failure(c, feedback.Failure("NGINX_SAVE", "Could not save the Nginx configuration.", "Check file permissions and free disk space."))
 	} else {
 		if h.platform != nil && h.base.Config.Features.EnableNginxManage {
 			if err := h.platform.Nginx().Validate(c.Context(), h.base.Config.Paths.NginxBinary); err != nil {
@@ -2078,7 +2116,7 @@ func (h *WebsiteHandler) ManageSaveVhost(c *fiber.Ctx) error {
 					h.base.Sessions.Warning(c, "Nginx validation failed and the previous configuration could not be restored. Repair the configuration before reloading Nginx.")
 					return c.Redirect(platformURLWithTab("website", id, "vhost"))
 				}
-				h.base.Sessions.SetFlash(c, "Invalid nginx config. Changes were not saved: "+err.Error())
+				h.base.Sessions.Failure(c, feedback.Failure("NGINX_TEST", "Nginx rejected the configuration.", "The previous file was restored. Check the directives and Nginx logs."))
 				return c.Redirect(platformURLWithTab("website", id, "vhost"))
 			}
 			if err := h.platform.Nginx().Reload(c.Context(), h.base.Config.Paths.NginxBinary); err != nil {
@@ -2690,7 +2728,7 @@ func containsStringFold(items []string, target string) bool {
 func (h *WebsiteHandler) LogFiles(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "invalid id"})
+		return c.Status(400).JSON(publicError(c, feedback.Failure("CHECK_INPUT", "invalid id", "")))
 	}
 	files, err := h.service.ListLogFiles(id)
 	if err != nil {
@@ -2703,11 +2741,14 @@ func (h *WebsiteHandler) LogFiles(c *fiber.Ctx) error {
 func (h *WebsiteHandler) LogContent(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "invalid id"})
+		return c.Status(400).JSON(publicError(c, feedback.Failure("CHECK_INPUT", "invalid id", "")))
 	}
 	filename := c.Query("file")
 	if filename == "" {
-		return c.Status(400).JSON(fiber.Map{"error": "file parameter required"})
+		return c.Status(400).JSON(publicError(c, feedback.Failure("CHECK_INPUT", "file parameter required", "")))
+	}
+	if c.Query("download") == "1" {
+		return platformLogDownload(c, h.service, id, filename)
 	}
 	lines, _ := strconv.Atoi(c.Query("lines", "100"))
 	if lines <= 0 || lines > 5000 {
@@ -2723,7 +2764,7 @@ func (h *WebsiteHandler) LogContent(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageSavePhpSettings(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString("Invalid ID")
+		return fiber.NewError(400, "Invalid ID")
 	}
 	phpVersion := strings.TrimSpace(c.FormValue("php_version"))
 	if !containsStringFold(h.phpVersions(), phpVersion) {
@@ -2750,11 +2791,11 @@ func (h *WebsiteHandler) ManageSavePhpSettings(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageCreateLinkedApp(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString("Invalid ID")
+		return fiber.NewError(400, "Invalid ID")
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	if websiteRuntimeApp(site) != nil {
 		h.base.Sessions.SetFlash(c, "Application already linked")
@@ -2896,11 +2937,11 @@ func (h *WebsiteHandler) ManageCreateLinkedApp(c *fiber.Ctx) error {
 func (h *WebsiteHandler) ManageDeleteLinkedApp(c *fiber.Ctx) error {
 	id, err := repositories.ParseID(c.Params("id"))
 	if err != nil {
-		return c.Status(400).SendString("Invalid ID")
+		return fiber.NewError(400, "Invalid ID")
 	}
 	site, err := h.service.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("website not found")
+		return fiber.NewError(404, "website not found")
 	}
 	if websiteRuntimeApp(site) == nil {
 		h.base.Sessions.SetFlash(c, "No linked runtime to delete")

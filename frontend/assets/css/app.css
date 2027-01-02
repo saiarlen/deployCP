@@ -1954,7 +1954,7 @@ body.confirm-modal-active {
   height: 2rem;
   border-radius: var(--radius);
   background: var(--primary);
-  color: #fff;
+  color: var(--on);
   display: inline-flex;
   align-items: center;
   justify-content: center;

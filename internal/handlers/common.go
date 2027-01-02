@@ -43,6 +43,8 @@ func (h *BaseHandler) Render(c *fiber.Ctx, page string, data fiber.Map) error {
 	data["Notice"] = notice
 	data["IssuedCredential"] = credential
 	data["Accent"] = c.Locals("ui_accent")
+	data["PanelAccent"], _ = c.Locals("panel_accent").(string)
+	data["PersonalAccent"], _ = c.Locals("personal_accent").(bool)
 	data["ThemeChoice"] = c.Locals("ui_theme")
 	data["PanelHost"] = c.Hostname()
 	if data["Accent"] == nil {
@@ -373,7 +375,5 @@ func sectionFromPage(page string) string {
 }
 
 func publicError(c *fiber.Ctx, err error) fiber.Map {
-	n := feedback.Public(err)
-	n.Reference = middleware.Reference(c)
-	return fiber.Map{"error": n.Title, "notice": n}
+	return middleware.ErrorResponse(c, feedback.Public(err))
 }

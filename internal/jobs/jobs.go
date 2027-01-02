@@ -8,6 +8,7 @@ import (
 	"deploycp/internal/feedback"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 )
 
 type Record struct {
+	Code       string `json:"code,omitempty"`
+	Reference  string `json:"reference,omitempty"`
 	ResourceID uint   `json:"resource_id,omitempty"`
 	Detail     string `json:"detail,omitempty"`
 
@@ -33,8 +36,9 @@ func (Record) TableName() string { return "operation_jobs" }
 func Migrate(db *gorm.DB) error  { return db.AutoMigrate(&Record{}) }
 
 type Scope struct {
-	DB    *gorm.DB
-	Actor uint
+	Reference string
+	DB        *gorm.DB
+	Actor     uint
 }
 type scopeKey struct{}
 
@@ -45,6 +49,7 @@ type task struct {
 	Scope
 	id    uint
 	limit time.Duration
+	kind  string
 }
 
 var unavailable = errors.New("cannot record host operation")
@@ -64,8 +69,13 @@ func Recover(db *gorm.DB) error {
 				return err
 			}
 		}
+		if err := tx.Model(&Record{}).Where("state = ? AND kind = ?", "running", "docker.restore").Updates(map[string]any{
+			"state": "interrupted", "code": "INTERRUPTED", "detail": dockerRestoreCheck,
+		}).Error; err != nil {
+			return err
+		}
 		return tx.Model(&Record{}).Where("state IN ?", []string{"queued", "running"}).Updates(map[string]any{
-			"state": "interrupted", "detail": "Check the resource and run a repair preview before retrying.",
+			"state": "interrupted", "code": "INTERRUPTED", "detail": "Check the resource and run a repair preview before retrying.",
 		}).Error
 	})
 }
@@ -74,11 +84,11 @@ func (s Scope) enqueue(kind string, limit time.Duration) (task, error) {
 	if s.DB == nil || s.Actor == 0 || limit <= 0 {
 		return task{}, unavailable
 	}
-	r := Record{Actor: s.Actor, Kind: kind, State: "queued"}
+	r := Record{Reference: s.Reference, Actor: s.Actor, Kind: kind, State: "queued"}
 	if err := s.DB.Create(&r).Error; err != nil {
 		return task{}, unavailable
 	}
-	return task{s, r.ID, limit}, nil
+	return task{Scope: s, id: r.ID, limit: limit, kind: kind}, nil
 }
 
 // Only these fixed recovery instructions may cross from a failed worker
@@ -86,6 +96,13 @@ func (s Scope) enqueue(kind string, limit time.Duration) (task, error) {
 type RestoreFailure struct {
 	SafetyID   uint
 	Incomplete bool
+}
+
+func (r RestoreFailure) PublicNotice() feedback.Notice {
+	return feedback.Failure("RESTORE_FAILED", r.Error(), "")
+}
+func (stage DockerSetupFailure) PublicNotice() feedback.Notice {
+	return feedback.Failure("DOCKER_SETUP", stage.Error(), "")
 }
 
 func (r RestoreFailure) Error() string {
@@ -122,24 +139,47 @@ func (stage DockerSetupFailure) Error() string {
 	return "Docker setup could not finish. Check the host service and retry Check installation."
 }
 
+const dockerRestoreCheck = "Keep traffic paused. Check Recovery and the safety backup before retrying."
+
 func (t task) transition(from, to string, cause error) error {
 	fields := map[string]any{"state": to}
 	switch to {
 	case "failed":
-		fields["detail"] = "Check the last stage and verify the resource before retrying."
+		fields["code"] = "JOB_FAILED"
+		switch t.kind {
+		case "docker.restore":
+			fields["detail"] = dockerRestoreCheck
+		case "site.restore":
+			fields["detail"] = "Check the backup, platform state and safety backup before resuming writes."
+		case "site.backup":
+			fields["detail"] = "Check disk space, file permissions and data connections before retrying."
+		case "git.deploy":
+			fields["detail"] = "Check repository access, branch and build settings. Verify the active release."
+		case "runtime.install":
+			fields["detail"] = "Check package sources and installed versions before retrying."
+		default:
+			fields["detail"] = "Check the last stage and verify the resource before retrying."
+		}
 		if n, ok := feedback.Known(cause); ok {
-			fields["detail"] = n.Title + " " + n.Hint
+			fields["code"] = n.Code
+			fields["detail"] = strings.TrimSpace(n.Title + " " + n.Hint)
 		}
 	case "timeout":
+		fields["code"] = "TIMEOUT"
 		fields["detail"] = "Timed out. Verify service and operation status before retrying."
 	}
-	var setup DockerSetupFailure
-	if errors.As(cause, &setup) {
-		fields["detail"] = setup.Error()
-	}
-	var recovery RestoreFailure
-	if errors.As(cause, &recovery) {
-		fields["detail"] = recovery.Error()
+	// Preserve recovery instructions even when the original operation timed out.
+	if to == "timeout" {
+		var recovery RestoreFailure
+		if t.kind == "docker.restore" {
+			fields["detail"] = dockerRestoreCheck
+			if n, ok := feedback.Known(cause); ok && n.Code == "DOCKER_RESTORE_INCOMPLETE" {
+				fields["code"], fields["detail"] = n.Code, n.Title+" "+n.Hint
+			}
+		} else if errors.As(cause, &recovery) {
+			fields["code"] = "RESTORE_FAILED"
+			fields["detail"] = recovery.Error()
+		}
 	}
 	res := t.DB.Model(&Record{}).Where("id=? AND state=?", t.id, from).Updates(fields)
 	if res.Error != nil || res.RowsAffected != 1 {

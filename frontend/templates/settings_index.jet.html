@@ -1,5 +1,5 @@
 <div class="st">
-  <div id="dc-settings" data-tab="{{ ActiveTab }}" data-icons="{{ brandIcons() }}">
+  <div id="dc-settings" data-tab="{{ ActiveTab }}" data-icons="{{ brandIcons() }}" data-panel-vars="{{ accentVars(PanelAccent) }}">
     <div class="dc-preview" aria-hidden="true"><div class="boot-tabs"></div><div class="boot-list"></div></div>
   </div>
   <nav id="st-fallback" class="settings-tabs" aria-label="Settings">
@@ -470,6 +470,12 @@
         <input class="field" type="date" name="date" value="{{ EventDate }}" aria-label="Event date in panel time">
         <button class="btn" type="submit">Filter</button>
         {{ if EventSuffix != "" }}<a class="btn" href="/settings?tab=events">Clear</a>{{ end }}
+      </form>
+      <form class="log-export" data-log-export method="get" action="/settings" data-date="{{ EventDate }}">
+        <input type="hidden" name="tab" value="events">
+        <input type="hidden" name="event" value="{{ EventFilter.Event }}">
+        <input type="hidden" name="actor" value="{{ EventFilter.Actor }}">
+        {{ include "log_export" }}
       </form>
       <p class="text-xs opacity-70 mb-3">Showing {{ EventsStart }}–{{ EventsEnd }} of {{ EventsTotal }} events · {{ PanelTimezone }}</p>
       {{ range _, e := Events }}
@@ -1328,18 +1334,20 @@ document.addEventListener('DOMContentLoaded',function(){
   }
 
   async function followRuntimeJob(payload) {
-    if (!payload || !payload.job) return payload;
+    if (payload?.job === undefined) {
+      if (typeof payload?.ok !== 'boolean') throw new Error('Could not verify the result. Check installed versions.');
+      return payload;
+    }
+    if (!Number.isSafeInteger(payload.job) || payload.job < 1) throw new Error('Could not verify the installation job. Check Recent jobs.');
     var previous = '';
     var deadline = Date.now() + 66 * 60 * 1000;
     while (Date.now() < deadline) {
-      var recent = await window.panel.request('/settings/jobs');
-      var job = recent.find(function (row) { return row.id === payload.job && row.kind === 'runtime.install'; });
-      if (!job) throw new Error('Job is no longer in the recent history.');
+      var job = await window.panel.jobStatus(payload.job,'runtime.install');
       if (job.state === 'complete') return {ok: true, message: 'Runtime installed.'};
       if (job.state !== 'queued' && job.state !== 'running') {
         var failure = job.state === 'failed' ? 'Installation failed. Check download access, available packages and pending system updates before retrying.' :
           'Installation ' + job.state + '. Check the installed versions before retrying.';
-        return {ok: false, error: failure};
+        return {ok: false, error: window.panel.jobFailure({...job,detail:job.detail||failure})};
       }
       var stage = job.stage === 'catalog' ? 'Refreshing installed versions…' :
         job.stage === 'install' ? 'Installing the runtime…' : 'Waiting for the installer…';
@@ -1349,7 +1357,7 @@ document.addEventListener('DOMContentLoaded',function(){
       }
       await new Promise(function (resolve) { window.setTimeout(resolve, document.hidden ? 8000 : 2000); });
     }
-    throw new Error('Check the installed versions before retrying.');
+    throw new Error('Job #' + payload.job + ' may still be running. Check Recent jobs.');
   }
 
   function syncVersionActions() {
@@ -1430,12 +1438,12 @@ document.addEventListener('DOMContentLoaded',function(){
       headers: headers,
       credentials: 'same-origin'
     }).catch(function(err) {
-      if (!err.notice) throw err;
+      if (!err.notice || !err.status || err.status>=500 || err.notice.code==='UNCONFIRMED') throw err;
       return {ok:false,error:err.message,stdout:err.details?.stdout,stderr:err.details?.stderr};
     }).then(followRuntimeJob).then(function (payload) {
       if (payload && payload.stdout) runtimeLine(payload.stdout);
       if (payload && payload.stderr) runtimeLine(payload.stderr);
-      if (payload && payload.ok) {
+      if (payload && payload.ok===true) {
         runtimeSetProgress('Finalizing and refreshing the settings view...');
         runtimeLine(payload.message || 'Host operation completed. Refreshing service catalog...');
         runtimeCloseReady();
@@ -1458,8 +1466,8 @@ document.addEventListener('DOMContentLoaded',function(){
         runtimeCloseReady();
       }
     }).catch(function (err) {
-      runtimeSetProgress('Runtime request failed.');
-      runtimeLine('Request failed: ' + (err && err.message ? err.message : 'unknown error'));
+      runtimeSetProgress('Runtime status unavailable.');
+      runtimeLine(err.message || 'Could not verify the result.');
       runtimeLine('An installation may still be running. Check installed versions before retrying.');
       runtimeCloseReady();
       if (runtimeActionButtonState && runtimeActionButtonState.button) {

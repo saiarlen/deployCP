@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"deploycp/internal/feedback"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -87,4 +89,36 @@ func TestAuthRequiredPreservesSessionWhenUserLookupIsTemporarilyUnavailable(t *t
 	if verifyResponse.StatusCode != fiber.StatusOK {
 		t.Fatalf("session was not preserved: status = %d", verifyResponse.StatusCode)
 	}
+}
+
+func TestAuthFeedback(t *testing.T) {
+	app := fiber.New()
+	app.Use(func(c *fiber.Ctx) error { c.Set("X-Request-ID", "abc-123"); return c.Next() })
+	app.Get("/private", AuthRequired(NewSessionManager(session.New())), func(c *fiber.Ctx) error { return c.SendStatus(200) })
+	app.Get("/limited", func(c *fiber.Ctx) error { return RateLimited(c, "Wait one minute.") })
+	app.Get("/admin", forbidden)
+	for _, tc := range []struct {
+		path, code string
+		status     int
+	}{{"/private", "SIGN_IN", 401}, {"/limited", "RATE_LIMIT", 429}, {"/admin", "ACCESS_DENIED", 403}} {
+		r := httptest.NewRequest("GET", tc.path, nil)
+		r.Header.Set("Accept", "application/json")
+		res, err := app.Test(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Error  string
+			Notice feedback.Notice
+		}
+		if err = json.NewDecoder(res.Body).Decode(&body); err != nil || res.StatusCode != tc.status || body.Notice.Code != tc.code || body.Notice.Reference != "abc-123" || body.Error == "" {
+			t.Fatal(tc, body, err)
+		}
+		res.Body.Close()
+	}
+	res, err := app.Test(httptest.NewRequest("GET", "/private", nil))
+	if err != nil || res.StatusCode != 302 || res.Header.Get("Location") != "/login" {
+		t.Fatal(res, err)
+	}
+	res.Body.Close()
 }

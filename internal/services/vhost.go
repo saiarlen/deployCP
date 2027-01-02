@@ -2,8 +2,8 @@ package services
 
 import (
 	"context"
+	"deploycp/internal/feedback"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"deploycp/internal/hostops"
@@ -15,11 +15,11 @@ import (
 func (s *WebsiteService) VhostEditor(ctx context.Context, id uint, action, input, revision string, actor *uint, ip string) (hostops.VhostView, error) {
 	var view hostops.VhostView
 	if !s.cfg.App.Separated || actor == nil || *actor == 0 || (action != "view" && action != "test" && action != "save") {
-		return view, errors.New("invalid Nginx editor request")
+		return view, feedback.Failure("NGINX_CONFIG", "invalid Nginx editor request", "")
 	}
 	site, err := s.repo.Find(id)
 	if err != nil {
-		return view, errors.New("platform unavailable")
+		return view, feedback.Failure("NGINX_CONFIG", "platform unavailable", "")
 	}
 	ref, err := managedRef(site)
 	if err != nil {
@@ -28,7 +28,7 @@ func (s *WebsiteService) VhostEditor(ctx context.Context, id uint, action, input
 	edit := hostops.SiteEdit{SiteRef: ref}
 	if action != "view" {
 		if len(revision) != 64 {
-			return view, errors.New("refresh the editor before continuing")
+			return view, feedback.Failure("NGINX_CONFIG", "refresh the editor before continuing", "")
 		}
 		kind := site.Type
 		if site.UsesRuntimeProxy() {
@@ -36,7 +36,7 @@ func (s *WebsiteService) VhostEditor(ctx context.Context, id uint, action, input
 		}
 		draft, e := webpolicy.ParseVhost(input, kind)
 		if e != nil {
-			return view, e
+			return view, feedback.Field("draft", e.Error())
 		}
 		edit.Actor, edit.Revision = *actor, revision
 		edit.Limit, edit.Directives, edit.Extra = draft.Limit, draft.Basic, draft.Extra
@@ -47,21 +47,21 @@ func (s *WebsiteService) VhostEditor(ctx context.Context, id uint, action, input
 		if e != nil {
 			switch data {
 			case "changed":
-				return errors.New("platform configuration changed. Copy your draft and refresh before retrying")
+				return feedback.Failure("NGINX_CONFIG", "platform configuration changed. Copy your draft and refresh before retrying", "")
 			case "invalid":
-				return errors.New("the rules do not match this platform. Review the site type and location rules")
+				return feedback.Failure("NGINX_CONFIG", "the rules do not match this platform. Review the site type and location rules", "")
 			case "test":
-				return errors.New("Nginx rejected the test. Check the server configuration and certificate paths. No changes were applied")
+				return feedback.Failure("NGINX_CONFIG", "Nginx rejected the test. Check the server configuration and certificate paths. No changes were applied", "")
 			case "rollback":
-				return errors.New("could not verify rollback. Check the Nginx configuration and service before retrying")
+				return feedback.Failure("NGINX_CONFIG", "could not verify rollback. Check the Nginx configuration and service before retrying", "")
 			case "restored":
-				return errors.New("Nginx could not apply these rules. The previous configuration was restored")
+				return feedback.Failure("NGINX_CONFIG", "Nginx could not apply these rules. The previous configuration was restored", "")
 			default:
-				return errors.New("cannot verify the managed configuration. Check the host service, platform ownership and manual file changes before retrying")
+				return feedback.Failure("NGINX_CONFIG", "cannot verify the managed configuration. Check the host service, platform ownership and manual file changes before retrying", "")
 			}
 		}
 		if action != "save" && json.Unmarshal([]byte(data), &view) != nil {
-			return errors.New("unable to read the Nginx configuration")
+			return feedback.Failure("NGINX_CONFIG", "unable to read the Nginx configuration", "")
 		}
 		return nil
 	}
@@ -72,7 +72,7 @@ func (s *WebsiteService) VhostEditor(ctx context.Context, id uint, action, input
 	var failure error
 	err = s.repo.EditManaged(site, func() error { failure = change(); return failure })
 	if err != nil && failure == nil {
-		err = errors.New("could not confirm the platform record. Refresh and verify the saved configuration before retrying")
+		err = feedback.Failure("NGINX_CONFIG", "could not confirm the platform record. Refresh and verify the saved configuration before retrying", "")
 	}
 	s.audit.Record(actor, "site-vhost-save", "website", fmt.Sprint(site.ID), ip, map[string]any{"success": err == nil, "domain": ref.Domain})
 

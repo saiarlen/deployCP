@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="/assets/vendor/auth.css?v={{ AssetVersion }}">
   <script type="module" src="/assets/vendor/auth.js?v={{ AssetVersion }}"></script>
 </head>
-<body class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}">
+<body data-accent="{{ if isset(Accent) }}{{ Accent }}{{ end }}" style="{{ if isset(Accent) }}{{ accentVars(Accent) }}{{ end }}" class="font-sans antialiased {{ if Theme == "light" }}light-theme{{ end }}">
   {{ if Theme == "system" }}<script>document.body.classList.toggle('light-theme', !matchMedia('(prefers-color-scheme:dark)').matches);</script>{{ end }}
   <div class="auth-shell">
     <div class="auth-topbar">

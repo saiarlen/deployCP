@@ -81,7 +81,7 @@ var schemaMigrations = []func(*gorm.DB) error{
 	createSchema, jobs.Migrate, backupAuthentication, publicSubpath, jobs.Migrate,
 	maintenanceMessage, managedBuildSettings,
 	func(db *gorm.DB) error { return db.AutoMigrate(&models.DockerMetric{}) },
-	siteIPAccess,
+	siteIPAccess, jobs.Migrate,
 }
 
 func siteIPAccess(db *gorm.DB) error {

@@ -20,7 +20,13 @@ func InjectTheme(sm *SessionManager, settings *repositories.SettingRepository, p
 	return func(c *fiber.Ctx) error {
 		theme := defaultTheme
 
-		if global, err := settings.Get("theme"); err == nil && isAllowedTheme(global) {
+		global, accent := settings.Appearance()
+		if !branding.ValidAccent(accent) {
+			accent = "mint"
+		}
+		c.Locals("panel_accent", accent)
+		c.Locals("ui_accent", accent)
+		if isAllowedTheme(global) {
 			theme = global
 		}
 
@@ -40,6 +46,7 @@ func InjectTheme(sm *SessionManager, settings *repositories.SettingRepository, p
 		if uid != 0 {
 			if accent, err := prefs.Get(uid, "ui_accent"); err == nil && branding.ValidAccent(accent) {
 				c.Locals("ui_accent", accent)
+				c.Locals("personal_accent", true)
 			}
 		}
 		c.Locals("ui_theme", theme)

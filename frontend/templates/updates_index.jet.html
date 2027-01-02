@@ -5,3 +5,6 @@
     <p class="text-sm">Update controls are unavailable. Check that JavaScript is enabled and reload this page.</p>
   </section>
 </div>
+<form id="update-export" hidden class="log-export" data-log-export method="get" action="/updates/status">
+  {{ include "log_export" }}
+</form>

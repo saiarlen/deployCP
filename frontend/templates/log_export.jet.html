@@ -1,0 +1,17 @@
+<input type="hidden" name="download" value="1">
+<div class="log-period">
+  <select name="period" class="field" aria-label="Download period">
+    <option value="today">Today</option>
+    <option value="yesterday">Yesterday</option>
+    <option value="1h">Last hour</option>
+    <option value="24h">Last 24 hours</option>
+    <option value="7d">Last 7 days</option>
+    <option value="custom">Custom dates</option>
+    <option value="all">All retained</option>
+  </select>
+</div>
+<label hidden>From <input type="date" name="from" class="field" required disabled></label>
+<label hidden>Through <input type="date" name="to" class="field" required disabled></label>
+<button class="btn btn-primary" type="submit"><i data-lucide="download"></i>Download range</button>
+<span role="status"></span>
+<script defer src="/assets/log-export.js?v={{ AssetVersion }}"></script>

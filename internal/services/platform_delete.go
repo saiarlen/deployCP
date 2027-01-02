@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"deploycp/internal/containers"
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/jobs"
 	"deploycp/internal/models"
@@ -63,7 +64,7 @@ func (s *WebsiteService) DeletePermanent(ctx context.Context, id uint, o DeleteO
 		}
 		state, err := call("site-purge-check")
 		if err != nil {
-			return errors.New("deletion blocked. Check site ownership, private groups, system mail, cron jobs, mounted folders, Varnish and managed service configuration")
+			return feedback.Failure("DELETE_BLOCKED", "Platform deletion blocked.", "Check site ownership, private groups, system mail, cron jobs, mounted folders, Varnish and managed service configuration.")
 		}
 		defer func() {
 			s.audit.Record(actor, "website.delete", "website", fmt.Sprint(id), ip, map[string]any{"domain": ref.Domain, "backups": o.Backups, "docker": o.Docker, "success": err == nil})
@@ -82,7 +83,7 @@ func (s *WebsiteService) DeletePermanent(ctx context.Context, id uint, o DeleteO
 				return errors.New("backup service unavailable")
 			}
 			if _, err = ops.runCreateBackup(ctx, id, "files", actor, ip); err != nil {
-				return fmt.Errorf("final backup failed. Deletion stopped: %w", err)
+				return feedback.Failure("FINAL_BACKUP", "Final backup failed. Deletion stopped.", "Check backup storage and the current site status before retrying.")
 			}
 		}
 		if state == "docker" {
@@ -91,18 +92,18 @@ func (s *WebsiteService) DeletePermanent(ctx context.Context, id uint, o DeleteO
 				return errors.New("Docker confirmation required")
 			}
 			if err = s.removeDockerProject(ctx, site, actor, ip); err != nil {
-				return fmt.Errorf("Docker cleanup incomplete. Check the Docker tab before retrying: %w", err)
+				return feedback.Failure("DOCKER_CLEANUP", "Docker cleanup incomplete.", "Check the Docker tab before retrying.")
 			}
 		}
 		jobs.Stage(ctx, "Removing site and account")
 		err = s.repo.RetireManaged(site, true, func() error {
 			if _, e := call("site-purge"); e != nil {
-				return errors.New("platform cleanup incomplete. Check managed services, account ownership and disk permissions, then retry deletion")
+				return feedback.Failure("DELETE_INCOMPLETE", "Platform cleanup incomplete.", "Check managed services, account ownership and disk permissions, then retry deletion.")
 			}
 			// Keep the panel record and worker receipt until the selected backup
 			// policy completes. A retry may choose to keep remaining files.
 			if o.Backups == "delete" && platformBackupFiles(managedBackupRoot, id, true) != nil {
-				return fmt.Errorf("site removed, backup cleanup incomplete. Review panel-backups/site-%d and retry, or choose Keep existing backups", id)
+				return feedback.Failure("BACKUP_CLEANUP", "Site removed. Backup cleanup incomplete.", fmt.Sprintf("Review panel-backups/site-%d and retry, or choose Keep existing backups.", id))
 			}
 			return nil
 		})

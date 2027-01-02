@@ -288,16 +288,16 @@ func TestDatabaseAccessSettingsAndRoutes(t *testing.T) {
 	request(manager, "POST", revoke, "", 302)
 	request(second, "GET", "/profile", "", 200)
 	request(admin, "POST", revoke, "", 302)
-	request(second, "GET", "/profile", "", 302)
+	request(second, "GET", "/profile", "", 401)
 	third := sessionFor(1)
 	request(admin, "POST", "/profile/sessions/others/revoke", "", 302)
-	request(third, "GET", "/profile", "", 302)
+	request(third, "GET", "/profile", "", 401)
 	request(manager, "GET", "/profile", "", 200)
 	expiring := sessionFor(1)
 	if err := app.DB.Model(&models.AuthSession{}).Where("user_id = ? AND id > ?", 1, others[0].ID).Update("expires_at", time.Now().UTC().Add(-time.Hour)).Error; err != nil {
 		t.Fatal(err)
 	}
-	request(expiring, "GET", "/profile", "", 302)
+	request(expiring, "GET", "/profile", "", 401)
 	t.Run("OptionalAuthenticator", func(t *testing.T) {
 		other := sessionFor(1)
 		const password = "fixture-local-test"
@@ -321,7 +321,7 @@ func TestDatabaseAccessSettingsAndRoutes(t *testing.T) {
 			t.Fatal("ticket accepted for different session")
 		}
 		recovery := request(admin, "POST", "/profile/factor/confirm", fields.Encode(), 200)
-		request(other, "GET", "/profile", "", 302)
+		request(other, "GET", "/profile", "", 401)
 		codes := regexp.MustCompile("<code>([A-Z2-7]{26})</code>").FindAllStringSubmatch(recovery, -1)
 		if len(codes) != 8 {
 			t.Fatal("expected eight recovery codes")
@@ -1503,7 +1503,7 @@ func TestProfileDetailsAndPasswordValidation(t *testing.T) {
 		t.Fatal("valid password did not persist")
 	}
 	for _, cookie := range []*http.Cookie{admin, other} {
-		request(cookie, "GET", "/profile", "", 302)
+		request(cookie, "GET", "/profile", "", 401)
 	}
 }
 
@@ -1525,4 +1525,25 @@ func TestProfilePasswordRateLimit(t *testing.T) {
 	}
 	request(admin, "POST", "/profile/password", "", http.StatusTooManyRequests)
 	request(admin, "GET", "/profile", "", http.StatusOK)
+}
+
+func TestUnavailablePlatformSections(t *testing.T) {
+	app := testPanelSecurity(t, false, true)
+	issue, request := panelRequests(t, app)
+	site := models.Website{Name: "feedback.test", Type: "static", RootPath: "/home/deploycp-sites/feedback.test/htdocs", Enabled: true, Domains: []models.WebsiteDomain{{Domain: "feedback.test", Primary: true}}}
+	if err := app.DB.Create(&site).Error; err != nil {
+		t.Fatal(err)
+	}
+	cookie := issue(1)
+	read := func() string { return request(cookie, "GET", utils.PlatformShowURL("website", site.ID), "", 200) }
+	if strings.Contains(read(), "Platform data unavailable") {
+		t.Fatal("Absent optional records should be valid")
+	}
+	if err := app.DB.Migrator().DropTable(&models.CronJob{}, &models.PlatformBackup{}); err != nil {
+		t.Fatal(err)
+	}
+	page := read()
+	if strings.Count(page, "Platform data unavailable") != 2 || strings.Contains(page, "id=\"cron-panel-title\"") || strings.Contains(page, "id=\"backup-progress\"") || !strings.Contains(page, "id=\"fm\"") {
+		t.Fatal("Missing sections must not look empty or disable unrelated controls")
+	}
 }

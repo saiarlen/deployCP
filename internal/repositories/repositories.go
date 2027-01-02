@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -1107,7 +1108,7 @@ type AuditFilter struct {
 	Start, End   time.Time
 }
 
-func (r *AuditLogRepository) FilterPage(filter AuditFilter, limit, offset int) ([]models.AuditLog, int64, error) {
+func (r *AuditLogRepository) filtered(filter AuditFilter) *gorm.DB {
 	query := r.db.Model(&models.AuditLog{})
 	if filter.Event != "" {
 		query = query.Where("instr(lower(action), lower(?)) > 0 OR instr(lower(resource), lower(?)) > 0 OR instr(lower(resource_id), lower(?)) > 0", filter.Event, filter.Event, filter.Event)
@@ -1120,9 +1121,39 @@ func (r *AuditLogRepository) FilterPage(filter AuditFilter, limit, offset int) (
 	if !filter.Start.IsZero() {
 		// Older SQLite rows include local UTC offsets. Bound the index scan
 		// first, then compare instants so an offset cannot change the day.
-		query = query.Where("created_at >= ? AND created_at < ? AND unixepoch(created_at) >= ? AND unixepoch(created_at) < ?",
-			filter.Start.UTC().Add(-15*time.Hour), filter.End.UTC().Add(15*time.Hour), filter.Start.Unix(), filter.End.Unix())
+		// SQLite rounds subseconds to milliseconds. Drop the fraction before
+		// converting the stored timestamp so 23:59:59.999999 stays in its day.
+		const second = "unixepoch(substr(created_at,1,19) || CASE WHEN substr(created_at,-6,1) IN ('+','-') THEN substr(created_at,-6) ELSE '' END)"
+		query = query.Where("created_at >= ? AND created_at < ? AND "+second+" BETWEEN ? AND ?",
+			filter.Start.UTC().Add(-15*time.Hour), filter.End.UTC().Add(15*time.Hour), filter.Start.Unix(), filter.End.Unix()-1)
 	}
+	return query
+}
+
+// Stream complete exports without loading the full activity table. A site
+// export cannot include other resources, client addresses or payloads.
+func (r *AuditLogRepository) ExportActivity(ctx context.Context, filter AuditFilter, site, app uint, emit func(models.AuditLog) error) error {
+	q := r.filtered(filter).WithContext(ctx)
+	if site != 0 {
+		scope := r.db.Where("resource=? AND resource_id=?", "website", fmt.Sprint(site))
+		if app != 0 {
+			scope = scope.Or("resource=? AND resource_id=?", "app", fmt.Sprint(app))
+		}
+		q = q.Select("id", "created_at", "action").Where(scope)
+	}
+	var batch []models.AuditLog
+	return q.FindInBatches(&batch, 250, func(_ *gorm.DB, _ int) error {
+		for _, event := range batch {
+			if err := emit(event); err != nil {
+				return err
+			}
+		}
+		return nil
+	}).Error
+}
+
+func (r *AuditLogRepository) FilterPage(filter AuditFilter, limit, offset int) ([]models.AuditLog, int64, error) {
+	query := r.filtered(filter)
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -1189,6 +1220,37 @@ func (r *SettingRepository) Set(key, value string, secret bool) error {
 	item.Secret = secret
 	return r.db.Save(&item).Error
 }
+
+// Read both defaults with one query, including on unauthenticated pages.
+func (r *SettingRepository) Appearance() (theme, accent string) {
+	var rows []models.Setting
+	if r.db.Select("key", "value").Where("key IN ?", []string{"theme", "panel_accent"}).Find(&rows).Error == nil {
+		for _, row := range rows {
+			if row.Key == "theme" {
+				theme = row.Value
+			} else {
+				accent = row.Value
+			}
+		}
+	}
+	return
+}
+
+// A panel change also returns the administrator who made it to the default.
+// Other accounts keep any explicit profile preference.
+func (r *SettingRepository) SetPanelAccent(uid uint, accent string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := (&SettingRepository{tx}).Set("panel_accent", accent, false); err != nil {
+			return err
+		}
+		return (&UserPreferenceRepository{tx}).ClearAccent(uid)
+	})
+}
+
+func (r *UserPreferenceRepository) ClearAccent(uid uint) error {
+	return r.db.Where("user_id = ? AND key = ?", uid, "ui_accent").Delete(&models.UserPreference{}).Error
+}
+
 func (r *SettingRepository) Get(key string) (string, error) {
 	var item models.Setting
 	// Optional settings are routinely absent on upgraded installations.

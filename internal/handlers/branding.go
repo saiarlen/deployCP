@@ -24,3 +24,19 @@ func (h *SettingsHandler) UpdateBranding(c *fiber.Ctx) error {
 	}
 	return c.Redirect(back)
 }
+
+func accentResponse(c *fiber.Ctx, b branding.Choice, accent string) error {
+	return c.JSON(fiber.Map{"ok": true, "accent": accent, "color": branding.AccentColor(accent), "shades": branding.CustomAccent(accent), "favicon": branding.FaviconURL(b, accent)})
+}
+
+func (h *SettingsHandler) UpdateAccent(c *fiber.Ctx) error {
+	values := c.Request().PostArgs().PeekMulti("accent")
+	if len(values) != 1 || !branding.ValidAccent(string(values[0])) {
+		return fiber.ErrBadRequest
+	}
+	accent := string(values[0])
+	if err := h.service.SetPanelAccent(currentUserID(c), c.IP(), accent); err != nil {
+		return fiber.ErrInternalServerError
+	}
+	return accentResponse(c, h.service.Branding(), accent)
+}

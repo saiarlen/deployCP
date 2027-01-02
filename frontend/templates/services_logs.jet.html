@@ -21,6 +21,9 @@
     </div>
     <a class="btn" href="">Refresh</a>
   </div>
+  <form class="log-export" data-log-export method="get">
+    {{ include "log_export" }}
+  </form>
   {{ if Logs }}
   <pre class="log" style="margin:0;border:0;border-radius:0;max-height:70vh;min-height:420px;overflow:auto">{{ Logs }}</pre>
   {{ else }}

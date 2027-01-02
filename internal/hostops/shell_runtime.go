@@ -72,10 +72,10 @@ func (s siteRecord) shellRuntime() (ShellRuntime, error) {
 
 // Resolve the pin on each login so an upgrade, restore or version switch
 // requires no writes to user-controlled homes or changes to system defaults.
-func RestrictedRuntime(home string, login Login) (ShellRuntime, error) {
+func restrictedSite(home string, login Login) (siteRecord, error) {
 	var site siteRecord
 	if rootDir(recordsDir) != nil || trustedParent(recordsDir) != nil {
-		return ShellRuntime{}, denied
+		return siteRecord{}, denied
 	}
 	ok := recordsAllow(func(s siteRecord) bool {
 		if s.Home() != home {
@@ -88,7 +88,14 @@ func RestrictedRuntime(home string, login Login) (ShellRuntime, error) {
 		return true
 	})
 	if !ok || site.ID == 0 || !site.ownsLogin(login) {
-		return ShellRuntime{}, fmt.Errorf("restricted shell site identity could not be verified")
+		return siteRecord{}, fmt.Errorf("restricted shell site identity could not be verified")
+	}
+	return site, nil
+}
+func RestrictedRuntime(home string, login Login) (ShellRuntime, error) {
+	site, err := restrictedSite(home, login)
+	if err != nil {
+		return ShellRuntime{}, err
 	}
 	pin, err := site.shellRuntime()
 	if err != nil || pin.Binary == "" {

@@ -19,7 +19,7 @@
       <div class="log-actions">
         <button id="log-update" aria-label="Refresh" title="Refresh logs"><i data-lucide="refresh-cw"></i></button>
         <button type="button" id="log-copy" aria-label="Copy logs" title="Copy selected text or all displayed lines" disabled><i data-lucide="copy"></i></button>
-        <button type="button" id="log-download" aria-label="Download logs" title="Download displayed lines" disabled><i data-lucide="download"></i></button>
+        <button type="button" id="log-download" aria-label="Save displayed lines" title="Save displayed lines" disabled><i data-lucide="save"></i></button>
       </div>
       <button type="button" id="log-expand" data-pm-fullscreen aria-pressed="false" hidden>Fullscreen</button>
       <div class="log-filter">
@@ -39,6 +39,10 @@
         </label>
       </div>
     </div>
+    <form class="log-export" data-log-export hidden method="get">
+      <input type="hidden" name="file">
+      {{ include "log_export" }}
+    </form>
     <div id="log-warning" role="status" hidden></div>
     <div id="log-viewer" class="log-terminal" role="region" aria-label="Log output" tabindex="0">
       <div class="log-empty">Loading logs…</div>
@@ -46,7 +50,7 @@
     <div class="log-footer">
       <span id="log-summary-label" role="status">Loading logs…</span>
       <span id="log-meta"></span>
-      <span class="log-info">{{ if ManagedRestore }}2,000 lines max · 256 KiB{{ else if PlatformKind == "app" }}Application output{{ else }}{{ DefaultHomeDir }}/logs{{ end }}</span>
+      <span class="log-info">{{ if ManagedRestore }}Preview · 2,000 lines max · 256 KiB{{ else if PlatformKind == "app" }}Application output{{ else }}{{ DefaultHomeDir }}/logs{{ end }}</span>
       <button type="button" id="log-jump" hidden><i data-lucide="arrow-down"></i><span>Jump to latest</span></button>
       <span id="log-summary-count"></span>
     </div>

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"deploycp/internal/feedback"
 	"deploycp/internal/jobs"
 	"encoding/json"
 	"fmt"
@@ -63,14 +64,22 @@ func (s *SSLService) runSiteCertificate(ctx context.Context, site *models.Websit
 	}
 	result, err := hostops.Call(ctx, hostops.Request{Operation: op, TLS: req}, nil)
 	if err != nil {
-		return fmt.Errorf("certificate change failed for %s: %w", name, err)
+		hint := "Check Nginx, the host service and the current certificate before retrying."
+		switch op {
+		case "tls-issue", "tls-renew":
+			hint = "Check DNS for all domains and verify that port 80 is reachable. Review the ACME log before retrying."
+		case "tls-import":
+			hint = "Check the certificate chain, matching private key and domain names."
+		}
+		return feedback.Failure("CERTIFICATE_CHANGE", "Certificate change failed for "+name+".", hint)
 	}
+	unconfirmed := feedback.Failure("CERTIFICATE_SYNC", "The server applied the certificate change but the panel could not confirm it.", "Check the active certificate and refresh Domains & SSL before retrying.")
 	if op == "tls-delete" {
 		err = s.repo.Delete(item.ID)
 	} else {
 		var info hostops.CertificateInfo
 		if err = json.Unmarshal([]byte(result), &info); err != nil {
-			return err
+			return unconfirmed
 		}
 		now := time.Now()
 		item.Status = "active"
@@ -89,7 +98,7 @@ func (s *SSLService) runSiteCertificate(ctx context.Context, site *models.Websit
 		item.KeyPath = info.Dir + "/privkey.pem"
 		if item.ID == 0 {
 			if err = s.repo.Create(&item); err != nil {
-				return err
+				return unconfirmed
 			}
 		}
 		// GORM applies a true default on insert, even to imported certificates.
@@ -97,7 +106,7 @@ func (s *SSLService) runSiteCertificate(ctx context.Context, site *models.Websit
 		err = s.repo.Update(&item)
 	}
 	if err != nil {
-		return err
+		return unconfirmed
 	}
 	s.audit.Record(actor, op, "ssl_certificate", fmt.Sprint(item.ID), ip, ref)
 	return nil

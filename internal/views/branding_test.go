@@ -44,7 +44,7 @@ func TestAuthBranding(t *testing.T) {
 				t.Fatal(err)
 			}
 			html := out.String()
-			for _, fragment := range []string{tc.required, `d="` + choice.Mark().Path + `"`, "Orbit &amp; Co", `rel="icon" type="image/svg+xml" href="` + panelFavicon(choice) + `"`} {
+			for _, fragment := range []string{tc.required, `d="` + choice.Mark().Path + `"`, "Orbit &amp; Co", `rel="icon" type="image/svg+xml" href="` + branding.FaviconURL(choice, data["Accent"].(string)) + `"`} {
 				if !strings.Contains(html, fragment) {
 					t.Errorf("missing %s", fragment)
 				}

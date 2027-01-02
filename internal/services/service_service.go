@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
@@ -88,10 +89,15 @@ func (s *ServiceService) List(ctx context.Context) ([]ServiceEntry, error) {
 	out := make([]ServiceEntry, 0, len(items))
 	for _, item := range items {
 		resolvedName := s.resolvedServiceName(ctx, item.Name)
-		status, _ := s.adapter.Services().Status(ctx, resolvedName)
+		status, statusErr := s.adapter.Services().Status(ctx, resolvedName)
 		installed := s.installedState(ctx, item.Name)
 		state := serviceEntryState(status, installed)
+		var problem string
+		if statusErr != nil {
+			state, problem = "unavailable", "Status unavailable. Check the service and try again."
+		}
 		out = append(out, ServiceEntry{
+			Problem:       problem,
 			Record:        item,
 			Status:        status,
 			State:         state,
@@ -172,9 +178,16 @@ func (s *ServiceService) systemInventory(ctx context.Context, details, dependenc
 			return nil, ctx.Err()
 		}
 		entry.Status = status
-		if s.cfg.App.Separated && err != nil {
-			entry.Problem = "Status unavailable. Check the unit and host approval."
-		} else if status.LoadState != "" {
+		if err != nil {
+			entry.State = "unavailable"
+			entry.Problem = "Status unavailable. Check the service and try again."
+			if s.cfg.App.Separated {
+				entry.Problem = "Status unavailable. Check the unit and host approval."
+			}
+			out = append(out, entry)
+			continue
+		}
+		if status.LoadState != "" {
 			entry.Installed = status.LoadState != "not-found"
 			if entry.Installed && status.LoadState != "loaded" {
 				entry.Problem = "Unit is masked or failed to load."
@@ -329,7 +342,7 @@ func (s *ServiceService) Update(id uint, input ServiceInput, actor *uint, ip str
 		return err
 	}
 	if !trackableRecord(*existing) {
-		return fmt.Errorf("manage this service through its owning application or Redis connection")
+		return feedback.Failure("SERVICE_MANAGED", "manage this service through its owning application or Redis connection", "")
 	}
 	sanitized, err := s.sanitizeInput(input)
 	if err != nil {
@@ -373,7 +386,7 @@ func (s *ServiceService) Delete(id uint, actor *uint, ip string) error {
 		return err
 	}
 	if !trackableRecord(*existing) {
-		return fmt.Errorf("manage this service through its owning application or Redis connection")
+		return feedback.Failure("SERVICE_MANAGED", "manage this service through its owning application or Redis connection", "")
 	}
 	if err := s.repo.Delete(id); err != nil {
 		return err
@@ -392,7 +405,7 @@ func (s *ServiceService) ActionByRef(ctx context.Context, ref, action string, ac
 
 func (s *ServiceService) Action(ctx context.Context, item *models.ManagedService, action string, actor *uint, ip string) error {
 	if !s.cfg.Features.EnableServiceManage {
-		return fmt.Errorf("service actions are disabled by configuration")
+		return feedback.Failure("SERVICE_DISABLED", "service actions are disabled by configuration", "")
 	}
 	action = strings.ToLower(strings.TrimSpace(action))
 	validActions := map[string]struct{}{

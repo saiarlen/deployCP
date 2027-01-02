@@ -32,8 +32,9 @@ const (
 )
 
 type runtimeControlRequest struct {
-	Action string `json:"action"`
-	Unit   string `json:"unit"`
+	Docker *dockerRead `json:"docker,omitempty"`
+	Action string      `json:"action"`
+	Unit   string      `json:"unit"`
 }
 type runtimeControlResponse struct {
 	Output string `json:"output"`
@@ -65,7 +66,8 @@ func runRuntimeControlClient(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-func serveRuntimeControl(listener net.Listener, username string, done <-chan struct{}) {
+func serveRuntimeControl(listener net.Listener, username string, done <-chan struct{}, docker hostops.ShellDocker) {
+	slots := make(chan struct{}, 4)
 	for {
 		if unixListener, ok := listener.(*net.UnixListener); ok {
 			_ = unixListener.SetDeadline(time.Now().Add(time.Second))
@@ -79,18 +81,35 @@ func serveRuntimeControl(listener net.Listener, username string, done <-chan str
 				continue
 			}
 		}
-		go handleRuntimeControl(conn, username)
+		select {
+		case slots <- struct{}{}:
+			go func() { defer func() { <-slots }(); handleRuntimeControl(conn, username, docker) }()
+		default:
+			conn.Close()
+		}
 	}
 }
 
-func handleRuntimeControl(conn net.Conn, username string) {
+func handleRuntimeControl(conn net.Conn, username string, docker hostops.ShellDocker) {
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	defer conn.Close()
 	var request runtimeControlRequest
 	if err := json.NewDecoder(io.LimitReader(conn, 4096)).Decode(&request); err != nil {
 		return
 	}
 	response := runtimeControlResponse{}
-	if !validRuntimeControlRequest(request) {
+	if request.Docker != nil {
+		r := request.Docker
+		if request.Action != "" || request.Unit != "" || !r.valid() {
+			return
+		}
+		out, err := docker.Read(r.Status, r.Service, r.Since, r.Lines)
+		if err != nil {
+			response.Error = "Docker read unavailable. Check the service, deployment and SSH permissions."
+		} else {
+			response.Output = out
+		}
+	} else if !validRuntimeControlRequest(request) {
 		response.Error = "only start, stop, restart, status, and is-active are allowed for DeployCP app services"
 	} else if !runtimeServiceOwnedBy(request.Unit, username) {
 		response.Error = "service is not assigned to this platform user"
@@ -136,6 +155,9 @@ func runtimeServiceOwnedBy(unit, username string) bool {
 // Run handles the privileged transfer-only commands before the main
 // application is initialized. The caller must be the managed sudo rule.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
+	if len(args) > 0 && args[0] == "docker-read" {
+		return true, runDockerRead(args[1:], stdout)
+	}
 	if len(args) == 0 || (args[0] != SFTPCommand && args[0] != SCPCommand && args[0] != ShellCommand && args[0] != RuntimeControlCommand) {
 		return false, nil
 	}
@@ -310,7 +332,11 @@ func serveRestrictedShell(account *user.User, uid, gid int, stdin io.Reader, std
 	}
 	done := make(chan struct{})
 	defer close(done)
-	go serveRuntimeControl(listener, account.Username, done)
+	var docker hostops.ShellDocker
+	if cfg.Managed {
+		docker = hostops.RestrictedDocker(home, hostops.Login{User: account.Username, UID: uid, GID: gid})
+	}
+	go serveRuntimeControl(listener, account.Username, done, docker)
 	args := buildBubblewrapArgs(account, home, cfg, pin, controlDir, controlPath)
 	command := exec.Command(bwrap, args...)
 	// Enter the user namespace as the login itself. Inside a single-ID

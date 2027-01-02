@@ -29,6 +29,7 @@ import (
 	"gorm.io/gorm"
 
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/platform"
@@ -207,7 +208,7 @@ func (s *DatabaseService) DeleteDatabase(id uint, confirmation string, actor *ui
 		return err
 	}
 	if isManagedLocalHost(item.Host) && (item.Database == "" || confirmation != item.Database) {
-		return fmt.Errorf("database name confirmation required. Type the exact database name")
+		return feedback.Field("confirm_database", "database name confirmation required. Type the exact database name")
 	}
 	return s.DeleteDatabaseRecord(item, actor, ip)
 }

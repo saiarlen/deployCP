@@ -1,11 +1,21 @@
 <div class="docker-ui" data-docker="site" data-id="{{ Item.ID }}" data-role="{{ DockerRole }}" data-tools="{{ if DBTools.Postgres }}postgres {{ end }}{{ if DBTools.MariaDB }}mysql mariadb {{ end }}{{ if DBTools.Redis }}redis{{ end }}" data-token="{{ CSRFToken }}">
     <output aria-live="polite"></output>
     <div class="dc-bar"><h3 class="settings-section-title">Docker</h3><span data-state class="badge badge-neutral" hidden>Checking</span><span data-release></span><button class="btn btn-ghost" data-refresh><i data-lucide="refresh-cw"></i>Refresh</button></div>
+  {{ if DockerRole == "admin" }}
+  <div class="dc-deploy-strip" data-live hidden>
+    <div><strong data-source-title>Project files</strong><p data-changes></p></div>
+    <button class="btn btn-primary" data-latest>Deploy latest changes</button>
+  </div>
+  <section data-progress class="dc-progress" hidden>
+    <div class="dc-bar"><strong data-step role="status"></strong><a class="pm-link" href="#docker-logs" data-build-link>Deployment logs</a></div>
+    <details hidden data-build><summary>Live build output</summary><pre tabindex="0" data-build-output></pre></details>
+  </section>
+  {{ end }}
   <section data-pane="Containers" data-section="docker-containers" class="surface p-5">
     {{ if DockerRole != "user" }}
     <div hidden class="dc-bar" data-live>
       <strong data-running></strong>
-      <button class="btn btn-primary" data-action="start">Start all</button>
+      <button class="btn btn-ghost" data-action="start">Start all</button>
       <button class="btn btn-ghost" data-action="restart">Restart all</button>
       <button class="btn btn-ghost" data-action="stop">Stop all</button>
       <button class="btn btn-ghost" data-storage>Measure disk</button>
@@ -13,19 +23,18 @@
     {{ end }}
     <div data-rows></div>
     <details><summary>Resource history · 24 hours</summary><div data-history></div></details>
+    {{ if DockerRole == "admin" }}
+    <div class="dc-bar" data-recent hidden><span></span><a href="#docker-deployment" class="pm-link">Deployment history</a></div>
+    {{ end }}
   </section>
   {{ if DockerRole == "admin" }}
   <section data-pane="Deployment" data-section="docker-deployment" class="surface p-5">
     <div class="dc-bar"><h3 class="settings-section-title" data-deploy-title>Deployment</h3>
-      <div class="dc-bar" data-live hidden>
-        <button class="btn btn-ghost" data-action="pull">Pull images</button>
-        <button class="btn btn-ghost" data-action="rebuild">Rebuild</button>
-        <button class="btn btn-ghost" data-action="redeploy">Redeploy</button>
-      </div>
+      <a href="#docker-logs" class="pm-link" data-build-link>Deployment logs</a>
     </div>
     <p class="settings-section-copy" data-active-release></p>
     <details data-config hidden><summary>Source and configuration</summary>
-      <p class="settings-section-copy">Upload trusted code to htdocs or use Git. Remove secrets first. Validate again after file changes. The snapshot excludes .env files, .pem and .key files, .ssh and Git metadata.</p>
+      <p class="settings-section-copy">Upload files to htdocs or sync Git first. Review uses the files on this server. It skips .env files, .pem and .key files, .ssh and Git metadata.</p>
       <form data-plan method="post" autocomplete="off">
         <div class="dc-grid">
           <label>Source<select name="File"><option value="">Auto-detect</option><option>compose.yaml</option><option>compose.yml</option><option>docker-compose.yaml</option><option>docker-compose.yml</option><option>Dockerfile</option><option value="image">Registry image</option></select></label>
@@ -39,13 +48,19 @@
         </div>
         <p class="settings-section-copy mt-3" data-compose-help>DeployCP assigns the Compose project name. Remove any top-level <code>name:</code> field before validating.</p>
         <div class="dc-grid">
-          <label>HTTP service<input name="Primary" placeholder="web for a single image"></label>
+          <label>HTTP service<input name="Primary" placeholder="Auto-detect web service"></label>
           <label>Container port · 0 for auto<input type="number" name="Port" value="0" min="0" max="65535" required></label>
           <label>Health path<input name="Path" placeholder="Default checks HTTP on /"></label>
         </div>
         <details><summary>Environment and storage</summary>
           <p class="settings-section-copy" data-env></p>
-          <p class="settings-section-copy">Leave both fields empty to keep active values in the same project directory. When switching directories, replace or clear saved values. Editing either replaces both lists. The combined limit is 16 KiB. Values are encrypted with the release and never shown here again.</p>
+          <p class="settings-section-copy" data-variable-hint role="status"></p>
+          <div data-vars></div>
+          <div class="dc-bar">
+            <button type="button" class="btn btn-ghost" data-add-var>Add variable</button>
+            <label><input type="checkbox" name="ReplaceEnv"> Replace both lists</label>
+          </div>
+          <p class="settings-section-copy">Both lists share a 16 KiB limit. When switching folders or image repositories, replace both lists or clear saved variables.</p>
           <div class="dc-grid">
             <label>Service overrides<textarea name="Env" maxlength="16384" rows="4" autocomplete="off" spellcheck="false" placeholder="web.LOG_LEVEL=info&#10;worker.THREADS=4"></textarea>
               <small>Use service.KEY=value. A plain KEY applies to the HTTP service.</small></label>
@@ -58,25 +73,43 @@
         </details>
         <details><summary>Limits, dependencies and recovery</summary>
           <div class="dc-grid">
-            <label>CPU cores per service<input name="CPU" value="1" type="number" min="0.1" step="0.1" required></label>
-            <label>RAM per service (MiB)<input name="Memory" value="512" type="number" min="64" required></label>
-            <label>Processes per service<input name="Pids" value="256" type="number" min="16" required></label>
+            <label>CPU cores per service<input name="CPU" value="1" type="number" min="0.1" max="256" step="any" required></label>
+            <label>RAM per service (MiB)<input name="Memory" value="512" type="number" min="64" max="1048576" required></label>
+            <label>Log file size (MiB)<input name="LogSize" min="1" max="50" value="10" type="number" required></label>
+            <label>Log files per container<input name="LogFiles" min="1" max="10" value="3" type="number" required></label>
+            <label>Processes per service<input name="Pids" value="256" type="number" min="16" max="65536" required></label>
             <label>Restart policy<select name="Restart"><option>unless-stopped</option><option>on-failure</option><option>always</option><option>no</option></select></label>
             <label>Optional services<input name="Optional" placeholder="worker, cache"></label>
             <label>One-time jobs<input name="Jobs" placeholder="migrate"></label>
-            <label>Check interval (s)<input name="Interval" value="30" type="number" min="15" required></label>
-            <label>Probe timeout (s)<input name="Timeout" value="5" type="number" min="1" required></label>
-            <label>Startup grace (s)<input name="Grace" value="60" type="number" min="0" required></label>
-            <label>Failures to alert<input name="Failures" value="3" type="number" min="1" required></label>
-            <label>Successes to resolve<input name="Successes" value="2" type="number" min="1" required></label>
+            <label>Check interval (s)<input name="Interval" value="30" type="number" min="15" max="3600" required></label>
+            <label>Probe timeout (s)<input name="Timeout" value="5" type="number" min="1" max="15" required></label>
+            <label>Startup grace (s)<input name="Grace" value="60" type="number" min="0" max="600" required></label>
+            <label>Failures to alert<input name="Failures" value="3" type="number" min="1" max="20" required></label>
+            <label>Successes to resolve<input name="Successes" value="2" type="number" min="1" max="20" required></label>
           </div>
           <label><input type="checkbox" name="Recover"> Restart a failing stateless HTTP service automatically (once per 15 minutes)</label>
         </details>
-        <button type="submit" class="btn btn-primary mt-4">Validate snapshot</button>
+        <button type="submit" class="btn btn-primary mt-4">Review deployment</button>
       </form>
       <output data-validation aria-live="polite"></output>
     </details>
-    <div data-review hidden class="dc-bar"><span></span><button class="btn btn-primary" data-action="deploy">Deploy snapshot</button></div>
+    <section data-review class="dc-review" hidden tabindex="-1" aria-label="Deployment review">
+      <h4>Review deployment</h4>
+      <span data-review-info></span>
+      <p data-summary></p><ul data-diff></ul>
+      <p data-impact></p>
+      <p>Deployment can interrupt traffic. Rollback restores code and configuration only. Back up data before migrations.</p>
+      <div class="dc-bar"><button class="btn btn-primary" data-action="deploy">Confirm deployment</button>
+      <button type="button" class="btn btn-ghost" data-recheck>Review files again</button></div>
+    </section>
+    <details data-live hidden class="dc-advanced"><summary>Advanced release actions</summary>
+      <p class="settings-section-copy">These actions use the active release. They skip edits in File Manager, Git and SSH.</p>
+      <div class="dc-bar">
+        <button class="btn btn-ghost" data-action="rebuild">Rebuild current release</button>
+        <button class="btn btn-ghost" data-action="redeploy">Redeploy current release</button>
+        <button class="btn btn-ghost" data-action="pull">Pull images</button>
+      </div>
+    </details>
     <h4 class="dk-title" data-revisions-title>Deployment history</h4>
     <div data-revisions></div>
     <details><summary>Deployment events</summary><pre data-events></pre></details>
@@ -135,15 +168,27 @@
   {{ end }}
   {{ if DockerRole != "user" }}
   <section class="surface p-5" data-logbox data-pane="Logs" data-section="docker-logs">
-    <h3 class="settings-section-title">Container and deployment logs</h3>
+    <div class="dc-bar"><h3 class="settings-section-title">Container and deployment logs</h3>
+      <button class="btn btn-ghost" data-copy-log>Copy</button>
+      <button class="btn btn-ghost" data-download>Save filtered view</button>
+      <a class="btn btn-primary" data-archive hidden download>Download range</a>
+    </div>
     <div class="dc-bar">
       <select data-log aria-label="Log source"><option value="">Deployment</option></select>
-      <select data-lines aria-label="Tail lines"><option>100</option><option>500</option><option>1000</option></select>
-      <input type="search" data-filter placeholder="Filter lines" aria-label="Filter logs">
-      <label><input type="checkbox" data-follow> Follow</label>
-      <button class="btn btn-ghost" data-copy-log>Copy</button>
-      <button class="btn btn-ghost" data-download>Download</button>
+      <label data-period><select data-range aria-label="Time range">
+        <option value="">All retained</option><option value="1h">Last hour</option>
+        <option value="today">Today</option><option value="yesterday">Yesterday</option>
+        <option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option>
+        <option value="custom">Custom dates</option>
+      </select></label>
+      <select data-lines aria-label="Tail lines"><option value="100">100 lines</option><option value="500">500 lines</option><option value="1000">1,000 lines</option></select>
+      <select data-level aria-label="Log level"><option value="">All levels</option><option value="error">Errors</option><option value="warn">Warnings</option><option value="info">Information</option><option value="debug">Debug</option></select>
+      <input type="search" data-filter placeholder="Search visible lines" aria-label="Filter logs">
+      <label><input type="checkbox" data-follow> Live</label>
     </div>
+    <div class="dc-bar" data-custom hidden><label>From <input type="date" data-from></label><label>Through <input type="date" data-to></label></div>
+    <p data-log-note class="settings-section-copy" role="status"></p>
+    <div data-export-status class="settings-section-copy" role="status"></div>
     <pre data-output tabindex="0" aria-label="Log output"></pre>
   </section>
   {{ end }}

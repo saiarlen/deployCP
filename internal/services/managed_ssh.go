@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/utils"
@@ -57,7 +58,7 @@ func (s *WebsiteService) ManageSSH(ctx context.Context, id, uid uint, op, userna
 	err = s.siteUsers.ManagedSSH(site, item, op, func() error {
 		out, err := hostops.Call(ctx, hostops.Request{Operation: op, SSH: req}, nil)
 		if err != nil {
-			return fmt.Errorf("SSH operation refused. Check username, password (12+ characters), site ownership and active sessions")
+			return feedback.Failure("SSH_CHANGE", "SSH operation refused.", "Check username, password (12+ characters), site ownership and active sessions")
 		}
 		if op == "ssh-create" {
 			var result hostops.Login

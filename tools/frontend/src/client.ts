@@ -2,15 +2,22 @@ import {ref, shallowRef} from 'vue'
 
 import {request,ResponseError,type Notice} from './request'
 export {request,ResponseError,type Notice} from './request'
-export const notice=ref<Notice>()
-let expiry:number
+type Toast=Notice & {id:number}
+export const notices=shallowRef<Toast[]>([])
+let nextID=0
+export function dismiss(id:number){notices.value=notices.value.filter(n=>n.id!==id)}
+const priority={success:0,info:0,warning:1,error:2}
 export function tell(n:Notice){
-  clearTimeout(expiry)
-  notice.value=n
-  if(n.kind==='success') expiry=window.setTimeout(()=>notice.value=undefined,4000)
+  const keep=notices.value.filter(item=>item.kind!==n.kind||item.title!==n.title||item.resource!==n.resource||item.code!==n.code||item.hint!==n.hint)
+  if(keep.length>=3){
+    const lowest=Math.min(...keep.map(item=>priority[item.kind]))
+    if(priority[n.kind]<lowest)return
+    keep.splice(keep.findIndex(item=>priority[item.kind]===lowest),1)
+  }
+  notices.value=[...keep,{...n,id:++nextID}]
 }
-export function report(e:unknown){
-  tell(e instanceof ResponseError ? e.notice : {kind:'error',title:'The panel could not confirm this operation.',hint:'Check the connection and verify the current state before retrying.'})
+export function report(e:unknown,resource?:string){
+  tell(e instanceof ResponseError ? {resource,...e.notice} : {kind:'error',resource,title:'The panel could not confirm this operation.',hint:'Check the connection and verify the current state before retrying.'})
 }
 export const sslNames:Record<string,string>={valid:'Valid',expiring:'Expiring',expired:'Expired',not_yet_valid:'Not yet valid',partial:'Partial',not_configured:'None',unknown:'Unknown'}
 export const sslIssues=['expired','not_yet_valid','expiring','partial','unknown']
@@ -37,21 +44,11 @@ export function settingsTab(url:URL){
 }
 export const options=['mint','violet','blue','rose','amber']
 export const isHex=(color:string)=>/^#[0-9a-f]{6}$/i.test(color)
-const initial=config.accent||'mint'
-export const accent=ref(options.includes(initial)||isHex(initial)?initial:'mint')
-type Shades={light:string;dark:string}
-// Before authentication only this browser's last saved color is available.
-const loginAccent='deploycp.loginAccent'
-function rememberAccent(){
-  try{
-    const color=accent.value
-    const style=document.body.style
-    localStorage.setItem(loginAccent,isHex(color)?JSON.stringify({color,light:style.getPropertyValue('--custom-light'),dark:style.getPropertyValue('--custom-dark')}):color)
-  }catch{/* Storage can be disabled. */}
-}
-if(document.getElementById('dc-shell')){
-  rememberAccent()
-}
+export const panelAccent=ref((config.panelAccent||'mint').toLowerCase())
+export const panelColor=ref(config.panelColor||'#08765b')
+export const personalAccent=ref(config.personalAccent==='true')
+export const accent=ref((config.accent||panelAccent.value).toLowerCase())
+type AccentResult={ok:boolean,accent:string,color:string,shades?:{light:string;dark:string},favicon:string}
 export const theme=ref(config.theme||'light')
 const media=matchMedia('(prefers-color-scheme:dark)')
 export const dark=ref(false)
@@ -64,30 +61,46 @@ export function apply(){
 }
 export const saving=ref(false)
 export const preferenceStatus=ref('')
-export async function preference(field:'theme'|'accent',value:string){
+export async function preference(field:'theme'|'accent',value:string,panel=false){
   if(saving.value)return
   saving.value=true
-  const state=field==='theme'?theme:accent
-  const before=state.value
-  const custom=field==='accent'&&isHex(value)
-  if(!custom){state.value=value;apply()}
+  const before=theme.value
+  if(field==='theme'){theme.value=value;apply()}
   try{
-    const {shades}=await request<{shades?:Shades}>('/profile/theme',{method:'POST',body:new URLSearchParams({[field]:value})})
-    if(custom){
-      if(!shades||!isHex(shades.light)||!isHex(shades.dark))throw Error('Missing accent colors')
-      document.body.style.setProperty('--custom-light',shades.light)
-      document.body.style.setProperty('--custom-dark',shades.dark)
-      accent.value=value
+    const url=panel&&field==='accent'?'/settings/accent':'/profile/theme'
+    const data=await request<AccentResult>(url,{method:'POST',body:new URLSearchParams({[field]:value})})
+    if(data.ok!==true)throw Error('Preference was not saved')
+    if(field==='accent'){
+      const saved=data.accent.toLowerCase()
+      const {shades,favicon}=data
+      if(value!=='default'&&saved!==value.toLowerCase())throw Error('Accent was not confirmed')
+      if(!isHex(data.color)||!favicon.startsWith('data:image/svg+xml;base64,'))throw Error('Missing accent details')
+      const style=document.body.style
+      if(isHex(saved)){
+        if(!shades||!isHex(shades.light)||!isHex(shades.dark))throw Error('Missing accent colors')
+        style.setProperty('--custom-light',shades.light)
+        style.setProperty('--custom-dark',shades.dark)
+      }else{
+        if(!options.includes(saved))throw Error('Unknown accent')
+        style.removeProperty('--custom-light')
+        style.removeProperty('--custom-dark')
+      }
+      if(panel||value==='default'){
+        panelAccent.value=saved
+        panelColor.value=data.color
+      }
+      personalAccent.value=!panel&&value!=='default'
+      accent.value=saved
       apply()
+      document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"],link[rel="apple-touch-icon"]').forEach(link=>link.href=favicon)
     }
-    if(field==='accent')rememberAccent()
     preferenceStatus.value='Saved'
-  }catch(e){state.value=before;apply();preferenceStatus.value='Could not save';report(e)}
+  }catch(e){theme.value=before;apply();preferenceStatus.value='Could not save';report(e)}
   finally{saving.value=false}
 }
 if(document.getElementById('dc-shell'))media.addEventListener('change',apply)
 
-export type Job={id:number,kind:string,resource_id?:number,state:string,stage?:string,detail?:string,updated_at:string}
+export type Job={id:number,kind:string,resource_id?:number,state:string,stage?:string,detail?:string,code?:string,reference?:string,updated_at:string}
 const jobNames:Record<string,string>={'profile.expand':'Installation upgrade','package.install':'Package installation','package.remove':'Package removal','docker.deploy':'Docker deployment','docker.restart':'Docker restart','docker.install':'Docker installation','docker.backup':'Docker backup','app.attach':'Runtime setup','site.backup':'Site backup','site.restore':'Site restore','site.provision':'Platform creation','git.deploy':'Git deployment','certificate':'Certificate','runtime.install':'Runtime installation','runtime.remove':'Runtime removal'}
 export function describeJob(j:Job,now=Date.now()){
  const site=j.resource_id?directory.value.find(s=>s.id===j.resource_id):undefined

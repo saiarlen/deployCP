@@ -34,7 +34,7 @@ func (s *SettingsService) Branding() branding.Choice {
 func (s *SettingsService) SaveBranding(b branding.Choice, actor *uint, ip string) error {
 	b.Name = strings.Trim(b.Name, " ")
 	if !b.Valid() {
-		return feedback.Failure("CHECK_INPUT", "Check the logo name and icons.", "Use up to 32 printable characters and select icons from the list.")
+		return feedback.Failure("CHECK_INPUT", "Check the logo name and icons.", "Use up to 32 printable characters and choose an icon from the list.")
 	}
 	raw, err := json.Marshal(b)
 	if err != nil {
@@ -47,5 +47,16 @@ func (s *SettingsService) SaveBranding(b branding.Choice, actor *uint, ip string
 	}
 	s.brand = &b
 	s.audit.Record(actor, "settings.branding", "setting", brandingKey, ip, map[string]any{"custom_name": b.Name != "", "logo": b.Logo, "favicon": b.Favicon})
+	return nil
+}
+
+func (s *SettingsService) SetPanelAccent(actor *uint, ip, accent string) error {
+	if actor == nil || *actor == 0 || !branding.ValidAccent(accent) {
+		return errors.New("invalid panel accent")
+	}
+	if err := s.repo.SetPanelAccent(*actor, accent); err != nil {
+		return err
+	}
+	s.audit.Record(actor, "settings.accent", "setting", "panel_accent", ip, map[string]any{"accent": accent})
 	return nil
 }

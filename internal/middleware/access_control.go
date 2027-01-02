@@ -17,7 +17,7 @@ func AdminOnly(sm *SessionManager) fiber.Handler {
 			return c.Next()
 		}
 		if expectsJSON(c) {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return forbidden(c)
 		}
 		sm.SetFlash(c, "settings access is restricted to admin users")
 		return c.Redirect("/platforms")
@@ -31,7 +31,7 @@ func ProvisioningAllowed(sm *SessionManager) fiber.Handler {
 			return c.Next()
 		}
 		if expectsJSON(c) {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return forbidden(c)
 		}
 		sm.SetFlash(c, "platform creation is restricted to admin and site manager users")
 		return c.Redirect("/platforms")
@@ -67,7 +67,7 @@ func PlatformAccess(sm *SessionManager, access *repositories.UserPlatformAccessR
 		}
 
 		if expectsJSON(c) {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+			return forbidden(c)
 		}
 		sm.SetFlash(c, "you do not have access to this platform")
 		return c.Redirect("/platforms")

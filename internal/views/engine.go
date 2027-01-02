@@ -80,7 +80,8 @@ func NewEngine(_ *config.Config, brand ...func() branding.Choice) *jet.Engine {
 	engine.AddFunc("formatFloat1", func(v float64) string {
 		return fmt.Sprintf("%.1f", v)
 	})
-	engine.AddFunc("panelFavicon", panelFavicon)
+	engine.AddFunc("panelFavicon", branding.FaviconURL)
+	engine.AddFunc("accentColor", branding.AccentColor)
 	engine.AddFunc("accentVars", func(value any) string {
 		color, _ := value.(string)
 		if shades := branding.CustomAccent(color); shades != nil {

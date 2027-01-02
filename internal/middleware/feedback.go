@@ -2,7 +2,8 @@ package middleware
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
+
 	"log"
 	"strings"
 
@@ -48,7 +49,12 @@ func Reference(c *fiber.Ctx) string {
 	return strings.Clone(id)
 }
 func (m *SessionManager) SetFlash(c *fiber.Ctx, message string) {
-	m.Failure(c, fmt.Errorf("%s", message))
+	// Callers provide fixed UI copy. Forward dependency errors through Failure.
+	n := feedback.Public(errors.New(message))
+	if n.Code == "OPERATION_FAILED" {
+		n = feedback.Failure("CHECK_INPUT", message, "")
+	}
+	m.Failure(c, n)
 }
 func (m *SessionManager) PullNotice(c *fiber.Ctx) (feedback.Notice, string) {
 	sess, err := m.Store.Get(c)
@@ -70,3 +76,21 @@ func (m *SessionManager) PullNotice(c *fiber.Ctx) (feedback.Notice, string) {
 	return n, credential
 }
 func (m *SessionManager) PullFlash(c *fiber.Ctx) string { n, _ := m.PullNotice(c); return n.Title }
+
+func ErrorResponse(c *fiber.Ctx, n feedback.Notice) fiber.Map {
+	n.Reference = Reference(c)
+	return fiber.Map{"error": n.Title, "notice": n}
+}
+
+func RateLimited(c *fiber.Ctx, message string) error {
+	c.Set("Retry-After", "60")
+	if expectsJSON(c) {
+		return c.Status(429).JSON(ErrorResponse(c, feedback.Failure("RATE_LIMIT", message, "")))
+	}
+	return c.Status(429).SendString(message)
+}
+func forbidden(c *fiber.Ctx) error {
+	result := ErrorResponse(c, feedback.HTTP(403))
+	result["error"] = "forbidden"
+	return c.Status(403).JSON(result)
+}

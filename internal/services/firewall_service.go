@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/system"
@@ -40,7 +41,7 @@ func (s *FirewallService) SyncSSHProtection(ctx context.Context, actor *uint, ip
 	ports, err := hostops.Call(ctx, hostops.Request{Operation: "ssh-protect", Firewall: &hostops.FirewallRule{}}, nil)
 	if err != nil || ports == "" {
 		s.audit.Record(actor, "firewall.ssh_sync.failed", "fail2ban", "sshd", ip, nil)
-		return "", fmt.Errorf("Could not verify SSH protection. Check the managed Fail2ban jail and active bans on the server")
+		return "", feedback.Failure("SSH_PROTECTION", "Could not verify SSH protection.", "Check the managed Fail2ban jail and active bans on the server.")
 	}
 	s.audit.Record(actor, "firewall.ssh_sync", "fail2ban", "sshd", ip, map[string]string{"ports": ports})
 	return ports, nil
@@ -930,9 +931,9 @@ func (s *FirewallService) callFirewall(ctx context.Context, request hostops.Requ
 	}
 	if message, err := hostops.Call(ctx, request, nil); err != nil {
 		if message != "" {
-			return fmt.Errorf("%s", message)
+			return feedback.Failure("FIREWALL_RULE", message, "")
 		}
-		return fmt.Errorf("Could not verify the host firewall. Refresh and check UFW before retrying")
+		return feedback.Failure("FIREWALL_STATUS", "Could not verify the host firewall.", "Refresh and check UFW before retrying.")
 	}
 	return nil
 }

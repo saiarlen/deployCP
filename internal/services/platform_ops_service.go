@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"deploycp/internal/config"
 	"deploycp/internal/containers"
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/jobs"
 	"deploycp/internal/models"
@@ -19,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"golang.org/x/crypto/ssh"
+	"gorm.io/gorm"
 	"io"
 	"math"
 	"net/http"
@@ -49,6 +51,7 @@ type PlatformOpsService struct {
 }
 
 type PlatformOpsView struct {
+	Unavailable    bool
 	HealthLatest   *models.PlatformHealthCheck
 	HealthHistory  []models.PlatformHealthCheck
 	Backups        []models.PlatformBackup
@@ -87,14 +90,16 @@ func (s *PlatformOpsService) View(ctx context.Context, websiteID uint) PlatformO
 	if s == nil || s.repos == nil {
 		return view
 	}
-	view.HealthHistory, _ = s.repos.HealthChecks.HistoryByWebsite(websiteID, 10)
+	var health, backups, deploy, alerts, recent error
+	view.HealthHistory, health = s.repos.HealthChecks.HistoryByWebsite(websiteID, 10)
 	if len(view.HealthHistory) > 0 {
 		view.HealthLatest = &view.HealthHistory[0]
 	}
-	view.Backups, _ = s.repos.Backups.ListByWebsite(websiteID)
-	view.DeployConfig, _ = s.repos.DeployConfigs.FindByWebsite(websiteID)
-	view.OpenAlerts, _ = s.repos.Alerts.ListOpenByWebsite(websiteID)
-	view.RecentAlerts, _ = s.repos.Alerts.ListRecentByWebsite(websiteID, 10)
+	view.Backups, backups = s.repos.Backups.ListByWebsite(websiteID)
+	view.DeployConfig, deploy = s.repos.DeployConfigs.FindByWebsite(websiteID)
+	view.OpenAlerts, alerts = s.repos.Alerts.ListOpenByWebsite(websiteID)
+	view.RecentAlerts, recent = s.repos.Alerts.ListRecentByWebsite(websiteID, 10)
+	view.Unavailable = health != nil || backups != nil || alerts != nil || recent != nil || (deploy != nil && !errors.Is(deploy, gorm.ErrRecordNotFound))
 	view.RuntimeCommand = fmt.Sprintf("deploycp runtime restart --platform %d", websiteID)
 	view.DeployCommand = fmt.Sprintf("deploycp deploy --platform %d", websiteID)
 	if view.DeployConfig != nil && strings.TrimSpace(view.DeployConfig.RepoURL) != "" {
@@ -1053,7 +1058,7 @@ func (s *PlatformOpsService) managedGit(ctx context.Context, op string, site *mo
 		case "restart":
 			return "", fmt.Errorf("runtime did not start or listen on its assigned port. Review the service journal and verify the previous checkout")
 		}
-		return "", fmt.Errorf("Git operation refused. Check the managed platform, remote, SSH host key, branch, clean working tree, build prerequisites and optional linked runtime")
+		return "", feedback.Failure("GIT_DEPLOY", "Git operation refused.", "Check the managed platform, remote, SSH host key, branch, clean working tree, build prerequisites and optional linked runtime")
 	}
 	return result, nil
 }

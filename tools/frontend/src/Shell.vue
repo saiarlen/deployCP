@@ -4,6 +4,7 @@ import {DialogRoot,DialogPortal,DialogOverlay,DialogContent,DialogTitle,DialogTr
  DropdownMenuRoot,DropdownMenuTrigger,DropdownMenuPortal,DropdownMenuContent,DropdownMenuRadioGroup,DropdownMenuRadioItem} from 'reka-ui'
 import {config,admin,theme,preference,saving,settingsTab} from './client'
 import ShellNav from './ShellNav.vue'
+import {listOrigin} from './listNavigation'
 import ShellSearch from './ShellSearch.vue'
 import ShellJobs from './ShellJobs.vue'
 import PlatformHint from './PlatformHint.vue'
@@ -26,7 +27,14 @@ const mobile=ref(false),search=ref(false),jobs=ref(false)
 const url=ref(new URL(location.href))
 const page=document.body.dataset.page
 const platform=page==='platforms_show'||page==='platforms_new'||!!document.getElementById('dc-database')
-const docker=(page==='platforms_new'&&url.value.searchParams.get('type')==='docker')||!!document.querySelector('[data-docker=site],#dc-database,.pm-back[href="/docker"]')
+const dockerPage=(page==='platforms_new'&&url.value.searchParams.get('type')==='docker')||!!document.querySelector('[data-docker=site],#dc-database,.pm-back[href="/docker"]')
+const back=platform?listOrigin(dockerPage):''
+const docker=back.split(/[?#]/)[0]==='/docker'
+const siteName=document.querySelector('.pm-title h1')?.textContent?.trim()
+const section=ref('')
+function currentSection(){
+ section.value=document.querySelector('.manage-tab-active')?.textContent?.trim()||''
+}
 const settings:Record<string,string>={general:'General',events:'Activity',ports:'Ports',firewall:'Firewall',services:'Services',users:'Users',security:'Security'}
 const profile:Record<string,string>={security:'Security','two-factor':'Two-factor authentication',appearance:'Appearance','active-sessions':'Sessions',sessions:'Sessions'}
 const tab=computed(()=>settingsTab(url.value))
@@ -37,7 +45,7 @@ const current=computed(()=>{
  return pages.find(([name])=>name===config.title)?.[2]||url.value.pathname
 })
 const parent=computed(()=>{
- if(platform)return docker?['Docker','/docker']:['Platforms','/platforms']
+ if(platform)return [docker?'Docker applications':'Platforms',back]
  if(page==='settings_index')return ['Settings','/settings']
  if(page==='profile_index')return ['Profile','/profile#account']
 })
@@ -68,6 +76,12 @@ function keydown(e:KeyboardEvent){
 }
 function showJobs(){if(admin&&!mobile.value&&!search.value)jobs.value=true}
 onMounted(()=>{
+ currentSection()
+ document.addEventListener('platform-section',currentSection)
+ if(page==='platforms_new'){
+   const cancel=document.querySelector<HTMLAnchorElement>('.pc-actions a')
+   if(cancel)cancel.href=back
+ }
  breakpoint.addEventListener('change',resize)
  addEventListener('keydown',keydown)
  if(admin)addEventListener('dc-jobs',showJobs)
@@ -76,6 +90,7 @@ onMounted(()=>{
  addEventListener('hashchange',updatePath)
 })
 onUnmounted(()=>{
+ document.removeEventListener('platform-section',currentSection)
  breakpoint.removeEventListener('change',resize)
  removeEventListener('keydown',keydown)
  removeEventListener('dc-jobs',showJobs)
@@ -101,7 +116,15 @@ onUnmounted(()=>{
      </DialogPortal>
     </DialogRoot>
     <nav class="shell-path" aria-label="Breadcrumb">
-     <a v-if="parent&&platform" class="shell-back" :href="parent[1]"><Icon name="arrow-left"/>{{docker?'Docker applications':'Platforms'}}</a>
+     <template v-if="parent&&platform">
+      <a class="shell-back" :href="parent[1]" :aria-label="'Back to '+parent[0]" :title="'Back to '+parent[0]">
+       <Icon name="arrow-left"/><span>{{parent[0]}}</span>
+      </a>
+      <template v-if="siteName">
+       <Icon name="chevron-right"/><span class="shell-site" :title="siteName">{{siteName}}</span>
+       <template v-if="section"><Icon name="chevron-right"/><span class="shell-section" aria-current="page">{{section}}</span></template>
+      </template>
+     </template>
      <template v-else>
       <template v-if="parent"><a :href="parent[1]">{{parent[0]}}</a><Icon name="chevron-right"/></template>
       <span aria-current="page" :title="title">{{title}}</span>

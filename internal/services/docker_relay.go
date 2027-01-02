@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/jobs"
 	"deploycp/internal/models"
@@ -36,7 +37,7 @@ func readRelays(ctx context.Context, op string, q hostops.RelayRequest) ([]hosto
 func relayConflict(rows []hostops.RelayRecord, port int) error {
 	for _, r := range rows {
 		if r.Port == port {
-			return fmt.Errorf("Port %d is reserved by the Docker relay for %s → %s:%d.", port, r.Domain, r.Service, r.Target)
+			return feedback.Failure("RESOURCE_IN_USE", fmt.Sprintf("Port %d is reserved by the Docker relay for %s → %s:%d.", port, r.Domain, r.Service, r.Target), "Choose another server port.")
 		}
 	}
 	return nil
@@ -66,7 +67,7 @@ func (s *WebsiteService) ChangeRelay(ctx context.Context, site *models.Website, 
 	}
 	if op != "relay-remove" && op != "relay-disable" {
 		if q.Port == s.cfg.App.Port {
-			return errors.New("port reserved by the control panel")
+			return feedback.Field("port", "port reserved by the control panel")
 		}
 		apps, e := s.appRepo.PortAssignments(q.Port)
 		if e != nil {
@@ -92,7 +93,7 @@ func (s *WebsiteService) ChangeRelay(ctx context.Context, site *models.Website, 
 		if data != "" && len(data) < 300 {
 			return errors.New(data)
 		}
-		return errors.New("relay worker unavailable. Refresh to verify the current policy")
+		return feedback.Failure("RELAY_UNAVAILABLE", "The relay worker is unavailable.", "Refresh to verify the current relay and firewall policy.")
 	}
 	return nil
 }

@@ -42,7 +42,10 @@ function logs(name:string){
    <span class="dk-state" :class="r.OOM||r.Health==='unhealthy'||(r.Exit&&r.Exit!=='0')?'attention':r.State==='running'?'healthy':''">{{r.OOM?'Out of memory':r.Health&&r.Health!=='none'?r.State+' · '+r.Health:r.State}}</span>
    <div class="dk-gauge">CPU {{r.CPU||'—'}}<meter v-if="Number.isFinite(parseFloat(r.CPU))" :value="parseFloat(r.CPU)" max="100" aria-label="CPU usage"/></div>
    <div class="dk-gauge">RAM {{r.Memory||'—'}}<meter v-if="Number.isFinite(memory(r))" :value="memory(r)" max="100" aria-label="Memory usage"/></div>
-   <small>{{r.Restarts||0}} restarts</small>
+   <small>
+    <button v-if="site && (role==='admin'||role==='site_manager')" type="button" class="pm-link dk-log-link" :aria-label="'Logs for '+r.Name" :disabled="blocked" @click="logs(r.Name)">Logs</button>
+    <span v-else>{{r.Restarts||0}} restarts</span>
+   </small>
    <DropdownMenuRoot v-if="role==='admin'||role==='site_manager'">
     <DropdownMenuTrigger class="pm-more" :aria-label="'Actions for '+r.Name" :disabled="blocked"><Icon name="ellipsis"/></DropdownMenuTrigger>
     <DropdownMenuPortal><DropdownMenuContent class="panel-popup pl-menu" align="end" :collision-padding="8">
@@ -63,7 +66,7 @@ function logs(name:string){
   <div v-if="expanded.includes(r.Name)" class="dk-details">
    <span>{{r.Job?'Job':r.Required?'Required':'Optional'}}</span>
    <span v-if="r.Started&&!r.Started.startsWith('0001-')">Started {{new Date(r.Started).toLocaleString(undefined,{timeZone})}}</span>
-   <span v-if="r.Network">Network {{r.Network}}</span><span v-if="r.IO">Disk I/O {{r.IO}}</span>
+   <span>{{r.Restarts||0}} restarts</span><span v-if="r.Network">Network {{r.Network}}</span><span v-if="r.IO">Disk I/O {{r.IO}}</span>
    <span v-if="r.Pids">PIDs {{r.Pids}}</span><span v-if="r.Size">{{(Number(r.Size)/1048576).toFixed(2)}} MiB writable</span>
    <span v-if="r.Exit">Exit {{r.Exit}}</span>
   </div>

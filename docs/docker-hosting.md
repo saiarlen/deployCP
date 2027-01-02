@@ -1,6 +1,15 @@
-# Docker hosting in DeployCP v1.4.0
+# Docker hosting in DeployCP v1.4.3
 
 Docker is optional on new and upgraded managed Linux installations. It is intended for a single server running applications you trust. All managed projects share one rootless Docker engine and its build cache. Use separate hosts for mutually untrusted workloads. Treat a Dockerfile, Compose commands, base images and build dependencies as code.
+
+## Ship a change
+
+1. Save the files in File Manager, upload them over SSH, or finish syncing your Git checkout. **Deploy latest changes** reads the selected folder on the server. It does not fetch a remote branch.
+2. Open the application’s **Docker** tab and click **Deploy latest changes**. The current release continues serving traffic during review.
+3. Check the folder, HTTP target, services, variable names and file changes. The review compares the captured project with the active release, including additions, deletions and changes to file content or permissions. It lists up to 20 paths. A file can be in the project but excluded from the image by the build context, Dockerfile or `.dockerignore`.
+4. Click **Confirm deployment**. Watch the build and health checks, then verify the active release. A build that fails before activation leaves the prior containers in place. If activation fails, check the recovery result before retrying. Rollback does not undo writes to a database or named volume.
+
+The file date hint is advisory. Uploads can preserve old timestamps. Use **Review files again** after any further edits. A new review replaces the previous pending version. A changed live release requires a fresh review. For projects that use only registry images, update the image reference instead of editing local application files.
 
 ## Enable hosting
 
@@ -33,14 +42,14 @@ For example, if you uploaded `htdocs/apps/shop/compose.yaml`, select **htdocs/ap
 
 * Auto-detect prefers one Compose file over a Dockerfile in the same directory. If multiple Compose files exist, select one explicitly. Review the resolved file and HTTP target before deploying.
 * The scan looks up to 12 folders deep and skips hidden directories, `node_modules` and `vendor`. If needed, choose **Enter a path…** and enter a relative folder such as `apps/shop`. Use non-hidden names with letters, numbers, spaces, dots, underscores or hyphens. Paths are limited to 255 bytes. Symbolic links are rejected.
-* Switching folders keeps the same Docker project and named volumes. The form resets inherited service, port, health path, job, optional service, storage path and automatic recovery settings. Values you edited stay in the form. Review them and replace or clear saved panel variables. Create a separate site for an independent application.
+* Switching folders keeps the same Docker project and named volumes. The form resets inherited service, port, health path, job, optional service, storage path and automatic recovery settings. Values you edited stay in the form. Review them and replace or clear saved panel variables. The same rule applies when switching between project files and a registry image or changing the image repository. Changing a tag or digest within a repository retains saved variables. Create a separate site for an independent application.
 
 Choose one input.
 
 | Source | What to specify |
 | --- | --- |
 | Dockerfile | A Dockerfile in the selected directory and one HTTP port. A single literal EXPOSE can supply the port. |
-| Compose | `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml`. Choose the file explicitly if multiple Compose files exist. Name the HTTP service for a multi-service project. |
+| Compose | `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml`. Choose the file explicitly if multiple Compose files exist. Select the HTTP service if the target is ambiguous. |
 | Registry image | A public image reference and its HTTP port. Prefer an immutable digest. |
 
 The app must listen on its container network interface. For a single image or Dockerfile, use the persistent directory field to attach one named volume. For Compose, declare every persistent path, including image-defined volumes. For example, set the HTTP service to `web`, the container port to `80` and the health path to `/` for this example.
@@ -63,7 +72,7 @@ Remove a top-level `name:` field from your Compose file before validating. Deplo
 
 Use up to 24 services and 32 volumes. Source snapshots support up to 1 GiB and fewer than 50,000 entries. Remove symlinks, hard links and special files. The snapshot excludes Git metadata, .env files, .ssh directories and common private key files. Check the source yourself for credentials in other files. Do not put secrets in build arguments, command strings or application logs.
 
-Set CPU, RAM and process limits per service. These limits do not cap the builder, disk consumption or the aggregate for the entire project. Configure optional services and one-time jobs by name. Provide a local HTTP path returning a 2xx response without redirects. If left blank, the panel sends a HEAD request to the application root and accepts 2xx through 4xx as evidence of HTTP reachability. Use a dedicated readiness path to verify application health. Select **Validate snapshot**, inspect the service list and HTTP target, then **Deploy snapshot**. Revalidate after changing files or settings. Keep traffic in maintenance during data migrations.
+Set CPU, RAM and process limits per service. These limits do not cap the builder, disk consumption or the aggregate for the entire project. Configure optional services and one-time jobs by name. Provide a local HTTP path returning a 2xx response without redirects. If left blank, the panel sends a HEAD request to the application root and accepts 2xx through 4xx as evidence of HTTP reachability. Use a dedicated readiness path to verify application health. Select **Review deployment**, inspect the service list and HTTP target, then **Confirm deployment**. For multi-service projects DeployCP proposes a target only when it recognizes one unambiguous HTTP candidate. If several match, enter the service explicitly. Revalidate after changing files or settings. Keep traffic in maintenance during data migrations.
 
 ## Connect a Python app to a private database
 
@@ -94,7 +103,7 @@ Before validation, open **Source and configuration → Environment and storage**
 
 * Enter `DB_PASSWORD=` followed by a unique generated password in **Shared Compose variables**. DeployCP replaces `${NAME}` only in Compose environment values. A service receives only values it references. Names are case sensitive. Defaults, nested expressions and reading the host environment are unsupported.
 * In **Service overrides**, enter one literal value per line. For example, `web.LOG_LEVEL=info` affects only the web service. A bare `LOG_LEVEL=info` applies to the primary HTTP service. Overrides take precedence after substitution. Both fields together allow 16 KiB.
-* Empty fields reuse both active lists only within the same project directory. Supplying either one replaces both lists. **Clear all saved panel variables** removes them from the next snapshot. Remove any required references first. The release stores values encrypted. The panel displays saved names only. The snapshot review lists the proposed names separately from the active configuration. Review all services and references before deploying a new snapshot with saved secrets.
+* The editor updates individual variables. Use **Add variable** or bulk edit with one assignment per line. Leave a saved field blank to keep it, use **Remove** to delete it or enter an explicit empty assignment in bulk edit. **Replace both lists** discards omitted names. A new directory requires replacement or explicit clearing when the old project had saved variables. **Clear all saved panel variables** removes them from the next snapshot. Remove any required references first. The release stores values encrypted. The panel displays saved names only. The snapshot review lists the proposed names separately from the active configuration. Review all services and references before deploying a new snapshot with saved secrets.
 * The database image initializes a new volume on first start. Updating panel variables alone does not rotate a password on an existing volume. Coordinate credential changes in the database and application. For production, provision a separate least-privilege application login instead of sharing the initialization account used in this example.
 
 ## Manage a container database
@@ -161,7 +170,24 @@ Open **Docker** in the sidebar. **Applications** lists the projects your account
 
 **Containers** loads live service information for up to eight projects per page. Expand a service for uptime, I/O and process details. Open its action menu to view its logs or manage its state. Use **Resources** to choose an application and view its last hour, six hours or day of CPU and memory samples.
 
-Select an application to manage it. The **Deployment**, **Networking** and **Recovery** tabs are available to administrators. **Logs** shows deployment output or one service at a time. **Copy** respects the current filter. **Download** saves the complete requested tail. Follow pauses scrolling when you scroll up. Return to the bottom to follow again. **Website logs** is separate.
+Select an application to manage it. The **Deployment**, **Networking** and **Recovery** tabs are available to administrators. **Logs** separates deployment output from individual services and **All services**. Choose **Live** to refresh while visible. Scroll up to pause automatic scrolling. Turn Live off to stop refreshes. **Website logs** covers the host web server.
+
+The preview merges container timestamps and shows the latest 100, 500 or 1,000 lines, up to 32 KiB. Level and text filters, **Copy** and **Save filtered view** apply to this preview. **Download range** exports retained logs for the selected container or all current services grouped by service. This gzip download ignores preview filters and is limited to 256 MiB before compression. Use shorter dates for larger exports. Calendar days follow the panel timezone. Docker timestamps are UTC.
+
+For a full day of Nginx traffic, select **nginx** in **Logs**, choose **Today** or set both **Custom dates** fields to the day you want, then choose **Download range**. **All retained** includes everything still available for the selected container. If a large preview times out, **Download range** can still run with a longer timeout. Recreating a container can discard its earlier logs. **Deployment** supports the same periods for its latest 32 KiB of saved build and deployment output. New deployment lines are dated when Compose output is recorded. Select **All retained** for older undated output.
+
+### Read-only SSH commands
+
+Reconnect with a restricted site SSH account after updating. In an interactive session on an active Docker site, run
+
+```sh
+deploycp status
+deploycp logs
+deploycp logs --service app --follow
+deploycp logs --service nginx --since 24h --tail 500
+```
+
+These commands use the login's site identity and return bounded tails. Follow polls every three seconds and can skip lines during bursts. Stop it with Ctrl+C. The shell cannot choose another project or use this channel to control the engine. Only give site SSH accounts to people trusted with the site's application logs.
 
 When a restore is interrupted, **Recovery** shows the eligible backups. After a routing or firewall cleanup failure, use **Repair routing** only after correcting the cause. Reapplying the saved state can restart services.
 
@@ -169,11 +195,11 @@ When a restore is interrupted, **Recovery** shows the eligible backups. After a 
 
 * Administrators manage deployment, recovery, logs and removal. Site managers can view logs and start, stop or restart services. Assigned users can view scoped status and history.
 * **Start all**, **Stop all** and **Restart all** apply to the current project. Restart skips intentionally stopped services and completed jobs. Stopping a dependency warns about active dependents and requires a separate admin override. In **Docker → Applications** or **Settings → Services**, administrators can select up to 50 managed projects for a bulk action. Unregistered workloads stay outside these actions.
-* **Pull images** refreshes the cache. **Rebuild** uses the active release’s frozen source with current cached images and preserves a separately validated snapshot. **Redeploy** reuses the pinned release. Use a new snapshot for changed source. Rollback selects a previous pinned deployment and keeps existing volume data. Retention covers the three most recent deployments. Schema changes need their own recovery plan.
+* **Pull images** refreshes the cache. **Rebuild current release** uses the active release’s saved files and current cached images. **Redeploy current release** reuses the pinned release. Both are under **Advanced release actions**. Use a new snapshot for changed source. Rollback selects a previous pinned deployment and keeps existing volume data. Retention covers the three most recent deployments. Schema changes need their own recovery plan.
 * **Running** indicates incomplete health coverage. **Healthy** requires configured checks for the required services. A missing or unhealthy required service blocks routing. A failed optional service degrades the project. Completed jobs must exit successfully. Intentional stops suppress primary-service recovery. Maintenance controls public traffic separately.
 * The controller checks projects on a 15-second scheduler with the configured minimum interval. The startup grace and consecutive failure and success counts govern alerts. Optional recovery restarts only a running stateless HTTP service, at most once per 15 minutes, with the required dependencies available. Keep it off for stateful applications.
 * The active panel refreshes every 15 seconds. CPU and RAM history covers 24 hours. Per-service counters include network and block I/O, processes, restarts and exit information. **Measure disk** shows the writable container layer only. Check volume, image and build cache space separately.
-* Docker local logs rotate at 10 MiB per file with three files per container. Log previews and downloads are bounded tails. Redaction of known variable values cannot detect arbitrary application secrets.
+* Docker rotates logs at 10 MiB per file and three files per container by default. Under **Limits, dependencies and recovery**, choose 1–50 MiB and 1–10 files per container for the next deployment. Only logs still retained by Docker for current containers are available. DeployCP masks query strings, PAN patterns and known variables in its own views and exports. Raw Docker logs remain unchanged. Keep personal data and credentials out of application logs.
 
 ## Back up and recover
 

@@ -55,6 +55,25 @@ func TestDockerProjectSource(t *testing.T) {
 		syscall.Close(fd)
 		t.Fatal("followed intermediate symlink")
 	}
+	if os.Getuid() == 0 {
+		site := siteRecord{UID: 65534, GID: 65534}
+		req := containers.Request{ID: 1, Action: "changes", Revision: "1500000000000000000", Options: containers.Options{Directory: dir}}
+		result := checkDockerFiles(t.Context(), home, site, req)
+		var changes containers.Summary
+		if result.Failed || json.Unmarshal([]byte(result.Output), &changes) != nil || !changes.Changed {
+			t.Fatal("missed edit", result.Output)
+		}
+		req.Revision = "9000000000000000000"
+		result = checkDockerFiles(t.Context(), home, site, req)
+		changes = containers.Summary{}
+		if result.Failed || json.Unmarshal([]byte(result.Output), &changes) != nil || changes.Changed {
+			t.Fatal("spurious edit", result.Output)
+		}
+		req.Options.Directory = "alias/Shop API"
+		if !checkDockerFiles(t.Context(), home, site, req).Failed {
+			t.Fatal("followed symlink in changes")
+		}
+	}
 	got := dockerSources(t.Context(), home, cred)
 	var s containers.Summary
 	want := []string{"Dockerfile", dir + "/api/Dockerfile", dir + "/compose.yaml", "other/docker-compose.yml"}

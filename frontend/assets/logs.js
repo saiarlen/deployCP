@@ -8,6 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return;
   }
 
+  const archive = controls.querySelector('[data-log-export]');
   const file = log('file'), limit = log('lines'), viewer = log('viewer'), search = log('search');
   const follow = log('autoscroll'), live = log('live'), jump = log('jump');
   let started = false, pending, interval;
@@ -189,19 +190,43 @@ document.addEventListener('DOMContentLoaded', () => {
     log('meta').textContent = file.value;
     empty(message);
   }
+  function updateArchive() {
+    const type = file.selectedOptions[0]?.dataset.type;
+    const selected = file.value;
+    archive.hidden = !selected || selected === 'runtime-info.json' ||
+      !['access','error','runtime','stdout','stderr','journal','custom','panel','other','log'].includes(type);
+    const source = archive.elements.file;
+    if (source.value === selected) return;
+    source.value = selected;
+    archive.action = controls.dataset.base + '/log-content';
+    archive.dispatchEvent(new Event('change'));
+  }
   function failed(error, list) {
     if (error.status === 401 || error.status === 403 || error.details?.login) {
       file.replaceChildren(new Option('Unavailable',''));
       live.checked = false;
       live.dispatchEvent(new Event('change'));
-      reset('Access denied','Check your sign-in and permissions. Use Refresh to retry.');
+      updateArchive();
+      reset('Access denied',error.notice?.code==='SESSION_EXPIRED'?error.message:'Check your sign-in and permissions. Use Refresh to retry.');
     } else if (content !== undefined) {
-      warning.textContent = 'Refresh failed. Showing the last successful result. Use Refresh to retry.';
+      warning.textContent = 'Refresh failed. Showing the last successful result. Use Refresh to retry.' + (error.notice?' '+error.message:'');
       warning.hidden = false;
     } else if (list) {
       file.replaceChildren(new Option('Unavailable',''));
+      updateArchive();
       reset('Log list unavailable','Unable to load the log list. Use Refresh to retry.');
     } else reset('Failed to load','Failed to load log file. Use Refresh to retry.');
+  }
+  function runtimeLog(){
+    if(controls.closest('.manage-panel')?.dataset.destination!=='runtime-logs')return false;
+    const source=Array.from(file.options).find(option=>['journal','stdout','stderr','runtime'].includes(option.dataset.type)&&option.value!=='runtime-info.json');
+    if(!source){
+      window.panel.tell({kind:'info',title:'No runtime log is available.',hint:'Choose another file from the log list.'});
+      return false;
+    }
+    if(source.value===file.value)return false;
+    file.value=source.value;
+    return true;
   }
   function setFiles(files) {
     if (!Array.isArray(files)) throw Error('Invalid log list');
@@ -209,9 +234,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const options = files.map(item => {
       if (!item || typeof item.name !== 'string' || !item.name) throw Error('Invalid log file');
       const type = item.type || 'log';
-      return new Option(type[0].toUpperCase()+type.slice(1)+' · '+item.name,item.name,false,item.name === selected);
+      const option = new Option(type[0].toUpperCase()+type.slice(1)+' · '+item.name,item.name,false,item.name === selected);
+      option.dataset.type = type;
+      return option;
     });
     file.replaceChildren(...options);
+    if(!selected)runtimeLog();
     if (!options.length) {
       file.add(new Option('No log files',''));
       reset('No log files','No log files available.');
@@ -239,6 +267,7 @@ document.addEventListener('DOMContentLoaded', () => {
         file.disabled = limit.disabled = false;
         list = false;
       }
+      updateArchive();
       if (!file.value) return;
       const source = file.value, lines = limit.value;
       if (log('meta').textContent !== source) reset('Fetching…','Loading logs…');
@@ -390,6 +419,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const heading = document.querySelector('.pm-heading');
   if (heading) layout.observe(heading);
   function openLogs() {
+    if(started&&file.value&&!file.disabled&&runtimeLog())file.dispatchEvent(new Event('change'));
     if (!started && controls.getClientRects().length) {
       started = true;
       load({list:true});

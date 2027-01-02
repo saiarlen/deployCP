@@ -57,6 +57,9 @@ func (d DockerRequest) apply(ctx context.Context, stream *os.File) response {
 			return fail
 		}
 	}
+	if d.Job.Action == "changes" {
+		return dockerChanges(ctx, site, d.Job)
+	}
 	if d.Job.Action == "sources" {
 		return dockerSources(ctx, site.Home(), siteCredentials(site))
 	}
@@ -77,7 +80,7 @@ func (d DockerRequest) apply(ctx context.Context, stream *os.File) response {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}}
 	b, _ := json.Marshal(d.Job)
 	cmd.Stdin = bytes.NewReader(b)
-	if d.Job.DatabasePipe() {
+	if d.Job.TransferPipe() {
 		if stream == nil {
 			return fail
 		}

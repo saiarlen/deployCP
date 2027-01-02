@@ -12,7 +12,6 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"deploycp/internal/branding"
 	"deploycp/internal/config"
 	"deploycp/internal/feedback"
 	"deploycp/internal/middleware"
@@ -52,6 +51,7 @@ func (h *AuthHandler) SetupPage(c *fiber.Ctx) error {
 	}
 	notice, _ := h.base.Sessions.PullNotice(c)
 	return c.Render("auth_setup", fiber.Map{
+		"Accent":        c.Locals("panel_accent"),
 		"Notice":        notice,
 		"Title":         "Create Admin Account",
 		"TokenRequired": h.base.Config.Security.SetupTokenRequired,
@@ -101,6 +101,7 @@ func (h *AuthHandler) LoginPage(c *fiber.Ctx) error {
 	}
 	notice, _ := h.base.Sessions.PullNotice(c)
 	return c.Render("auth_login", fiber.Map{
+		"Accent":            c.Locals("panel_accent"),
 		"Notice":            notice,
 		"Title":             title,
 		"Verification":      verification,
@@ -122,11 +123,11 @@ func (h *AuthHandler) LoginCaptcha(c *fiber.Ctx) error {
 		return fiber.ErrServiceUnavailable
 	}
 	if sess.Get(loginCaptchaKey) == nil || c.Locals("auth_user") != nil {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Reload the sign-in page to get a new calculation."})
+		return c.Status(fiber.StatusConflict).JSON(publicError(c, feedback.Failure("CAPTCHA", "Reload the sign-in page to get a new calculation.", "")))
 	}
 	expr, tok, err := h.issueLoginCaptcha(c)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "captcha unavailable"})
+		return c.Status(fiber.StatusInternalServerError).JSON(publicError(c, feedback.Failure("CAPTCHA", "captcha unavailable", "")))
 	}
 	return c.JSON(fiber.Map{"expression": expr, "token": tok})
 }
@@ -396,6 +397,9 @@ func (h *AuthHandler) ThemeUpdate(c *fiber.Ctx) error {
 	var err error
 	if accent != "" {
 		err = h.settings.SetAccent(*uid, accent)
+		if accent == "default" {
+			accent, _ = c.Locals("panel_accent").(string)
+		}
 	} else {
 		err = h.settings.SetUserTheme(*uid, theme, uid, c.IP())
 	}
@@ -405,8 +409,8 @@ func (h *AuthHandler) ThemeUpdate(c *fiber.Ctx) error {
 		}
 		if accent == "" {
 			h.setThemeCookie(c, theme)
-		} else if shades := branding.CustomAccent(accent); shades != nil {
-			return c.JSON(fiber.Map{"ok": true, "shades": shades})
+		} else {
+			return accentResponse(c, h.settings.Branding(), accent)
 		}
 		return c.JSON(fiber.Map{"ok": true})
 	}

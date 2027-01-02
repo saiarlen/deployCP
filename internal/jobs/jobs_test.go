@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"deploycp/internal/feedback"
 	"deploycp/internal/models"
 
 	"gorm.io/driver/sqlite"
@@ -26,7 +27,7 @@ func lab(t *testing.T) (Scope, context.Context) {
 	if err = Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	s := Scope{db, 7}
+	s := Scope{DB: db, Actor: 7, Reference: "abc-123"}
 	return s, context.WithValue(context.Background(), Key, s)
 }
 
@@ -53,7 +54,7 @@ func TestDetached(t *testing.T) {
 	if e := <-done; e != nil {
 		t.Fatal(e)
 	}
-	if err != nil || r.Actor != 7 || r.State != "running" || r.Stage != "install" {
+	if err != nil || r.Reference != "abc-123" || r.Actor != 7 || r.State != "running" || r.Stage != "install" {
 		t.Fatal(r, err)
 	}
 	var rows []Record
@@ -151,6 +152,9 @@ func TestRestoreOutcome(t *testing.T) {
 			return cause
 		})
 		var r Record
+		if n := feedback.Public(err); n.Code != "RESTORE_FAILED" || n.Title != result.Error() {
+			t.Fatal(n)
+		}
 		if err == nil || s.DB.Last(&r).Error != nil || r.Detail != result.Error() || !strings.Contains(r.Detail, "#42") ||
 			(r.State == "timeout") != incomplete || strings.Contains(r.Detail, "private") {
 			t.Fatalf("unexpected journal result %+v", r)
@@ -182,5 +186,42 @@ func TestDockerSetupFailureDetails(t *testing.T) {
 			row.Detail != failure.Error() || row.Detail == DockerSetupFailure(0).Error() {
 			t.Fatalf("setup stage %d returned %q", stage, row.Detail)
 		}
+	}
+}
+
+func TestJobNotice(t *testing.T) {
+	s, ctx := lab(t)
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{fmt.Errorf("sensitive wrapper: %w", feedback.Failure("DOCKER_PULL", "Image unavailable.", "Check registry access.")), "DOCKER_PULL"},
+		{errors.New("sensitive diagnostic"), "JOB_FAILED"},
+		{context.DeadlineExceeded, "TIMEOUT"},
+	} {
+		err := Run(ctx, "docker.pull", func(context.Context) error { return tc.err })
+		var r Record
+		if err == nil || s.DB.Last(&r).Error != nil || r.Reference != "abc-123" || r.Code != tc.code || r.Detail == "" || strings.Contains(r.Detail, "sensitive") {
+			t.Fatal(r, err)
+		}
+	}
+}
+
+func TestDockerRestoreJobRecovery(t *testing.T) {
+	s, ctx := lab(t)
+	for _, cause := range []error{
+		errors.New("private diagnostic"),
+		context.DeadlineExceeded,
+		errors.Join(context.DeadlineExceeded, feedback.Failure("DOCKER_RESTORE_INCOMPLETE", "Volume restore incomplete.", "Keep traffic paused and restore the safety backup.")),
+	} {
+		err := Run(ctx, "docker.restore", func(context.Context) error { return cause })
+		var r Record
+		if err == nil || s.DB.Last(&r).Error != nil || !strings.Contains(r.Detail, "Keep traffic paused") || strings.Contains(r.Detail, "private") || r.Reference != "abc-123" {
+			t.Fatal(r, err)
+		}
+	}
+	r := Record{Kind: "docker.restore", State: "running"}
+	if s.DB.Create(&r).Error != nil || Recover(s.DB) != nil || s.DB.First(&r, r.ID).Error != nil || r.State != "interrupted" || !strings.Contains(r.Detail, "Keep traffic paused") {
+		t.Fatal(r)
 	}
 }

@@ -4,6 +4,7 @@ import {computed,ref,shallowRef,watch,onMounted,onUnmounted} from 'vue'
 import {TabsRoot,TabsList,TabsTrigger,TabsContent,DropdownMenuRoot,DropdownMenuTrigger,DropdownMenuPortal,DropdownMenuContent,DropdownMenuItem,CheckboxRoot,CheckboxIndicator} from 'reka-ui'
 import {admin,config,request,tell,report,ResponseError,type Item} from './client'
 import PanelSelect from './PanelSelect.vue'
+import {rememberList} from './listNavigation'
 import PlatformDialogs from './PlatformDialogs.vue'
 import DockerRows from './DockerRows.vue'
 import DockerCharts from './DockerCharts.vue'
@@ -19,10 +20,8 @@ function currentTab(){
  return Object.hasOwn(tabs,key)?key:'applications'
 }
 const tab=ref(currentTab())
-function syncTab(){
- tab.value=currentTab()
- document.dispatchEvent(new Event('platform-section'))
-}
+const healthOptions={'':'All states',healthy:'Healthy or running',attention:'Needs attention',stopped:'Stopped',starting:'Starting',stale:'Stale','awaiting sample':'Awaiting sample','awaiting deployment':'Awaiting deployment'}
+const sortOptions={name:'Name',cpu:'CPU usage',memory:'Memory'}
 const term=ref(''),status=ref(''),sort=ref('name'),page=ref(0),project=ref(String(apps.value[0]?.id||''))
 const now=ref(Date.now())
 const latest=(a:App)=>a.docker?.Status&&!a.docker_historical&&Date.parse(a.docker.At)>=now.value-180000?a.docker:undefined
@@ -55,8 +54,41 @@ const links=(a:App)=>[
 const operations=['Start','Restart','Stop']
 const readings=ref<Record<number,any>>({})
 const reload=ref(0)
-watch(tab,v=>history.replaceState(history.state,'','#'+v))
-watch([tab,term,status,sort],()=>{page.value=0;selected.value=[]})
+function syncTab(){
+ const params=new URLSearchParams(location.search)
+ const health=params.get('status')||'',order=params.get('sort')||''
+ const id=params.get('app')
+ tab.value=currentTab()
+ term.value=params.get('q')||''
+ status.value=Object.hasOwn(healthOptions,health)?health:''
+ sort.value=Object.hasOwn(sortOptions,order)?order:'name'
+ project.value=id===null?String(apps.value[0]?.id||''):apps.value.some(a=>String(a.id)===id)?id:''
+ const index=Number(params.get('page'))-1
+ page.value=tab.value==='containers'&&Number.isInteger(index)&&index>0&&index*8<filtered.value.length?index:0
+ selected.value=[]
+ if(tab.value==='resources'&&id===null&&project.value)history.replaceState(history.state,'',address())
+ document.dispatchEvent(new Event('platform-section'))
+}
+function address(){
+ const url=new URL(location.href)
+ for(const [key,value] of Object.entries({q:term.value,status:status.value,sort:sort.value==='name'?'':sort.value,
+   app:project.value,page:page.value?String(page.value+1):''})){
+   if(value)url.searchParams.set(key,value)
+   else if(key!=='app')url.searchParams.delete(key)
+ }
+ return url
+}
+function chooseTab(key:string){
+ if(key===tab.value||!Object.hasOwn(tabs,key))return
+ const url=address()
+ url.hash=key
+ url.searchParams.delete('page')
+ history.pushState(history.state,'',url)
+ syncTab()
+}
+watch([term,status,sort],()=>{page.value=0;selected.value=[]},{flush:'sync'})
+syncTab()
+watch([term,status,sort,page,project],()=>history.replaceState(history.state,'',address()))
 // A sample can age out of a filtered view without any user input.
 watch(filtered,rows=>{
  if(page.value*8>=rows.length)page.value=0
@@ -95,7 +127,7 @@ async function refresh(){
  apps.value=rows
  now.value=Date.now()
  selected.value=[]
- if(!rows.some(a=>String(a.id)===project.value))project.value=String(rows[0]?.id||'')
+ if(!rows.some(a=>String(a.id)===project.value))project.value=''
  reload.value++
 }
 async function update(){
@@ -122,29 +154,36 @@ async function run(action:string,ids:number[],service=''){
  busy.value=true
  try{
   const url=bulk?'/settings/docker':'/websites/'+ids[0]+'/docker'
+  const submit=async()=>{
+   const result=await request<{ok:boolean}>(url,{method:'POST',body})
+   if(result?.ok!==true)throw Error()
+  }
   try{
-   await request(url,{method:'POST',body})
+   await submit()
   }catch(e){
-   if(!admin||bulk||action!=='Stop'||!service||!(e instanceof ResponseError)||e.status!==422||!e.message.includes('required by'))throw e
+   if(!admin||bulk||action!=='Stop'||!service||!(e instanceof ResponseError)||e.status!==422||e.notice.code!=='DOCKER_DEPENDENCY')throw e
    if(!await window.panel.ask?.(e.message,{title:'Stop '+target+' anyway?',cta:'Override and stop'}))return
    body.set('override','yes')
-   await request(url,{method:'POST',body})
+   await submit()
   }
-  tell({kind:'success',title:action+' completed',hint:'Recorded metrics update on the next sample.'})
- }catch(e){report(e)}
+  tell({kind:'success',title:action+' completed',resource:bulk?ids.length+' applications':target,hint:'Recorded metrics update on the next sample.'})
+ }catch(e){report(e,bulk?undefined:target)}
  finally{
   try{await refresh()}catch{tell({kind:'warning',title:'Refresh the page to verify the latest status.'})}
   busy.value=false
  }
 }
 let timer:number
+rememberList(()=>tab.value!=='containers'||!managed||visible.value.every(a=>!!readings.value[a.id]))
 onMounted(()=>{
  window.addEventListener('hashchange',syncTab)
+ window.addEventListener('popstate',syncTab)
  checkEngine()
  timer=window.setInterval(()=>{if(!document.hidden&&!busy.value)now.value=Date.now()},30000)
 })
 onUnmounted(()=>{
  window.removeEventListener('hashchange',syncTab)
+ window.removeEventListener('popstate',syncTab)
  clearInterval(timer)
 })
 </script>
@@ -171,14 +210,14 @@ onUnmounted(()=>{
  <div class="card dk-stats">
   <div v-for="[name,value,icon] in stats" :key="name"><span><Icon :name="icon"/>{{name}}</span><strong>{{value}}</strong></div>
  </div>
- <TabsRoot v-model="tab">
+ <TabsRoot :model-value="tab" @update:model-value="v=>chooseTab(String(v))">
   <TabsList class="pm-subnav" aria-label="Docker workspace">
    <TabsTrigger v-for="(name,key) in tabs" :key="key" :value="key">{{name}}</TabsTrigger>
   </TabsList>
   <div v-if="tab!=='resources'" :key="tab" class="pl-tools">
    <label class="pl-search"><Icon name="search"/><input v-model="term" type="search" aria-label="Search Docker applications" placeholder="Search applications or domains"></label>
-   <PanelSelect v-model="status" label="Health" icon="activity" :options="{'':'All states',healthy:'Healthy or running',attention:'Needs attention',stopped:'Stopped',starting:'Starting',stale:'Stale','awaiting sample':'Awaiting sample','awaiting deployment':'Awaiting deployment'}"/>
-   <PanelSelect v-model="sort" label="Sort applications" icon="arrow-down-up" :options="{name:'Name',cpu:'CPU usage',memory:'Memory'}"/>
+   <PanelSelect v-model="status" label="Health" icon="activity" :options="healthOptions"/>
+   <PanelSelect v-model="sort" label="Sort applications" icon="arrow-down-up" :options="sortOptions"/>
   </div>
   <p v-if="tab!=='resources'&&!filtered.length" class="card dk-pad">No matching applications. <button class="pm-link" @click="term=status=''">Clear filters</button></p>
   <TabsContent value="applications">
@@ -228,6 +267,7 @@ onUnmounted(()=>{
   <TabsContent value="resources" class="card dk-pad">
    <div class="pl-tools"><PanelSelect v-model="project" label="Application" icon="container" :options="Object.fromEntries(apps.map(a=>[a.id,a.name]))"/></div>
    <DockerCharts v-if="project" :key="project+'-'+reload" :id="project"/>
+   <p v-else role="status">Application unavailable. Select an accessible application to view its resources.</p>
   </TabsContent>
  </TabsRoot>
  </template>

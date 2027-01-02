@@ -3,7 +3,9 @@ package bootstrap
 import (
 	"context"
 	"crypto/sha256"
+	"deploycp/internal/feedback"
 	"deploycp/internal/jobs"
+	"deploycp/internal/middleware"
 	"errors"
 	"fmt"
 	"io"
@@ -49,7 +51,7 @@ func guardHostChanges(path string) fiber.Handler {
 		if errors.Is(err, system.ErrOperationBusy) {
 			if c.Method() == fiber.MethodPost && strings.TrimRight(c.Path(), "/") == "/platforms" {
 				if c.Get("X-DeployCP-Async") == "platform" {
-					return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Another operation is running. Wait for it to finish, then deploy again."})
+					return c.Status(fiber.StatusConflict).JSON(middleware.ErrorResponse(c, feedback.Failure("BUSY", "Another operation is running.", "Wait for it to finish, then deploy again.").WithAction("jobs")))
 				}
 				if strings.Contains(c.Get("Accept"), "text/html") {
 					return c.Redirect("/platforms/new?busy=1", fiber.StatusSeeOther)
@@ -338,7 +340,7 @@ func (a *Application) jobScope(c *fiber.Ctx) error {
 			return fiber.ErrServiceUnavailable
 		}
 		actor, _ := c.Locals("auth_user_id").(uint)
-		c.Locals(jobs.Key, jobs.Scope{DB: a.DB, Actor: actor})
+		c.Locals(jobs.Key, jobs.Scope{DB: a.DB, Actor: actor, Reference: middleware.Reference(c)})
 	}
 	return c.Next()
 }

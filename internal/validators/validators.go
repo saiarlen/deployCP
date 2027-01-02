@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"deploycp/internal/feedback"
 )
 
 var (
@@ -28,7 +30,7 @@ func ValidateDomains(domains []string) error {
 	}
 	for _, d := range domains {
 		if !domainRe.MatchString(d) {
-			return fmt.Errorf("invalid domain: %s", d)
+			return feedback.Field("application_domain", "Enter a domain name without a protocol, path or spaces.")
 		}
 	}
 	return nil
@@ -76,7 +78,7 @@ func ValidatePHPVersion(version string) error {
 		return fmt.Errorf("php version is required")
 	}
 	if !phpRe.MatchString(v) {
-		return fmt.Errorf("unsupported php version: %s", v)
+		return feedback.Field("php_version", "Choose a supported PHP version, such as 8.5.")
 	}
 	return nil
 }

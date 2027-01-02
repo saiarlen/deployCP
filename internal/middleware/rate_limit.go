@@ -39,7 +39,7 @@ func LoginRateLimit(max int) fiber.Handler {
 			return fmt.Sprintf("%s:%s", c.IP(), c.Path())
 		},
 		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).SendString("Too many login attempts. Please try again in one minute.")
+			return RateLimited(c, "Too many login attempts. Please try again in one minute.")
 		},
 	})
 }
@@ -60,7 +60,7 @@ func AccountRateLimit(max int) fiber.Handler {
 			return fmt.Sprintf("account:%x", sha256.Sum256([]byte(user)))
 		},
 		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(429).SendString("Too many login attempts. Try again in one minute.")
+			return RateLimited(c, "Too many login attempts. Try again in one minute.")
 		},
 	})
 }

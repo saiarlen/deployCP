@@ -61,3 +61,18 @@ func TestDatabaseTransfer(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestLogTransfer(t *testing.T) {
+	req := containers.Request{ID: 1, Action: "logs", Lines: 100, LogQuery: containers.LogQuery{Download: true, All: true}}
+	for _, size := range []int{0, 65536, 4 << 20} {
+		var out bytes.Buffer
+		data := bytes.Repeat([]byte("x"), size)
+		_, err := databaseTransfer(req, nil, &out, func(w *os.File) (string, error) { _, err := w.Write(data); return "", err })
+		if err != nil || !bytes.Equal(data, out.Bytes()) {
+			t.Fatal("log transfer failed", size, err)
+		}
+	}
+	if _, err := databaseTransfer(req, nil, nil, func(*os.File) (string, error) { t.Fatal("missing export destination"); return "", nil }); err == nil {
+		t.Fatal("accepted missing destination")
+	}
+}

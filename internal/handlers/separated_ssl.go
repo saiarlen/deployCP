@@ -10,7 +10,7 @@ import (
 func (b *BaseHandler) siteCertificate(c *fiber.Ctx, websites *services.WebsiteService, ssl *services.SSLService, kind, op string, id, cid uint) error {
 	site, err := websites.Find(id)
 	if err != nil {
-		return c.Status(404).SendString("platform not found")
+		return fiber.NewError(404, "platform not found")
 	}
 	domain, key, chain := strings.TrimSpace(c.FormValue("domain")), c.FormValue("private_key"), c.FormValue("certificate")+"\n"+c.FormValue("certificate_chain")
 	if prefersJob(c) {
@@ -23,7 +23,11 @@ func (b *BaseHandler) siteCertificate(c *fiber.Ctx, websites *services.WebsiteSe
 	if err != nil {
 		b.Sessions.Failure(c, err)
 	} else {
-		b.Sessions.Success(c, "Certificate settings updated")
+		title := map[string]string{"tls-issue": "Certificate issued", "tls-import": "Certificate imported", "tls-self": "Self-signed certificate created", "tls-renew": "Certificate renewed", "tls-delete": "Certificate deleted"}[op]
+		if title == "" {
+			title = "Certificate settings updated"
+		}
+		b.Sessions.Success(c, title+" for "+site.ManagedDomain())
 	}
 	return c.Redirect(platformURLWithTab(kind, id, "ssl"))
 }

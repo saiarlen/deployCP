@@ -12,22 +12,8 @@
   <script defer id="login-icons" src="/assets/vendor/auth-icons.js?v={{ AssetVersion }}"></script>
   <script type="module" src="/assets/vendor/auth.js?v={{ AssetVersion }}"></script>
 </head>
-<body class="login{{ if Theme == "light" }} light-theme{{ end }}">
+<body data-accent="{{ if isset(Accent) }}{{ Accent }}{{ end }}" style="{{ if isset(Accent) }}{{ accentVars(Accent) }}{{ end }}" class="login{{ if Theme == "light" }} light-theme{{ end }}">
   {{ if Theme == "system" }}<script>document.body.classList.toggle('light-theme', !matchMedia('(prefers-color-scheme:dark)').matches);</script>{{ end }}
-  <script>
-    try {
-      const saved = localStorage.getItem('deploycp.loginAccent');
-      if (['mint','violet','blue','rose','amber'].includes(saved)) document.body.dataset.accent = saved;
-      else if (saved?.startsWith('{')) {
-        const {color,light,dark} = JSON.parse(saved);
-        if ([color,light,dark].every(v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v))) {
-          document.body.style.setProperty('--custom-light', light);
-          document.body.style.setProperty('--custom-dark', dark);
-          document.body.dataset.accent = color;
-        }
-      }
-    } catch {}
-  </script>
   <header>
     <div class="wordmark">
       <span class="brand" aria-hidden="true"><svg viewBox="0 0 32 32" width="26" height="28" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="{{ marks.Mark().Path }}"/></svg></span>

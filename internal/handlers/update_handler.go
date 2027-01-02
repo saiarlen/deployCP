@@ -7,6 +7,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/middleware"
 	"deploycp/internal/services"
 )
@@ -33,6 +34,9 @@ func (h *UpdateHandler) Index(c *fiber.Ctx) error {
 
 func (h *UpdateHandler) Status(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
+	if c.Method() == fiber.MethodGet && c.Query("download") == "1" {
+		return logArchive(c, "self-update.log", h.updates.ExportLog)
+	}
 	view := h.updates.FullView()
 	// Progress is derived from the private log. Only send the tail on demand.
 	if c.Query("compact") == "1" {
@@ -43,6 +47,9 @@ func (h *UpdateHandler) Status(c *fiber.Ctx) error {
 
 func (h *UpdateHandler) Check(c *fiber.Ctx) error {
 	if err := h.updates.CheckNow(context.Background()); err != nil {
+		if feedback.Public(err).Code == "OPERATION_FAILED" {
+			err = feedback.Failure("UPDATE_CHECK", "Could not check for updates.", "Verify the release channel and network connection before retrying.")
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(publicError(c, err))
 	}
 	return h.Status(c)
@@ -50,6 +57,9 @@ func (h *UpdateHandler) Check(c *fiber.Ctx) error {
 
 func (h *UpdateHandler) Install(c *fiber.Ctx) error {
 	if err := h.updates.StartInstall(currentUserID(c), c.IP(), c.FormValue("target")); err != nil {
+		if feedback.Public(err).Code == "OPERATION_FAILED" {
+			err = feedback.Failure("UPDATE_START", "Could not confirm the update started.", "Check the release version, signing configuration and installation log before trying again.")
+		}
 		if strings.Contains(strings.ToLower(c.Get("Accept")), "application/json") {
 			return c.Status(fiber.StatusBadRequest).JSON(publicError(c, err))
 		}

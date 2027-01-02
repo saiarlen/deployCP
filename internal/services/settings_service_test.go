@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/models"
 	"deploycp/internal/repositories"
 	"gorm.io/driver/sqlite"
@@ -151,6 +152,8 @@ func TestProtectedRuntimeVersionCannotBeRemoved(t *testing.T) {
 	}
 	if err := service.RemoveRuntimeVersion("python", "python3.12.3", nil, ""); err == nil {
 		t.Fatalf("expected protected runtime removal to be blocked")
+	} else if n := feedback.Public(err); n.Code != "RUNTIME_PROTECTED" || n.Hint == "" {
+		t.Fatalf("missing protection message: %+v", n)
 	}
 	states := service.RuntimeVersionStates("python")
 	if len(states) != 1 || !states[0].Protected || !states[0].Imported || !states[0].Verified {

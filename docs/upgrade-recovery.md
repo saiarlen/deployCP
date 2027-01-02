@@ -1,12 +1,14 @@
 # Upgrade and recovery runbook
 
-DeployCP v1.4.2 retains the managed v1.2 installation layout. Older v1.1 installations require a separate migration. Keep an independent backup and test recovery before updates.
+DeployCP v1.4.3 retains the managed v1.2 installation layout. Older v1.1 installations require a separate migration. Keep an independent backup and test recovery before updates.
 
-## Verify v1.4.2
+## Verify v1.4.3
 
 An upgrade leaves the existing panel address and firewall unchanged. To add HTTPS by IP, open **Settings → General → Panel access by IP**. Test a new login before retiring an old access route. If a backup was restored on a different server, check the configured IPv4, certificate, trusted CA and firewall sources. See [panel access by IP](panel-security.md#panel-access-by-ip).
 
 Check that existing sites and runtimes remain available. Upgrades leave Docker unchanged, even for an existing Full profile. Use Settings → Services → Docker hosting to enable its dedicated rootless engine. Check the [Docker hosting and recovery guide](docker-hosting.md) before enabling it. Recover the pre-upgrade database together with its matching binary if rolling back the migration.
+
+Existing Docker projects keep their active release, port, volumes, and retention settings during the panel upgrade. Reconnect restricted SSH sessions for the new site-scoped log commands. Check **Docker → Logs** and the active release before a new deployment. Use **Deploy latest changes** for source edits. The advanced rebuild action uses the saved release.
 
 ## Verify the v1.2.9 fixes
 

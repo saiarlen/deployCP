@@ -39,10 +39,12 @@ type state struct {
 	History, Backups, Volumes, Stopped, Events []string
 }
 type Summary struct {
-	Sources                                                                                                []string `json:",omitempty"`
-	PendingKeys                                                                                            []string `json:",omitempty"`
-	Result                                                                                                 string   `json:",omitempty"`
-	Truncated                                                                                              bool     `json:",omitempty"`
+	Review                                                                                                 *ReviewInfo `json:",omitempty"`
+	Changed                                                                                                bool        `json:",omitempty"`
+	Sources                                                                                                []string    `json:",omitempty"`
+	PendingKeys                                                                                            []string    `json:",omitempty"`
+	Result                                                                                                 string      `json:",omitempty"`
+	Truncated                                                                                              bool        `json:",omitempty"`
 	Active, Pending, Primary, File, Exported, Status, Error, Logs, Version, Compose, Buildx, Stage, Source string
 	Port, Target                                                                                           int
 	Restoring, RestoreSafety                                                                               string
@@ -57,8 +59,9 @@ type Row struct {
 	OOM, Desired, Required, Job                                                                             bool
 }
 type tail struct {
-	mu sync.Mutex
-	b  []byte
+	mu      sync.Mutex
+	clipped bool
+	b       []byte
 }
 
 func (w *tail) Write(b []byte) (int, error) {
@@ -66,6 +69,7 @@ func (w *tail) Write(b []byte) (int, error) {
 	defer w.mu.Unlock()
 	w.b = append(w.b, b...)
 	if len(w.b) > 65536 {
+		w.clipped = true
 		w.b = w.b[len(w.b)-65536:]
 	}
 	return len(b), nil
@@ -165,14 +169,23 @@ func (p *project) compose(r Release, args ...string) error {
 		return e
 	}
 	flags := []string{"compose", "--project-directory", p.root + "/" + r.ID, "--env-file", p.root + "/empty.env", "-p", p.name, "-f", "-"}
-	var w tail
+	w := buildOutput{project: p, release: r, live: args[0] == "build" || args[0] == "up"}
 	e = p.run(bytes.NewReader(b), &w, append(flags, args...)...)
 	if len(w.b) > 0 && args[0] != "config" {
+		if w.clipped {
+			_, w.b, _ = bytes.Cut(w.b, []byte{'\n'})
+		}
 		path := p.root + "/operation.log"
 		old, _ := os.ReadFile(path)
-		log := string(old) + "\n" + redact(r, string(w.b))
+		stamp := time.Now().UTC().Format(time.RFC3339) + " "
+		output := strings.TrimSuffix(redact(r, string(w.b)), "\n")
+		log := strings.TrimSuffix(string(old), "\n") + "\n" + stamp + strings.ReplaceAll(output, "\n", "\n"+stamp) + "\n"
 		if len(log) > 32768 {
-			log = log[len(log)-32768:]
+			// Keep only complete, dated lines when trimming the history.
+			_, log, _ = strings.Cut(log[len(log)-32768:], "\n")
+			if log == "" {
+				log = stamp + "[oversized line omitted]\n"
+			}
 		}
 		_ = atomic(path, []byte(log))
 	}
@@ -181,7 +194,7 @@ func (p *project) compose(r Release, args ...string) error {
 	}
 	return nil
 }
-func redact(r Release, s string) string {
+func logReplacer(r Release) *logValues {
 	var values []string
 	for _, line := range strings.Split(r.Options.Vars, "\n") {
 		if _, value, ok := strings.Cut(strings.TrimSuffix(line, "\r"), "="); ok && value != "" {
@@ -206,10 +219,21 @@ func redact(r Release, s string) string {
 	}
 	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 	pairs := make([]string, 0, 2*len(values))
+	var digits string
 	for _, v := range values {
+		if len(v) == 1 && v[0] >= '0' && v[0] <= '9' {
+			digits += v
+			continue
+		}
 		pairs = append(pairs, v, "[hidden]")
+		if masked := maskFields(v); masked != v {
+			pairs = append(pairs, masked, "[hidden]")
+		}
 	}
-	s = strings.NewReplacer(pairs...).Replace(s)
+	return &logValues{values: strings.NewReplacer(pairs...), digits: digits}
+}
+func redact(r Release, s string) string {
+	s = maskLog(s, logReplacer(r))
 	if len(s) > 32768 {
 		s = s[len(s)-32768:]
 	}
@@ -314,16 +338,40 @@ func (p *project) stage(o Options, src io.Reader) error {
 			return e
 		}
 	}
-	inherit := o.Env == "" && o.Vars == "" && !o.ClearEnv
-	if p.state.Active != "" && inherit {
-		old, e := p.load(p.state.Active)
+	inherit := o.Env == "" && o.Vars == "" && !o.ClearEnv || o.MergeEnv
+	base := p.state.Active
+	if o.MergeFrom != "" {
+		if o.MergeFrom != p.state.Pending {
+			return errors.New("the reviewed variables changed. Reload before editing")
+		}
+		base = o.MergeFrom
+		o.MergeFrom = ""
+	}
+	var inheritedPrimary string
+	if base == "" && o.MergeEnv {
+		return errors.New("no active variables to edit. Refresh the deployment")
+	}
+	if base != "" && inherit {
+		old, e := p.load(base)
 		if e != nil {
 			return e
 		}
-		if old.Options.Directory != o.Directory && (old.Options.Env != "" || old.Options.Vars != "") {
-			return errors.New("the project directory changed. Replace or explicitly clear saved variables before validating")
+		if base != p.state.Active && old.Review != nil && old.Review.Base != p.state.Active {
+			return errors.New("the live release changed. Reload before editing")
 		}
-		o.Env, o.Vars = old.Options.Env, old.Options.Vars
+		if old.Options.Env != "" {
+			inheritedPrimary = old.Options.Primary
+		}
+		if (old.Options.Directory != o.Directory || imageRepository(old.Options.Image) != imageRepository(o.Image)) && (old.Options.Env != "" || old.Options.Vars != "") {
+			return errors.New("the project directory or image repository changed. Replace or explicitly clear saved variables before validating")
+		}
+		if o.MergeEnv {
+			if e = mergeVariables(&o, old.Options); e != nil {
+				return e
+			}
+		} else {
+			o.Env, o.Vars = old.Options.Env, old.Options.Vars
+		}
 	}
 	r, e := compile(dir, p.name, id, o)
 	if e != nil {
@@ -334,9 +382,6 @@ func (p *project) stage(o Options, src io.Reader) error {
 		if e != nil {
 			return e
 		}
-		if inherit && old.Options.Env != "" && r.Options.Primary != old.Options.Primary {
-			return errors.New("the HTTP service changed. Replace or explicitly clear its saved environment")
-		}
 		r.HostPort = old.HostPort
 	} else {
 		ln, e := net.Listen("tcp4", "127.0.0.1:0")
@@ -345,6 +390,13 @@ func (p *project) stage(o Options, src io.Reader) error {
 		}
 		r.HostPort = ln.Addr().(*net.TCPAddr).Port
 		ln.Close()
+	}
+	if inheritedPrimary != "" && r.Options.Primary != inheritedPrimary {
+		return errors.New("the HTTP service changed. Replace or explicitly clear its saved environment")
+	}
+	r.Review, e = p.review(r)
+	if e != nil {
+		return e
 	}
 	if e = p.compose(r, "config", "--quiet"); e != nil {
 		return e

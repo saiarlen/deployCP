@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"deploycp/internal/config"
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/jobs"
 	"deploycp/internal/models"
@@ -100,20 +101,26 @@ func (s *PlatformOpsService) runCreateBackup(ctx context.Context, websiteID uint
 	if err := s.repos.Backups.Create(item); err != nil {
 		return nil, err
 	}
+	failed := func(cause error, hint string) (*models.PlatformBackup, error) {
+		n, ok := feedback.Known(cause)
+		if !ok {
+			n = feedback.Failure("BACKUP_FAILED", "Could not complete the backup.", hint)
+		}
+		item.Status = "failed"
+		item.Message = strings.TrimSpace(n.Title + " " + n.Hint)
+		if e := s.repos.Backups.Update(item); e != nil {
+			return nil, feedback.Failure("BACKUP_STATUS", "Backup failed and its status could not be saved.", "Check storage and backup history before retrying.")
+		}
+		return nil, n
+	}
 	tmpDir, err := os.MkdirTemp(root, ".deploycp-platform-backup-*")
 	if err != nil {
-		item.Status = "failed"
-		item.Message = err.Error()
-		_ = s.repos.Backups.Update(item)
-		return nil, err
+		return failed(err, "Check temporary storage and permissions.")
 	}
 	defer os.RemoveAll(tmpDir)
 	extras, manifest, err := s.preparePlatformBackupExtras(ctx, site, tmpDir, kind == "files" || kind == "pre-restore-files")
 	if err != nil {
-		item.Status = "failed"
-		item.Message = err.Error()
-		_ = s.repos.Backups.Update(item)
-		return nil, err
+		return failed(err, "Check database and Redis access and the backup scope.")
 	}
 	if archive != nil {
 		mac := newBackupMAC(s.cfg.Security.StorageKey(), item)
@@ -128,17 +135,11 @@ func (s *PlatformOpsService) runCreateBackup(ctx context.Context, websiteID uint
 		err = writeTarGz(platformHomeFromWebRoot(site.RootPath), filePath, extras)
 	}
 	if err != nil {
-		item.Status = "failed"
-		item.Message = err.Error()
-		_ = s.repos.Backups.Update(item)
-		return nil, err
+		return failed(err, "Check available disk space and site file permissions.")
 	}
 	st, err := os.Stat(filePath)
 	if err != nil {
-		item.Status = "failed"
-		item.Message = err.Error()
-		_ = s.repos.Backups.Update(item)
-		return nil, err
+		return failed(err, "Check the completed archive and storage permissions.")
 	}
 	now := time.Now()
 	item.Status = "completed"
@@ -215,7 +216,7 @@ func (s *PlatformOpsService) runRestoreBackup(ctx context.Context, websiteID, ba
 		defer file.Close()
 		st, err := file.Stat()
 		if err != nil || !st.Mode().IsRegular() || st.Size() != backup.SizeBytes {
-			return fmt.Errorf("backup has changed")
+			return feedback.Failure("BACKUP_INTEGRITY", "The archive no longer matches the backup record.", "Choose a verified backup before restoring.")
 		}
 		if scope == "full" || scope == "data" {
 			return s.restoreManagedData(ctx, ref, backup, file, actor, ip, scope)
@@ -225,7 +226,7 @@ func (s *PlatformOpsService) runRestoreBackup(ctx context.Context, websiteID, ba
 				return err
 			}
 		} else if filepath.Dir(backup.FilePath) == filepath.Join(root, fmt.Sprintf("site-%d", site.ID)) {
-			return fmt.Errorf("missing archive authentication")
+			return feedback.Failure("BACKUP_INTEGRITY", "The archive is missing authentication data.", "Choose a verified backup before restoring.")
 		}
 		jobs.Stage(ctx, "safety backup")
 		safety, err := s.CreateBackup(ctx, websiteID, "pre-restore-files", actor, ip)
@@ -243,7 +244,7 @@ func (s *PlatformOpsService) runRestoreBackup(ctx context.Context, websiteID, ba
 		}
 		jobs.Stage(ctx, "restoring document root")
 		if err = restoreAsSite(ctx, ref, file, scope == "files"); err != nil {
-			return fmt.Errorf("file restore failed. Check the archive, the managed service and the pre-restore backup: %w", err)
+			return errors.Join(feedback.Failure("FILE_RESTORE", "File restore failed.", fmt.Sprintf("Check the archive, managed service and safety backup #%d before retrying.", safety.ID)), err)
 		}
 		s.audit.Record(actor, "platform.backup.restore", "website", fmt.Sprint(websiteID), ip, map[string]uint{"backup_id": backupID})
 		return nil
@@ -269,7 +270,7 @@ func (s *PlatformOpsService) runRestoreBackup(ctx context.Context, websiteID, ba
 		return err
 	}
 	if err := s.RepairPlatform(ctx, site.ID, actor, ip); err != nil {
-		return fmt.Errorf("restore completed but repair failed: %w", err)
+		return errors.Join(feedback.Failure("RESTORE_REPAIR", "The backup was restored, but platform repair failed.", "Check platform status and run a repair preview before resuming traffic."), err)
 	}
 	s.audit.Record(actor, "platform.backup.restore", "website", strconv.FormatUint(uint64(site.ID), 10), ip, map[string]any{"backup_id": backup.ID})
 	return nil

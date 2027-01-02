@@ -89,7 +89,7 @@ func (h *ServiceHandler) Action(c *fiber.Ctx) error {
 		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/settings?tab=services")
 	}
-	h.base.Sessions.Success(c, fmt.Sprintf("service action applied: %s", action))
+	h.base.Sessions.Success(c, fmt.Sprintf("Service %s · %s completed", ref, action))
 	return c.Redirect("/settings?tab=services")
 }
 
@@ -98,6 +98,9 @@ func (h *ServiceHandler) Logs(c *fiber.Ctx) error {
 	lines, _ := strconv.Atoi(c.Query("lines", "200"))
 	if lines <= 0 || lines > 1000 {
 		lines = 200
+	}
+	if c.Query("download") == "1" {
+		return serviceLogDownload(c, h.service, ref)
 	}
 	name, logs, err := h.service.LogsByRef(c.Context(), ref, lines)
 	if err != nil {

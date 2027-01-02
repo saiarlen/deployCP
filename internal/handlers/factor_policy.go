@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"deploycp/internal/feedback"
 	"github.com/gofiber/fiber/v2"
 	"strings"
 )
@@ -48,7 +49,7 @@ func (h *AuthHandler) RequireFactor(c *fiber.Ctx) error {
 		return c.Next()
 	}
 	if c.Method() != "GET" || strings.Contains(c.Get("Accept"), "application/json") {
-		return c.Status(403).JSON(fiber.Map{"error": "Set up two-factor authentication in your profile to continue."})
+		return c.Status(403).JSON(publicError(c, feedback.Failure("ENROLLMENT_REQUIRED", "Set up two-factor authentication in your profile to continue.", "")))
 	}
 	return c.Redirect("/profile#two-factor")
 }

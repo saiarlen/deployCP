@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/models"
 	"deploycp/internal/utils"
@@ -44,7 +45,7 @@ func (s *WebsiteService) ManagedRule(ctx context.Context, id, ruleID uint, op, v
 	err = s.repo.WebRule(id, ruleID, op, value, auth, cloud, func(v string) error {
 		change.Value = v
 		if _, err := hostops.Call(ctx, hostops.Request{Operation: op, Rule: change}, nil); err != nil {
-			return fmt.Errorf("rule rejected. Disable the Varnish policy first if enabled, then check the value and existing rules")
+			return feedback.Failure("SITE_RULE", "rule rejected.", "Disable the Varnish policy first if enabled, then check the value and existing rules")
 		}
 		return nil
 	})
@@ -65,7 +66,7 @@ func (s *WebsiteService) ManagedCache(ctx context.Context, site *models.Website,
 	change := managedCacheChange(ref, item)
 	err = s.repo.ManagedCache(item, func() error {
 		if _, err := hostops.Call(ctx, hostops.Request{Operation: "site-cache", Cache: change}, nil); err != nil {
-			return fmt.Errorf("Varnish change refused. Check the managed include, site security, lifetime and literal path exclusions")
+			return feedback.Failure("VARNISH_CONFIG", "Varnish change refused.", "Check the managed include, site security, lifetime and literal path exclusions")
 		}
 		return nil
 	})
@@ -105,7 +106,10 @@ func (s *WebsiteService) SetIPAccess(ctx context.Context, id uint, mode, raw, re
 	}
 	next, err := webpolicy.ParseIPAccess(mode, raw)
 	if err != nil {
-		return err
+		if mode != "allow" && mode != "block" {
+			return feedback.Field("mode", err.Error())
+		}
+		return feedback.Field("addresses", err.Error())
 	}
 	site, err := s.repo.Find(id)
 	if err != nil {
@@ -118,7 +122,7 @@ func (s *WebsiteService) SetIPAccess(ctx context.Context, id uint, mode, raw, re
 	change := &hostops.RuleChange{SiteRef: ref, Access: &next, Revision: revision}
 	err = s.repo.ReplaceIPAccess(id, revision, next, func() error {
 		if _, e := hostops.Call(ctx, hostops.Request{Operation: "web-ip-access", Rule: change}, nil); e != nil {
-			return fmt.Errorf("IP access change refused. Check Varnish and the managed site configuration")
+			return feedback.Failure("IP_ACCESS", "IP access change refused.", "Check Varnish and the managed site configuration")
 		}
 		return nil
 	})

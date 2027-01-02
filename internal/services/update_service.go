@@ -531,6 +531,12 @@ func isStaleQueuedUpdate(state updateJobState, now time.Time) bool {
 	return now.Sub(startedAt) > 2*time.Minute
 }
 
+// Always use the updater's configured file. The path in the status report
+// is display metadata and is never used to select a download.
+func (s *UpdateService) ExportLog(ctx context.Context, window utils.LogWindow, dst io.Writer) error {
+	return window.Files(ctx, dst, s.logFilePath(), -1)
+}
+
 func (s *UpdateService) readLogTail(maxBytes int64) string {
 	path := s.logFilePath()
 	file, err := os.Open(path)

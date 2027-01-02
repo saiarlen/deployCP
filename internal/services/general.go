@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"deploycp/internal/feedback"
 	"deploycp/internal/hostops"
 	"deploycp/internal/utils"
 	"gorm.io/gorm"
@@ -42,13 +43,13 @@ func (s *SettingsService) ManagedGeneral(ctx context.Context, domain, address, t
 		if op == "panel-domain" {
 			change := &hostops.PanelDomain{Previous: previous, Domain: *domain}
 			if _, err := hostops.Call(ctx, hostops.Request{Operation: op, Panel: change}, nil); err != nil {
-				return fmt.Errorf("panel hostname change refused. Check DNS, ingress socket, certificate and Nginx configuration")
+				return feedback.Failure("PANEL_HOSTNAME", "panel hostname change refused.", "Check DNS, ingress socket, certificate and Nginx configuration")
 			}
 			return nil
 		}
 		change := &hostops.FTPMasquerade{Previous: previous, Address: *address}
 		if _, err := hostops.Call(ctx, hostops.Request{Operation: "ftp-masquerade", Masquerade: change}, nil); err != nil {
-			return fmt.Errorf("FTP change refused. Check the IPv4 address, managed configuration and service status")
+			return feedback.Failure("FTP_CONFIG", "FTP change refused.", "Check the IPv4 address, managed configuration and service status")
 		}
 		return nil
 	})

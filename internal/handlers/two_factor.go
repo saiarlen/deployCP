@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"image/png"
 
+	"deploycp/internal/feedback"
+
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -17,23 +19,23 @@ func (h *AuthHandler) Factor(c *fiber.Ctx) error {
 	current, _ := c.Locals("verified_login").(string)
 	protectFactorPage(c)
 	data := fiber.Map{"AssetVersion": AssetVersion(), "Approval": false, "EnrollmentRequired": false, "CSRFToken": csrfTokenFromContext(c), "Accent": c.Locals("ui_accent"), "Theme": c.Locals("ui_theme"), "Codes": []string{}}
-	fail := func(message string) error {
-		h.base.Sessions.SetFlash(c, message)
+	fail := func(err error) error {
+		h.base.Sessions.Failure(c, err)
 		return c.Redirect("/profile#two-factor")
 	}
 	switch c.Params("action") {
 	case "start":
 		key, ticket, err := h.auth.BeginFactor(*uid, current, c.FormValue("password"))
 		if err != nil {
-			return fail(err.Error())
+			return fail(err)
 		}
 		img, err := key.Image(224, 224)
 		if err != nil {
-			return fail("Could not generate the authenticator QR code.")
+			return fail(feedback.Failure("FACTOR_QR", "Could not generate the authenticator QR code.", "Restart enrollment from your profile."))
 		}
 		var buf bytes.Buffer
 		if png.Encode(&buf, img) != nil {
-			return fail("Could not encode the authenticator QR code.")
+			return fail(feedback.Failure("FACTOR_QR", "Could not encode the authenticator QR code.", "Restart enrollment from your profile."))
 		}
 		data["QR"] = base64.StdEncoding.EncodeToString(buf.Bytes())
 		data["Ticket"] = ticket
@@ -41,12 +43,12 @@ func (h *AuthHandler) Factor(c *fiber.Ctx) error {
 	case "confirm":
 		codes, err := h.auth.ConfirmFactor(*uid, current, c.FormValue("ticket"), c.FormValue("code"), c.IP())
 		if err != nil {
-			return fail(err.Error())
+			return fail(err)
 		}
 		data["Codes"] = codes
 	case "disable":
 		if err := h.auth.DisableFactor(*uid, current, c.FormValue("password"), c.FormValue("code"), c.IP()); err != nil {
-			return fail(err.Error())
+			return fail(err)
 		}
 		h.base.Sessions.Success(c, "Two-factor authentication disabled. Other devices were signed out.")
 		return c.Redirect("/profile#two-factor")

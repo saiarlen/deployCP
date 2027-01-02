@@ -16,6 +16,7 @@ const cases = [
   ["general", "general", "Panel identity"],
   ["users", "users", "Add user"],
   ["events", "events", "Panel access logs"],
+  ["panel-log", "", "#ui-root [data-log-export]"],
   ["ports", "ports", "Runtime usage"],
   ["security", "security", "Database tools"],
   ["firewall", "firewall", "Sync SSH ports"],
@@ -53,7 +54,7 @@ async function check(browser, width) {
   page.on("pageerror", error => failures.push(error.message));
   let fileRequests = [], certificatePosts = 0;
   let relays=[], relayRevision=0, checkingPort=false, holdPortCheck;
-  let freshProject=false, sources=['apps/shop/compose.yaml','apps/shop/Dockerfile','tools/Dockerfile'];
+  let freshProject=false, freshPending='', sources=['apps/shop/compose.yaml','apps/shop/Dockerfile','tools/Dockerfile'];
   let rejectComposeName=true;
   const backupPosts = [], sqlPosts = [], edits = [];
   const quoted = 'draft "A" <b>v1.txt';
@@ -68,6 +69,9 @@ async function check(browser, width) {
     if (url.origin !== "http://deploycp.invalid") {
       failures.push("Unexpected remote origin " + url.origin);
       return route.abort();
+    }
+    if(url.searchParams.get('download')==='1' && (url.pathname.endsWith('/log-content') || url.pathname==='/panel-log' || url.searchParams.get('view')==='logs' || url.searchParams.get('tab')==='events')){
+      return route.fulfill({contentType:'application/gzip',headers:{'Content-Disposition':'attachment; filename="worker.log.gz"'},body:require('node:zlib').gzipSync('full fixture')});
     }
     if(url.pathname.endsWith('/forwarding')){
       assert.equal(req.method(),'GET');
@@ -122,14 +126,33 @@ async function check(browser, width) {
           if(relays.length)relays[0].Revision=String(++relayRevision);
           return route.fulfill({json:{ok:true}});
         }
+        if(form.get('action')==='deploy'){
+          assert.equal(form.get('revision'),'1827791095100');
+          return route.fulfill({json:{ok:true}});
+        }
         assert.equal(form.get('action'),'validate');
+        if(form.get('File')==='compose.yaml'&&form.get('Directory')===''){
+          assert.equal(form.get('revision'),'1827791095001');
+          assert.equal(form.get('MergeEnv'),'on');
+          assert.equal(form.get('Vars'),'');
+          if(validated)assert.equal(form.get('MergeFrom'),'1827791095100');
+          validated=true;
+          return route.fulfill({json:{ok:true,reviewed:'1827791095100'}});
+        }
         if(freshProject){
           assert.deepEqual(form.getAll('Directory'),['deep/project']);
           assert.equal(form.get('File'),'Dockerfile');
-          return route.fulfill({json:{ok:true}});
+          freshPending='1827791095101';
+          return route.fulfill({json:{ok:true,reviewed:freshPending}});
         }
+        if(form.get('MergeEnv')==='on'){
+          assert.equal(form.get('RemoveEnv'),'web.SECRET');
+          return route.fulfill({status:422,json:{error:'The project directory or image repository changed. Replace or explicitly clear saved variables before validating.'}});
+        }
+        assert.equal(form.get('ReplaceEnv'),'on');
+        assert.equal(form.get('RemoveEnv'),null);
         assert.equal(form.get('Vars'),'DB_PASSWORD=ui-test');
-        assert.equal(form.get('Env'),'worker.LOG=warn');
+        assert.equal(form.get('Env'),'worker.LOG=warn\nweb.EXTRA=fixture-value');
         assert.equal(form.get('Directory'),'apps/shop');
         assert.equal(form.get('File'),'');
         assert.equal(form.get('Port'),'0');
@@ -139,23 +162,24 @@ async function check(browser, width) {
           return route.fulfill({status:422,json:{error:'Remove the top-level name: field from the Compose file and validate again. DeployCP assigns the project name.'}});
         }
         validated=true;
-        return route.fulfill({json:{ok:true}});
+        return route.fulfill({json:{ok:true,reviewed:'1827791095100'}});
       }
       if(url.searchParams.get('view')==='relays')return route.fulfill({json:relays});
+      if(url.searchParams.get('view')==='changes')return route.fulfill({json:{Changed:true}});
       if(url.searchParams.get('view')==='sources')return route.fulfill({json:{Sources:sources}});
-      if(freshProject)return route.fulfill({json:{Status:'Awaiting deployment'}});
-      if(url.searchParams.get('view')==='history')return route.fulfill({json:[{At:new Date(),CPU:4,Memory:120,Available:true}]});
-      if(url.searchParams.get('view')==='logs')return route.fulfill({json:{Logs:'<em>literal</em>'}});
+      if(freshProject)return route.fulfill({json:{Status:'Awaiting deployment',Pending:freshPending,Review:{Base:''},Options:{File:'Dockerfile',Directory:'deep/project'}}});
+      if(url.searchParams.get('view')==='history')return route.fulfill({json:[{At:new Date(Date.now()-7200000),CPU:4,Memory:120,Available:true}]});
+      if(url.searchParams.get('view')==='logs')return route.fulfill({json:{Logs:'<em>literal</em>\n[web] ERROR fixture timeout\n[worker] INFO healthy'}});
       if(interrupted)return route.fulfill({json:{Status:'Interrupted',Restoring:'1827791095100',RestoreSafety:'1827791095200',Backups:['1827791095200','1827791095100','1827791094900'],History:['1827791095001']}});
-      return route.fulfill({json:{Pending:validated?'1827791095100':'',PendingKeys:['worker.LOG','DB_PASSWORD'],Services:['web','worker'],Source:'apps/shop/compose.yaml · web',Active:'1827791095001',Status:'Healthy',Primary:'web',Port:32100,Target:8080,Options:{Port:8080,File:'compose.yaml',Primary:'web'},History:['1827791095001','1827791094001'],Rows:['web','worker'].map(Name=>({Name,TCPPorts:Name==='worker'?[5432]:[8080],Engine:Name==='worker'?'postgres':'',State:'running',Health:'healthy',Restarts:0,Required:true,Image:'studio:stable',CPU:'4%',Memory:'120 MiB / 512 MiB',Network:'1 MB / 2 MB',IO:'8 MB / 4 MB',Pids:8}))}});
+      return route.fulfill({json:{Pending:validated?'1827791095100':'',Review:{Base:'1827791095001',Overrides:['web.SECRET'],Changes:['Modified  api/settings.py'],Count:1},EnvKeys:['web.SECRET'],PendingKeys:['worker.LOG','DB_PASSWORD'],Services:['web','worker'],Source:'apps/shop/compose.yaml · web',Active:'1827791095001',Status:'Healthy',Primary:'web',Port:32100,Target:8080,Options:{Port:8080,File:'compose.yaml',Primary:'web'},History:['1827791095001','1827791094001'],Rows:['web','worker'].map(Name=>({Name,TCPPorts:Name==='worker'?[5432]:[8080],Engine:Name==='worker'?'postgres':'',State:'running',Health:'healthy',Restarts:0,Required:true,Image:'studio:stable',CPU:'4%',Memory:'120 MiB / 512 MiB',Network:'1 MB / 2 MB',IO:'8 MB / 4 MB',Pids:8}))}});
     }
     if (url.pathname==='/settings/jobs' && current==='services' && installs===3) {
       settingsReady=true;
-      return route.fulfill({json:[{id:81,state:'complete'}]});
+      return route.fulfill({json:[{id:81,kind:'docker.install',state:'complete'}]});
     }
     if (url.pathname==='/settings/jobs' && current==='create') {
       engineReady=installs===2;
-      return route.fulfill({json:[{id:81,state:engineReady?'complete':'failed',detail:'Check package sources.'}]});
+      return route.fulfill({json:[{id:81,kind:'docker.install',state:engineReady?'complete':'failed',detail:'Check package sources.'}]});
     }
     if (url.pathname==='/settings/docker') {
       if(req.method()==='POST'){
@@ -265,6 +289,8 @@ async function check(browser, width) {
       if (++attempts === 1) {
         return route.fulfill({status:409, json:{error:"Another operation is running. Wait for it to finish, then deploy again."}});
       }
+      if(attempts===2)return route.fulfill({status:403,json:{notice:{kind:'error',code:'SESSION_EXPIRED',title:'Your security token expired.',hint:'Reload this page.',reference:'abc-123'}}});
+      if(attempts===3)return route.fulfill({status:400,json:{notice:{kind:'error',title:'Username already exists.',fields:{site_username:'Choose another site username.'}}}});
       return route.fulfill({json:{redirect:"/platforms/fixture"}});
     }
     if (url.pathname.startsWith("/settings/runtime-versions/")) {
@@ -335,6 +361,18 @@ async function check(browser, width) {
     const heading = view==='docker'?page.locator('[data-docker=site] h3').first():label.startsWith("#") ? page.locator(label) : page.getByText(label, {exact: true}).filter({visible:true}).first();
     await heading.waitFor({state: "visible", timeout: 5000});
     await heading.evaluate(el => el.scrollIntoView({block:"center"}));
+    if(view==='events'||view==='panel-log'){
+      const form=page.locator('form[data-log-export]');
+      await form.scrollIntoViewIfNeeded();
+      assert.equal(await form.locator('select[name=period]').inputValue(),'today');
+      const [exportReq, activity]=await Promise.all([page.waitForRequest(r=>r.url().includes('download=1'),{timeout:4000}),
+        page.waitForEvent('download',{timeout:4000}),form.locator('[type=submit]').click()]);
+      assert.equal(activity.suggestedFilename(),'worker.log.gz');
+      const target=new URL(exportReq.url());
+      assert.equal(target.searchParams.get('period'),'today');
+      if(view==='events')assert.equal(target.searchParams.get('tab'),'events');
+      await form.screenshot({path:path.join(fixtures,view+'-download'+width+'.png')});
+    }
     if(view==='postgresdb'||view==='redisdb'){
       const f=page.locator('#dc-database');
       await f.locator('[name=user]').fill('app');
@@ -384,6 +422,23 @@ async function check(browser, width) {
       await page.locator('#pg-check:enabled').waitFor({timeout:3000});
       await page.locator('.pm-general a[href="#docker"]').click();
       await page.locator('[data-rows] strong').first().waitFor({timeout:4000});
+      await page.getByText(/Newer files detected/).waitFor({timeout:4000});
+      await page.locator('[data-docker=site]').screenshot({path:path.join(fixtures,'docker-overview'+width+'.png')});
+      const limits=page.locator('[data-plan]');
+      await limits.locator('[name=LogFiles]').evaluate(el=>el.value=0);
+      assert.equal(await limits.evaluate(el=>el.checkValidity()),false);
+      await limits.locator('[name=LogFiles]').evaluate(el=>el.value=3);
+      await limits.locator('[name=CPU]').evaluate(el=>el.value=0.25);
+      assert(await limits.evaluate(el=>el.checkValidity()));
+      await page.getByRole('button',{name:'Deploy latest changes'}).click();
+      await page.locator('[data-diff]').getByText(/settings.py/).waitFor({timeout:4000});
+      await page.locator('[data-docker=site]').screenshot({path:path.join(fixtures,'review'+width+'.png')});
+      await page.locator('[data-recheck]').click();
+      await page.locator('[data-action=deploy]:enabled').waitFor({timeout:4000});
+      await page.getByRole('button',{name:'Confirm deployment'}).click();
+      await page.getByText(/Deployment complete/).waitFor({timeout:4000});
+      validated=false;
+      await pane('Containers');
       const web=page.locator('[data-rows] .dk-service-toggle').first();
       await web.click();
       const refreshed=page.waitForResponse(r=>r.url().includes('/docker?view=status'));
@@ -402,10 +457,53 @@ async function check(browser, width) {
       await page.locator('[data-output]').getByText('<em>literal</em>').waitFor({timeout:4000});
       assert.equal(await page.locator('[data-log]').inputValue(),'web');
       assert.equal(new URL(page.url()).searchParams.get('service'),'web');
+      await pick(page.locator('[data-range]'),'today');
+      await page.waitForFunction(()=>document.querySelector('[data-archive]').href.includes('period=today'));
+      await pick(page.locator('[data-log]'),'');
+      await page.waitForFunction(()=>document.querySelector('[data-archive]').href.includes('deployment=1'));
+      assert((await page.getAttribute('[data-archive]','href')).includes('period=today'));
+      const [deploymentLog]=await Promise.all([page.waitForEvent('download',{timeout:4000}),page.click('[data-archive]')]);
+      assert.equal(deploymentLog.suggestedFilename(),'worker.log.gz');
+      await pick(page.locator('[data-log]'),'*');
+      await page.waitForFunction(()=>document.querySelector('[data-archive]').href.includes('all=1'));
+      const logRefresh=page.waitForRequest(r=>new URL(r.url()).searchParams.get('view')==='logs',{timeout:3000});
+      await page.locator('[data-docker=site] [data-refresh]').click();
+      assert.equal(new URL((await logRefresh).url()).searchParams.get('period'),'today');
+      assert(await page.locator('[data-archive]').isVisible());
+      await pick(page.locator('[data-level]'),'error');
+      assert.equal(await page.locator('[data-output]').textContent(),'[web] ERROR fixture timeout');
+      await pick(page.locator('[data-level]'),'');
+      await page.locator('[data-logbox]').screenshot({path:path.join(fixtures,'logbox'+width+'.png')});
+      await page.route('**/docker?*download=1*',r=>r.fulfill({status:422,json:{error:'No log entries found for this period.'}}),{times:1});
+      await page.click('[data-archive]');
+      await page.locator('[data-export-status]').getByText(/No log entries found/).waitFor({timeout:4000});
+      await page.locator('[data-docker=site] [data-refresh]').click();
+      await page.waitForFunction(()=>document.querySelector('[data-log-note]').textContent.includes('UTC'));
+      assert.match(await page.locator('[data-export-status]').textContent(),/No log entries found/);
+      await pick(page.locator('[data-range]'),'custom');
+      await page.getByText(/Choose a start and end date/).waitFor();
+      assert.equal(await page.locator('[data-export-status]').textContent(),'');
+      assert(await page.locator('[data-archive]').isHidden());
+      await page.route('**/docker?view=logs*period=7d*',r=>r.fulfill({status:504,json:{error:'Preview timeout'}}),{times:1});
+      await pick(page.locator('[data-range]'),'7d');
+      await page.getByText(/Preview timed out/).waitFor({timeout:4000});
+      assert(await page.locator('[data-archive]').isVisible());
+      assert.match(await page.getAttribute('[data-archive]','href'),/period=7d/);
+      await page.route('**/docker?view=logs*period=24h*',r=>r.fulfill({status:408,json:{notice:{kind:'error',title:'Timeout',code:'TIMEOUT'}}}),{times:1});
+      await pick(page.locator('[data-range]'),'24h');
+      await page.waitForFunction(()=>document.querySelector('[data-archive]').href.includes('period=24h'));
+      assert(await page.locator('[data-archive]').isVisible());
+      await pick(page.locator('[data-log]'),'web');
       await pane('Containers');
       await page.locator('[data-history]').locator('..').locator('summary').click();
       await page.locator('[data-history] canvas').first().waitFor({timeout:5000});
       assert.equal(await page.locator('[data-history] canvas').count(),2);
+      const chart=page.locator('[data-history]');
+      await chart.getByRole('button',{name:'1h',exact:true}).click();
+      await chart.getByText('No measurements in this period.',{exact:true}).waitFor({timeout:3000});
+      assert.equal(await chart.locator('canvas').count(),0);
+      await chart.getByRole('button',{name:'6h',exact:true}).click();
+      await chart.getByText(/120.0 MiB/).waitFor({timeout:3000});
       await pane('Networking');
       await page.reload();
       await page.locator('.manage-panel-active [data-section="docker-networking"]').waitFor();
@@ -501,18 +599,40 @@ async function check(browser, width) {
       await page.locator('[data-config]').screenshot({path:path.join(fixtures,'folders'+width+'.png'),animations:'disabled'});
       assert.match(await page.getByText('Manage database').getAttribute('href'),/\/docker\/postgres\/worker\/1827791095001$/);
       await page.locator('[data-plan] summary').first().click();
+      await page.locator('[data-vars]').getByText('Remove',{exact:true}).first().click();
+      await page.getByRole('button',{name:'Add variable',exact:true}).click();
+      const row=page.locator('[data-vars] .dc-variable').last();
+      await row.getByLabel('Variable name').fill('web.EXTRA');
+      await row.getByLabel('Variable value').fill('fixture-value');
       await page.locator('[data-plan] [name=Vars]').fill('DB_PASSWORD=ui-test');
       await page.locator('[data-plan] [name=Env]').fill('worker.LOG=warn');
-      await page.getByText('Validate snapshot',{exact:true}).click();
+      const canLeave=()=>page.evaluate(()=>dispatchEvent(new Event('beforeunload',{cancelable:true})));
+      assert(!await canLeave(),'Unreviewed Docker changes should warn on leave');
+      await page.locator('[data-plan] button[type=submit]').click();
       const validation=page.locator('[data-validation][data-error]');
+      await validation.getByText(/explicitly clear saved variables/).waitFor({timeout:4000});
+      await page.locator('[data-vars]').getByText('Undo',{exact:true}).click();
+      await page.getByText('Replace both lists',{exact:true}).click();
+      await page.getByText(/Both saved lists will be replaced/).waitFor({timeout:3000});
+      assert.equal(await page.locator('[data-vars] [placeholder="Excluded"]').count(),1);
+      assert(await page.locator('[data-vars] .dc-variable').first().getByRole('button').isHidden());
+      await page.locator('[data-plan] button[type=submit]').click();
       await validation.getByText(/Remove the top-level name:/).waitFor({timeout:4000});
       assert.equal(await page.locator('[data-plan] [name=Vars]').inputValue(),'DB_PASSWORD=ui-test');
+      assert(!await canLeave(),'Failed validation should keep draft protection');
       await page.locator('[data-config]').screenshot({path:path.join(fixtures,'validation'+width+'.png'),animations:'disabled'});
-      await page.getByText('Validate snapshot',{exact:true}).click();
-      await page.getByText(/Snapshot validated. Review the services/).waitFor({timeout:4000});
+      await page.route('**/websites/*/docker',r=>r.fulfill({json:{ok:true}}),{times:1});
+      await page.locator('[data-plan] button[type=submit]').click();
+      await validation.getByText(/Could not confirm the review/).waitFor({timeout:4000});
+      assert.equal(await row.getByLabel('Variable value').inputValue(),'fixture-value');
+      assert(!await canLeave());
+      assert(await page.locator('[data-review]').isHidden());
+      await page.locator('[data-plan] button[type=submit]').click();
+      await page.getByText(/Files checked. Review the services/).waitFor({timeout:4000});
       assert.equal(await page.locator('[data-validation]').textContent(),'');
       assert.equal(await page.locator('[data-plan] [name=Vars]').inputValue(),'');
       assert.equal(await page.locator('[data-plan] [name=Env]').inputValue(),'');
+      assert(await canLeave(),'A reviewed Docker draft should not block navigation');
       const deploy=page.locator('[data-action=deploy]');
       await deploy.waitFor({state:'visible',timeout:4000});
       assert.match(await page.locator('[data-review]').innerText(),/worker.LOG, DB_PASSWORD/);
@@ -575,8 +695,10 @@ async function check(browser, width) {
       await manual.fill('deep/project');
       await pick(source,'Dockerfile');
       assert(await composeHelp.isHidden());
-      await page.getByText('Validate snapshot',{exact:true}).click();
-      await page.getByText(/Snapshot validated. Review the services/).waitFor({timeout:4000});
+      await page.locator('[data-plan] button[type=submit]').click();
+      await page.getByText(/Files checked. Review the services/).waitFor({timeout:4000});
+      await page.locator('[data-review]:visible').waitFor();
+      assert.equal(await deploy.getAttribute('data-revision'),freshPending);
       sources.push(...Array.from({length:10},(_,i)=>'project-'+i+'/Dockerfile'));
       await page.locator('[data-config] > summary').click();
       const search=triggerFor(folder);
@@ -602,7 +724,7 @@ async function check(browser, width) {
       // Do not offer stale controls during a job or after an unsuccessful status read.
       const statusRoute='**/docker?view=status';
       let staged=true;
-      await page.route(statusRoute,r=>r.fulfill(staged?{json:{Stage:'Deploying'}}:{status:503,json:{error:'Temporary outage'}}));
+      await page.route(statusRoute,r=>r.fulfill(staged?{json:{Stage:'Deploying'}}:{status:503,json:{error:'Temporary outage',notice:{kind:'error',code:'UNAVAILABLE',title:'Temporary outage'}}}));
       await pane('Recovery');
       await page.locator('[data-refresh]').click();
       await page.locator('[data-release]').getByText('Deploying').waitFor();
@@ -790,6 +912,12 @@ async function check(browser, width) {
       assert.equal(await page.innerText('.fm-file-name span'),'draft.txt');
       assert.equal(await page.locator('.notice-message').filter({hasText:'Item deleted'}).count(),0);
 
+      // Persistent notices stay until the user dismisses them.
+      const dismissNotices=async()=>{
+        const close=page.locator('#dc-feedback [aria-label="Dismiss notification"]');
+        while(await close.count())await close.first().click({timeout:2000});
+      };
+      await dismissNotices();
       // Deliberately return the earlier folder after the new one.
       testFolders = true;
       await page.click('#fm-btn-refresh');
@@ -852,6 +980,7 @@ async function check(browser, width) {
       await page.locator('.notice-message').filter({hasText:'Could not verify'}).waitFor({timeout:3000});
       assert(await page.locator('#fm-perm-mode').isVisible());
       await page.click('#fm-modal-cancel');
+      await dismissNotices();
       await parent.click();
       await row('fast').waitFor();
       assert(await parent.isDisabled());
@@ -1020,6 +1149,7 @@ async function check(browser, width) {
       await app.press('Meta+v');
       await page.locator('.notice-message').filter({hasText:'different destination'}).first().waitFor();
       assert.deepEqual(pasted,['src','0',['2','10']]);
+      await dismissNotices();
       await first.press('Enter');
       await row('pages').waitFor();
       await idle();
@@ -1121,6 +1251,7 @@ async function check(browser, width) {
       await status.filter({hasText:'Saved'}).waitFor();
       await page.click('#fm-editor-close');
       assert.equal(await editorValue(),'second draft');
+      await dismissNotices();
       await page.click('#fm-wrap');
       assert.equal(await page.getAttribute('#fm-wrap','aria-pressed'),'false');
       await page.click('#fm-find');
@@ -1150,6 +1281,7 @@ async function check(browser, width) {
       await row('app2.js').getByRole('checkbox').check();
       await page.click('[data-bulk=cut]');
       assert(await page.locator('#fm-clipboard').isVisible());
+      await dismissNotices();
       entries[2]={...entries[2],name:'renamed.js',hash:'new'};
       await page.click('#fm-btn-refresh');
       await row('renamed.js').waitFor();
@@ -1176,6 +1308,7 @@ async function check(browser, width) {
       const limit=page.locator('[name=client_max_body_size]');
       await pick(page.locator('.pm-nginx [data-preset] select'),'50M');
       assert.equal(await limit.inputValue(),'50M');
+      assert(!await page.evaluate(()=>dispatchEvent(new Event('beforeunload',{cancelable:true}))),'Unsaved Nginx limit should warn on leave');
       await limit.fill('0M');
       assert(!await limit.evaluate(el=>el.checkValidity()));
       await limit.fill('25M');
@@ -1235,9 +1368,10 @@ async function check(browser, width) {
         const input=new URLSearchParams(route.request().postData());
         const action=input.get('vhost_action');
         calls.push(action);
-        if(calls.length===1)return route.fulfill({status:503,json:{error:'Host service unavailable.'}});
+        if(calls.length===1)return route.fulfill({status:503,json:{error:'Host service unavailable.',notice:{kind:'error',title:'Host service unavailable.'}}});
         if(action==='view')return route.fulfill({json:{Version:'1'.repeat(64),Config:config,Text:rules,History:history}});
         assert.equal(input.get('revision'),'1'.repeat(64));
+        if(action==='save'&&calls.filter(a=>a==='save').length===1)return route.fulfill({json:{}});
         if(action==='test')return route.fulfill({json:{Config:config.replace('5M;','5M;\n  gzip on;')}});
         return route.fulfill({status:422,json:{error:'Configuration changed. Refresh before retrying.'}});
       });
@@ -1266,6 +1400,13 @@ async function check(browser, width) {
       assert(await save.isEnabled());
       await save.click();
       await acceptAction();
+      await ng.getByText(/Could not confirm the reload/).waitFor();
+      assert.equal(await activeDraft(),history[0].Text);
+      assert(await save.isDisabled());
+      await ng.getByText('Test config').click();
+      await ng.getByText(/Test passed/).waitFor();
+      await save.click();
+      await acceptAction();
       await ng.getByText(/Configuration changed/).waitFor();
       assert.equal(await activeDraft(),history[0].Text);
       await ng.getByText('Discard draft').click();
@@ -1281,7 +1422,7 @@ async function check(browser, width) {
       await acceptAction();
       assert.equal(await activeDraft(),rules);
       assert(await save.isDisabled());
-      assert.deepEqual(calls,['view','view','test','save','test']);
+      assert.deepEqual(calls,['view','view','test','save','test','save','test']);
       assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
       await page.unroute('**/manage/vhost');
     }
@@ -1531,11 +1672,34 @@ async function check(browser, width) {
       await page.click('#log-update');
       await page.locator('#log-file option[value="logs/worker.log"]').waitFor({state:'attached',timeout:3000});
       assert.equal(await page.inputValue('#log-file'),'runtime-info.json');
+      assert(await page.locator('#log-controls [data-log-export]').isHidden());
       assert.equal(await page.inputValue('#log-lines'),'100');
       const logs=page.getByRole('combobox',{name:'Search log files'});
       await logs.click();
       await logs.fill('worker');
       await page.getByRole('option',{name:/worker.log/}).click({timeout:4000});
+      const archive=page.locator('#log-controls [data-log-export]');
+      await archive.waitFor({timeout:4000});
+      const period=archive.locator('select[name=period]');
+      assert.equal(await period.inputValue(),'today');
+      await pick(period,'custom');
+      await archive.locator('[name=from]').fill('2026-12-30');
+      await archive.locator('[name=to]').fill('2026-12-30');
+      await archive.screenshot({path:path.join(fixtures,'log-export'+width+'.png')});
+      const [req, gz]=await Promise.all([page.waitForRequest(r=>r.url().includes('download=1'),{timeout:4000}),
+        page.waitForEvent('download',{timeout:4000}),archive.locator('button[type=submit]').click()]);
+      assert.equal(gz.suggestedFilename(),'worker.log.gz');
+      assert.deepEqual(Object.fromEntries(new URL(req.url()).searchParams),{download:'1',file:'logs/worker.log',period:'custom',from:'2026-12-30',to:'2026-12-30'});
+      await pick(period,'all');
+      await page.route('**/log-content?*download=1*',r=>r.fulfill({contentType:'application/gzip',body:''}),{times:1});
+      await archive.locator('button[type=submit]').click();
+      await archive.getByText(/download was empty/).waitFor({timeout:4000});
+      assert(await archive.locator('[name=from]').isDisabled());
+      await page.route('**/log-content?*download=1*',r=>r.fulfill({status:422,json:{error:'No log entries found for this period.'}}),{times:1});
+      await archive.locator('button[type=submit]').click();
+      await archive.getByText(/No log entries found/).waitFor({timeout:4000});
+      await pick(period,'today');
+      assert.equal(await archive.getByText(/No log entries found/).count(),0);
       await page.click('#log-expand');
       assert.equal(await page.getAttribute('#log-expand','aria-pressed'),'true');
       await logs.click();
@@ -1698,6 +1862,8 @@ async function check(browser, width) {
       await page.getByText(/Check your sign-in and permissions/).waitFor({timeout:3000});
       assert.equal(await page.locator('.log-line').count(),0);
       assert(await page.isDisabled('#log-download'));
+      assert(await archive.isHidden());
+      assert.equal(await archive.locator('[name=file]').inputValue(),'');
       logFailure = 0;
       sample = undefined;
     }
@@ -1904,8 +2070,14 @@ async function check(browser, width) {
     }
     if (view === "create") {
       await page.click(".pw-submit-btn");
+      await page.locator('#sa-submit-error').getByText(/security token expired.*Reload.*abc-123/).waitFor({timeout:3000});
+      await page.click(".pw-submit-btn");
+      await page.locator('#sa-site-username-error').getByText(/Choose another/).waitFor({timeout:3000});
+      assert.equal(await page.getAttribute('#sa-site-username','aria-invalid'),'true');
+      assert.equal(await page.inputValue("#sa-pass"), "Fixture-only&+126");
+      await page.click(".pw-submit-btn");
       await page.waitForURL("**/platforms/fixture", {timeout: 5000});
-      assert.equal(attempts, 2);
+      assert.equal(attempts, 4);
     }
     if (view === "profile") {
       await page.getByRole('tab',{name:'Sessions'}).click();

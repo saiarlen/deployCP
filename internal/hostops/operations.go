@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"deploycp/internal/panelidentity"
+	"deploycp/internal/utils"
 	"encoding/json"
 	"errors"
 	"io"
@@ -28,35 +29,36 @@ const (
 )
 
 type Request struct {
-	Timezone   string         `json:",omitempty"`
-	Relay      *RelayRequest  `json:",omitempty"`
-	Docker     *DockerRequest `json:",omitempty"`
-	Data       *DataTarget    `json:",omitempty"`
-	LogName    string         `json:",omitempty"`
-	Log        *SiteRef       `json:",omitempty"`
-	Access     *PanelAccess   `json:",omitempty"`
-	Panel      *PanelDomain   `json:",omitempty"`
-	Cache      *CacheChange   `json:",omitempty"`
-	Masquerade *FTPMasquerade `json:",omitempty"`
-	Rule       *RuleChange    `json:",omitempty"`
-	SSH        *SSHAccount    `json:",omitempty"`
-	Alias      *Alias         `json:",omitempty"`
-	Update     *Release       `json:",omitempty"`
-	Retire     *Retire        `json:",omitempty"`
-	Edit       *SiteEdit      `json:",omitempty"`
-	Package    *Package       `json:",omitempty"`
-	Restore    *Restore       `json:",omitempty"`
-	FTP        *FTP           `json:",omitempty"`
-	Repair     *SiteRef       `json:",omitempty"`
-	Git        *Git           `json:",omitempty"`
-	TLS        *Certificate   `json:",omitempty"`
-	Runtime    *Runtime       `json:",omitempty"`
-	Site       *Provision     `json:",omitempty"`
-	Archive    *SiteArchive   `json:",omitempty"`
-	Account    *SitePassword  `json:",omitempty"`
-	Redis      *Redis         `json:",omitempty"`
-	Firewall   *FirewallRule  `json:",omitempty"`
-	DB         *Database      `json:",omitempty"`
+	LogExport  *utils.LogWindow `json:",omitempty"`
+	Timezone   string           `json:",omitempty"`
+	Relay      *RelayRequest    `json:",omitempty"`
+	Docker     *DockerRequest   `json:",omitempty"`
+	Data       *DataTarget      `json:",omitempty"`
+	LogName    string           `json:",omitempty"`
+	Log        *SiteRef         `json:",omitempty"`
+	Access     *PanelAccess     `json:",omitempty"`
+	Panel      *PanelDomain     `json:",omitempty"`
+	Cache      *CacheChange     `json:",omitempty"`
+	Masquerade *FTPMasquerade   `json:",omitempty"`
+	Rule       *RuleChange      `json:",omitempty"`
+	SSH        *SSHAccount      `json:",omitempty"`
+	Alias      *Alias           `json:",omitempty"`
+	Update     *Release         `json:",omitempty"`
+	Retire     *Retire          `json:",omitempty"`
+	Edit       *SiteEdit        `json:",omitempty"`
+	Package    *Package         `json:",omitempty"`
+	Restore    *Restore         `json:",omitempty"`
+	FTP        *FTP             `json:",omitempty"`
+	Repair     *SiteRef         `json:",omitempty"`
+	Git        *Git             `json:",omitempty"`
+	TLS        *Certificate     `json:",omitempty"`
+	Runtime    *Runtime         `json:",omitempty"`
+	Site       *Provision       `json:",omitempty"`
+	Archive    *SiteArchive     `json:",omitempty"`
+	Account    *SitePassword    `json:",omitempty"`
+	Redis      *Redis           `json:",omitempty"`
+	Firewall   *FirewallRule    `json:",omitempty"`
+	DB         *Database        `json:",omitempty"`
 	Operation  string
 	Unit       string
 	Lines      int
@@ -108,6 +110,20 @@ func singleComponent(target string) bool {
 	return false
 }
 func (r Request) validate() error {
+	if r.LogExport != nil {
+		if !r.LogExport.Valid() || r.Lines != 0 {
+			return denied
+		}
+		switch r.Operation {
+		case "logs", "site-access", "site-error", "site-journal", "site-journal-errors", "site-journal-other", "site-custom-log":
+		default:
+			return denied
+		}
+		// Apply the exact same unit, site and filename checks as the preview.
+		r.LogExport = nil
+		r.Lines = 1
+		return r.validate()
+	}
 	if r.Timezone != "" || r.Operation == "timezone" {
 		if r != (Request{Operation: "timezone", Timezone: r.Timezone}) || !validTimezone(r.Timezone) {
 			return denied
@@ -395,7 +411,7 @@ type response struct {
 }
 
 func (r Request) needsDescriptor() bool {
-	return r.Package != nil || r.Operation == "expand" || r.Operation == "site-archive" || r.Operation == "site-files" || r.Operation == "site-restore" || r.Operation == "site-import" || r.Docker != nil && r.Docker.Job.DatabasePipe()
+	return r.LogExport != nil || r.Package != nil || r.Operation == "expand" || r.Operation == "site-archive" || r.Operation == "site-files" || r.Operation == "site-restore" || r.Operation == "site-import" || r.Docker != nil && r.Docker.Job.TransferPipe()
 }
 
 func execute(r Request, lock *os.File) response {
@@ -418,6 +434,9 @@ func execute(r Request, lock *os.File) response {
 	if lock != nil {
 		timeout = time.Hour
 	}
+	if r.LogExport != nil || r.Docker != nil && r.Docker.Job.Download {
+		timeout = 95 * time.Second
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if r.Operation == "timezone" {
@@ -428,6 +447,15 @@ func execute(r Request, lock *os.File) response {
 	}
 	if r.Docker != nil {
 		return r.Docker.apply(ctx, lock)
+	}
+	if r.LogExport != nil {
+		info, err := lock.Stat()
+		if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+			return response{Failed: true}
+		}
+		if r.Log != nil {
+			return r.exportSiteLog(ctx, lock)
+		}
 	}
 	if r.Log != nil {
 		return r.siteLog(ctx)
@@ -445,6 +473,9 @@ func execute(r Request, lock *os.File) response {
 	}
 	if appUnit.MatchString(r.Unit) && !managedApp(ctx, r.Unit) {
 		return response{Failed: true}
+	}
+	if r.LogExport != nil {
+		return response{Failed: ExportJournal(ctx, lock, *r.LogExport, "-u", r.Unit+".service") != nil}
 	}
 	if r.Cron != nil {
 		return response{Failed: withRegistry(func() error { return applyCron(r.Operation, *r.Cron) }) != nil}

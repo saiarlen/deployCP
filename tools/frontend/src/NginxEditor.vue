@@ -13,7 +13,7 @@ const sections=['Basic','Advanced','History']
 const tab=ref('Basic'),busy=ref(''),error=ref(''),tested=ref(''),draft=ref(''),expanded=ref(false)
 const host=ref<HTMLElement>(),plain=ref(true)
 type Revision={Text:string,Actor:number,At:string}
-type State={RoutesPaused:boolean,Text:string,Config:string,Version:string,History:Revision[]|null}
+type State={ok?:boolean,RoutesPaused:boolean,Text:string,Config:string,Version:string,History:Revision[]|null}
 const state=ref<State>()
 const dirty=computed(()=>state.value && draft.value!==state.value.Text)
 const examples=computed(()=>[
@@ -94,13 +94,20 @@ async function run(action:'view'|'test'|'save'){
   const body=new URLSearchParams({vhost_action:action})
   if(state.value){body.set('draft',submitted);body.set('revision',state.value.Version)}
   const response=await request<State>('/websites/'+props.data.id+'/manage/vhost',{method:'POST',body})
+  if(action!=='save'&&(typeof response.Config!=='string'||!response.Config.trim()))throw Error('Could not verify the Nginx preview. Test the configuration again.')
   if(action==='view'){
-   if(!response.Version)throw Error('Configuration unavailable.')
+   if(typeof response.Text!=='string'||!response.Version||response.History!=null&&!Array.isArray(response.History))throw Error('Configuration unavailable.')
    state.value=response;replace(response.Text)
   }else if(action==='test'){
    if(draft.value===submitted)tested.value=response.Config
   }else{
-   window.removeEventListener('beforeunload',leave)
+   if(response.ok!==true)throw Error('Could not confirm the reload. Check the active configuration before retrying.')
+   // Another draft can cancel this reload. Keep the leave guard for later edits.
+   if(state.value){
+     state.value.Text=submitted
+     state.value.Config=tested.value
+   }
+   tested.value=''
    location.reload()
   }
  }catch(e){tested.value='';error.value=(e as Error).message}

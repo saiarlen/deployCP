@@ -57,7 +57,19 @@ document.addEventListener('DOMContentLoaded', () => {
       return Object.hasOwn(extLangs,ext)?extLangs[ext]:'plaintext';
     }
 
-    function fmToast(ok, msg) {
+    function fmToast(ok, msg, notice) {
+      if(!ok && byID('modal').getClientRects().length){
+        let issue=one('#fm-modal-form .notice-message');
+        if(!issue){
+          issue=document.createElement('p');
+          issue.setAttribute('role','alert');
+          issue.className='notice-message pw-error';
+          one('#fm-modal-body').append(issue);
+        }
+        issue.textContent=notice?[notice.title,notice.hint,notice.reference&&'Reference '+notice.reference].filter(Boolean).join(' '):msg;
+        return;
+      }
+      if(notice)return window.panel.tell(notice);
       copyNotify(ok, msg);
     }
 
@@ -118,7 +130,7 @@ document.addEventListener('DOMContentLoaded', () => {
           error = 'Could not verify the operation. Refresh the folder.';
         }
         if (error) {
-          if (!(options && options.silentError)) fmToast(false, error);
+          if (!options?.silentError) fmToast(false,error,data?.notice);
           if (onErr) onErr(error, data);
           return;
         }
@@ -126,7 +138,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }).catch(function(xhr) {
         if (mutation) writing = false;
         const msg = xhr.notice ? xhr.message : 'File manager request failed. Refresh the folder to check its state.';
-        if (!(options && options.silentError)) fmToast(false, msg);
+        if (!options?.silentError) fmToast(false,msg,xhr.notice);
         if (onErr) onErr(msg, xhr);
       }).finally(function() {
         if (!--inflight) fm.removeAttribute('aria-busy');
@@ -598,7 +610,8 @@ document.addEventListener('DOMContentLoaded', () => {
         fmUploadBusy = false;
         fmSetButtonLoading(one('#fm-upload-start'), false);
         var skipped = fmUploadQueue.filter(function(item) { return item.status === 'Skipped'; }).length;
-        fmToast(true, skipped ? (fmUploadQueue.length - skipped) + ' uploaded, ' + skipped + ' skipped' : 'Upload completed');
+        if(skipped) window.panel.tell({kind:'warning',title:(fmUploadQueue.length-skipped)+' uploaded, '+skipped+' skipped'});
+        else fmToast(true,'Upload completed');
         fmUpdateStatusbar();
         fmHideUploadModal();
         return;
@@ -631,8 +644,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', fmUrl);
       xhr.responseType = 'json';
+      xhr.setRequestHeader('Accept','application/json');
       xhr.timeout = 900000;
-      xhr.onerror = xhr.ontimeout = xhr.onabort = () => fmUploadFailed(item);
+      xhr.onerror = xhr.onabort = () => fmUploadFailed(item,'Upload interrupted. Check the destination folder before retrying.');
+      xhr.ontimeout = () => fmUploadFailed(item,'Upload timed out. Check the destination folder before retrying.');
       if (xhr.upload) {
             xhr.upload.addEventListener('progress', function(e) {
               if (!e.lengthComputable) return;
@@ -644,7 +659,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
       xhr.onload = async function() {
         const data = xhr.response;
-        if (xhr.status < 200 || xhr.status >= 300 || !data) return fmUploadFailed(item, data?.error);
+        const redirected = xhr.responseURL && new URL(xhr.responseURL).pathname === '/login';
+        const response={status:xhr.status,redirected,url:xhr.responseURL,headers:{get:name=>xhr.getResponseHeader(name)}};
+        if (redirected || xhr.status < 200 || xhr.status >= 300 || !data || data.ok===false) {
+          return fmUploadFailed(item,window.panel.responseError(response,data).message);
+        }
         if (chunk && end < item.file.size && !data.error && !data.conflict && data.next === end) {
           item.offset = end;
           return fmUploadNext(index);
@@ -663,7 +682,8 @@ document.addEventListener('DOMContentLoaded', () => {
           return fmUploadNext(index + 1);
         }
         if (end < item.file.size || data.error || data.conflict || !Array.isArray(data.added) || data.added.length!==1) {
-          return fmUploadFailed(item, data && data.error);
+          const reason=data.notice?window.panel.responseError(response,data).message:data.error;
+          return fmUploadFailed(item, reason || 'Upload failed verification. Check the destination folder before retrying.');
         }
         item.progress = 100;
         item.done = true;

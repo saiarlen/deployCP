@@ -59,17 +59,19 @@
     try{
       const response=await fetch(location.pathname,{method:'POST',body:data,cache:'no-store',redirect:'error',headers:{Accept:'application/json','X-CSRF-Token':data.get('_csrf')}});
       if(mode==='export' && response.ok && response.headers.get('content-type')?.startsWith('application/octet-stream')){
+        const dump=await response.blob();
+        if(!dump.size)throw window.panel.responseError(response);
         const a=document.createElement('a');
-        a.href=URL.createObjectURL(await response.blob());
+        a.href=URL.createObjectURL(dump);
         a.download=data.get('database')+'.sql';
         a.click();
         setTimeout(()=>URL.revokeObjectURL(a.href),30000);
         session.textContent='Access verified';
-        show('SQL export downloaded.');
+        show('SQL export download started.');
         return;
       }
       const reply=await response.json().catch(()=>null);
-      if(!response.ok || typeof reply?.result!=='string')throw Error(reply?.error || (response.status===403?'Reopen this tool and confirm your identity.':'Request failed. Check your session and the host service.'));
+      if(!response.ok || reply?.ok===false || mode==='export' || typeof reply?.result!=='string')throw window.panel.responseError(response,reply);
       session.textContent='Access verified';
       if(mode==='tables'){
         tables.replaceChildren();
@@ -85,7 +87,12 @@
         show((mode==='preview'?'Preview of '+button.dataset.table:'Completed')+(reply.truncated?' · Output limited to 32 KiB':''),reply.result);
         if(mode==='import'){form.elements.dump.value='';tables.replaceChildren();}
       }
-    }catch(err){session.textContent='Request failed';show(err.message,'',true);}
+    }catch(err){
+      session.textContent='Request failed';
+      const uncertain=!err.notice||err.status>=500||err.notice.code==='UNCONFIRMED';
+      const check=uncertain&&['import','query'].includes(mode)?' Verify the database contents before submitting again.':'';
+      show((err.notice?err.message:'Could not confirm the database request. Check your connection.')+check,'',true);
+    }
     finally{
       busy=false;
       form.removeAttribute('aria-busy');

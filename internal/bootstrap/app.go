@@ -279,7 +279,13 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 			}
 			notice := feedback.HTTP(code)
 			if msg != "" && code < 500 && msg != http.StatusText(code) {
-				notice.Title = feedback.Public(errors.New(msg)).Title
+				if n := feedback.Public(errors.New(msg)); n.Code != "OPERATION_FAILED" {
+					if n.Code == "CHECK_INPUT" {
+						notice.Title = n.Title
+					} else {
+						notice = n
+					}
+				}
 			}
 			notice.Reference = middleware.Reference(c)
 			msg = notice.Title
@@ -289,7 +295,7 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 				return c.Status(code).JSON(fiber.Map{"error": msg, "notice": notice})
 			}
 			return c.Status(code).Render("partials_error", fiber.Map{
-				"Error": msg, "Notice": notice,
+				"Error": msg, "Notice": notice, "Accent": c.Locals("ui_accent"),
 				"StatusCode":   code,
 				"AssetVersion": handlers.AssetVersion(),
 			})
@@ -387,7 +393,7 @@ func buildConfigured(cfg *config.Config, serve, httpRoutes bool) (*Application, 
 				acc := strings.ToLower(c.Get("Accept", ""))
 				if strings.Contains(acc, "application/json") && !strings.Contains(acc, "text/html") {
 					n := feedback.Failure("SESSION_EXPIRED", "Your security token expired or is invalid.", "Reload this page and submit again.")
-					return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": n.Title, "notice": n})
+					return c.Status(fiber.StatusForbidden).JSON(middleware.ErrorResponse(c, n))
 				}
 				if (c.Path() == "/login" || c.Path() == "/login/verify") && c.Method() == fiber.MethodPost {
 					sm.SetFlash(c, "Your session expired or the security check failed. Please sign in again.")
@@ -539,7 +545,7 @@ func separatedOperations(c *fiber.Ctx) error {
 		return c.Next()
 	}
 	switch path {
-	case "/profile", "/settings/branding", "/settings/users", "/settings/security", "/settings/security/database-access", "/settings/security/factor-policy", "/settings/services/expand", "/updates/check", "/services":
+	case "/profile", "/settings/branding", "/settings/accent", "/settings/users", "/settings/security", "/settings/security/database-access", "/settings/security/factor-policy", "/settings/services/expand", "/updates/check", "/services":
 		return c.Next()
 	}
 	for _, prefix := range []string{"/profile/", "/services/", "/settings/users/"} {
@@ -566,6 +572,10 @@ func panelAccessLogger(cfg *config.Config) fiber.Handler {
 		status := c.Response().StatusCode()
 		if err != nil && status < 400 {
 			status = fiber.StatusInternalServerError
+			var fe *fiber.Error
+			if errors.As(err, &fe) {
+				status = fe.Code
+			}
 		}
 		duration := time.Since(start)
 		// Body drains a stream before ingress can forward it. The final size of
@@ -751,8 +761,7 @@ func enforcePanelSecurity(c *fiber.Ctx, settings map[string]string, limiter *pan
 	if limiter != nil && enabled && !strings.HasPrefix(c.Path(), "/assets/") {
 
 		if !limiter.allow(clientIP, limit, time.Now()) {
-			c.Set("Retry-After", "60")
-			return c.Status(fiber.StatusTooManyRequests).SendString("Too many panel requests. Please try again shortly.")
+			return middleware.RateLimited(c, "Too many panel requests. Please try again shortly.")
 		}
 	}
 	return nil
@@ -987,6 +996,7 @@ func (a *Application) registerRoutes() {
 	secured.Post("/settings", adminOnly, a.SettingsHandler.Update)
 	secured.Post("/settings/general", adminOnly, a.SettingsHandler.UpdateGeneral)
 	secured.Post("/settings/branding", adminOnly, a.SettingsHandler.UpdateBranding)
+	secured.Post("/settings/accent", adminOnly, a.SettingsHandler.UpdateAccent)
 	secured.Post("/settings/services/expand", adminOnly, a.SettingsHandler.ExpandProfile)
 	secured.Post("/settings/security/factor-policy", adminOnly, a.SettingsHandler.UpdateFactorPolicy)
 	secured.Post("/settings/security/database-access", adminOnly, a.SettingsHandler.UpdateDatabaseAccess)

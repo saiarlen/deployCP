@@ -41,7 +41,8 @@ type Request struct {
 	Action, Service, Revision string
 	Options                   Options
 	Lines                     int
-	Confirm                   bool
+	LogQuery
+	Confirm bool
 }
 type Options struct {
 	// Relative to htdocs. The source archive is already rooted here.
@@ -50,6 +51,10 @@ type Options struct {
 	Port, Memory, Pids, Interval, Timeout, Failures, Successes, Grace       int
 	CPU                                                                     float64
 	Recover, ClearEnv                                                       bool
+	MergeEnv                                                                bool
+	MergeFrom                                                               string `json:",omitempty"`
+	RemoveEnv, RemoveVars                                                   string
+	LogSize, LogFiles                                                       int
 }
 
 func (r Request) Check() error {
@@ -65,7 +70,21 @@ func (r Request) Check() error {
 	expected := Request{ID: r.ID, Action: r.Action}
 	switch r.Action {
 	case "sources", "status", "sample", "storage", "check", "backup", "pull", "rebuild", "redeploy", "remove", "purge", "purge-check", "recover", "resume", "export":
+	case "changes":
+		if !ValidDirectory(r.Options.Directory) || !revision.MatchString(r.Revision) {
+			return invalid
+		}
+		expected.Revision = r.Revision
+		expected.Options.Directory = r.Options.Directory
 	case "logs":
+		containers := r.All || r.Service != ""
+		if !r.LogQuery.valid() || r.All && r.Service != "" || r.Deployment && containers || r.Release != "" && !containers {
+			return invalid
+		}
+		if !containers && !r.Deployment && (r.Download || r.Since != 0 || r.Until != 0) {
+			return invalid
+		}
+		expected.LogQuery = r.LogQuery
 		if r.Lines != 100 && r.Lines != 500 && r.Lines != 1000 {
 			return invalid
 		}
@@ -87,6 +106,10 @@ func (r Request) Check() error {
 		}
 		expected.Service, expected.Revision, expected.DB = r.Service, r.Revision, r.DB
 	case "validate":
+		if r.Options.MergeEnv && r.Revision == "" || r.Revision != "" && r.Revision != "new" && !revision.MatchString(r.Revision) {
+			return invalid
+		}
+		expected.Revision = r.Revision
 		expected.Options = r.Options
 		if err := r.Options.check(); err != nil {
 			return err
@@ -121,6 +144,15 @@ func ValidDirectory(dir string) bool {
 func (o Options) check() error {
 	if !ValidDirectory(o.Directory) || o.File == "image" && o.Directory != "" {
 		return errors.New("choose a project directory relative to htdocs, such as apps/shop")
+	}
+	if o.LogSize < 0 || o.LogSize > 50 || o.LogFiles < 0 || o.LogFiles > 10 {
+		return errors.New("choose 1–50 MiB and 1–10 log files per container")
+	}
+	if o.MergeFrom != "" && (!o.MergeEnv || !revision.MatchString(o.MergeFrom)) {
+		return invalid
+	}
+	if len(o.RemoveVars)+len(o.RemoveEnv) > 16384 || !o.MergeEnv && (o.RemoveVars != "" || o.RemoveEnv != "") || o.ClearEnv && (o.MergeEnv || o.Env != "" || o.Vars != "") {
+		return errors.New("check variable edits or clear all variables separately")
 	}
 	if !utf8.ValidString(o.Env) || !utf8.ValidString(o.Vars) || len(o.Env)+len(o.Vars) > 16384 {
 		return errors.New("use valid UTF-8 and at most 16 KiB across both variable fields")
@@ -177,6 +209,7 @@ type Plan struct {
 	Volumes  map[string]map[string]any `yaml:"volumes" json:"volumes,omitempty"`
 }
 type Release struct {
+	Review    *ReviewInfo `json:",omitempty"`
 	ID        string
 	Options   Options
 	Plan      Plan
@@ -496,6 +529,30 @@ func compile(dir, project, id string, o Options) (Release, error) {
 	if len(order) == 1 && o.Primary == "" {
 		o.Primary = order[0]
 	}
+	if o.Primary == "" {
+		// Only infer an unambiguous web endpoint. Never guess from a database port.
+		var candidates []string
+		for _, name := range order {
+			svc := p.Services[name]
+			if svc == nil || databaseImage(svc.Image) != "" || slices.Contains(splitList(o.Jobs), name) || slices.Contains(splitList(o.Optional), name) {
+				continue
+			}
+			ports := svc.Ports
+			if len(ports) == 0 {
+				ports = svc.Expose
+			}
+			if len(ports) != 1 {
+				continue
+			}
+			port, err := parsePort(ports[0])
+			if err == nil && slices.Contains([]int{80, 3000, 5000, 8000, 8080, 8081}, port) && slices.Contains([]string{"nginx", "web", "http", "proxy", "frontend", "app", "api"}, name) {
+				candidates = append(candidates, name)
+			}
+		}
+		if len(candidates) == 1 {
+			o.Primary = candidates[0]
+		}
+	}
 	if p.Services[o.Primary] == nil {
 		return r, fmt.Errorf("choose the primary service from %s", strings.Join(order, ", "))
 	}
@@ -595,7 +652,14 @@ func compile(dir, project, id string, o Options) (Release, error) {
 			return r, errors.New("invalid restart policy")
 		}
 		s.Security = []string{"no-new-privileges:true"}
-		s.Logging = map[string]any{"driver": "local", "options": map[string]string{"max-size": "10m", "max-file": "3"}}
+		size, count := o.LogSize, o.LogFiles
+		if size == 0 {
+			size = 10
+		}
+		if count == 0 {
+			count = 3
+		}
+		s.Logging = map[string]any{"driver": "local", "options": map[string]string{"max-size": strconv.Itoa(size) + "m", "max-file": strconv.Itoa(count)}}
 	}
 	if len(usedVolumes) != len(p.Volumes) {
 		return r, errors.New("remove unused named volumes before deployment")
